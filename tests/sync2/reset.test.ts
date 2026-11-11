@@ -69,7 +69,6 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
     await hot.update({
       lastSyncCommitSha: "GHOST_COMMIT",
       lastSyncTreeSha: "GHOST_TREE",
-      lastCommitMtime: 42,
       remoteIdentity: { owner: "o", repo: "r", branch: "b" },
       conflictBranch: { name: "cb", head: "h" },
     });
@@ -111,7 +110,7 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
 
     // ...and operations that trigger write-through re-persist NOTHING
     // from before the reset.
-    await hot.update({ lastCommitMtime: 100 });
+    await hot.update({ heldPluginUpdates: {} });
     await baselines.set("Notes/new.md", {
       baselineSha: "NEW_SHA",
       mtime: 2,

@@ -242,7 +242,7 @@ export const MAX_SYNC_FILE_BYTES = 40_000_000;
 
 export interface ChangeDetectorDeps {
   vault: Vault;
-  // Watermark source (hot pair): getLastCommitMtime.
+  // Hot pair: the held plugin updates (isHeldPath in checkSyncable).
   hotMeta: HotMetadataStore;
   // Per-file baselines (cold buckets). All group operations in this
   // file follow METAFILE §2.2.1 — bucket-grouped access.
@@ -562,10 +562,9 @@ export default class ChangeDetector {
   // canonical via GitignoreInvariants.enforce(), no cross-device
   // propagation needed for that.
   //
-  // Mtime watermark filters candidates from BOTH sources — files
-  // unchanged since the last sync stay out of the loop entirely;
-  // the narrow candidate set is what actually pays for isSyncable +
-  // read+SHA.
+  // Every enumerated file is classified by stat alone first: a file whose
+  // mtime + size equal its baseline's is unchanged and is never read. Only
+  // the rest pay for read + SHA.
   async findChanges(hooks?: ScanHooks): Promise<FileChange[]> {
     const t = emptyTiming();
     this.timing = t;
@@ -586,7 +585,6 @@ export default class ChangeDetector {
     const out: FileChange[] = [];
     const t = this.timing ?? emptyTiming();
     const tEnum = now();
-    const watermark = this.hotMeta.getLastCommitMtime();
     const allFiles: FileLike[] = this.vault.getFiles().map((f) => ({
       path: f.path,
       stat: { mtime: f.stat.mtime, size: f.stat.size },
@@ -660,36 +658,14 @@ export default class ChangeDetector {
     const statRefreshes: Array<{ path: string } & FileBaseline> = [];
     const plan: PlanItem[] = [];
 
-    // Candidates whose stat.mtime exceeds the watermark.
-    // First-ever sync (watermark === null) treats every file as a
-    // candidate so the initial bootstrap walks the whole vault once.
     for (const file of allFiles) {
       // GITKEEP I9: the journal's, not ours. Obsidian's index never lists
       // a dot-file, so this only holds the line if that ever changes.
       if (isOrdinaryFolderGitkeep(file.path)) continue;
-      if (watermark !== null && file.stat.mtime <= watermark) {
-        const snap = await this.baselines.get(file.path);
-        // Cache-hit short-circuit only when the snapshot's recorded
-        // stat matches reality — that's our proof the file actually
-        // matched the last sync. Without this proof (no snapshot, or
-        // mtime/size drifted) we have to ask isSyncable now, in case
-        // a gitignore rule flipped the path's status since then.
-        if (
-          snap &&
-          snap.mtime === file.stat.mtime &&
-          snap.size === file.stat.size
-        ) {
-          if (await this.checkSyncable(file.path)) {
-            seenSyncable.add(file.path);
-          } else {
-            // Path was syncable last sync, now ignored. Pass 2 will
-            // drop the snapshot silently (gitignore two-way mute).
-            seenIgnored.add(file.path);
-          }
-          continue;
-        }
-        // Fall through: snapshot missing or stale — handle below.
-      }
+      // isSyncable is asked for EVERY file, unchanged ones included: a
+      // gitignore rule may have flipped the path since the last sync, and
+      // Pass 2 needs to know (seenIgnored → the baseline is dropped
+      // silently, the two-way mute).
       if (!(await this.checkSyncable(file.path))) {
         seenIgnored.add(file.path);
         continue;
@@ -730,10 +706,8 @@ export default class ChangeDetector {
         file.stat.mtime === snap.mtime &&
         file.stat.size === snap.size
       ) {
-        // Stat-cache hit: cleared the watermark but matches the
-        // recorded snapshot exactly. Content guaranteed unchanged.
-        // (Can happen when the recorded snapshot mtime > watermark,
-        // which is the common case for the file we last pushed.)
+        // Stat-cache hit: matches the recorded baseline exactly —
+        // the file is unchanged and is NOT read.
         continue;
       }
 

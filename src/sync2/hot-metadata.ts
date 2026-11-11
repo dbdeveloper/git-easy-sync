@@ -1,8 +1,8 @@
 // Hot sync metadata — 2-slot ping-pong pair (METAFILE-REFACTOR §2.1).
 //
 // The handful of tiny, critical global sync parameters (§1.A):
-// lastSyncCommitSha / lastSyncTreeSha / lastCommitMtime / remoteIdentity /
-// conflictBranch. Losing them means the plugin "forgets where it is"
+// lastSyncCommitSha / lastSyncTreeSha / remoteIdentity / conflictBranch /
+// heldPluginUpdates. Losing them means the plugin "forgets where it is"
 // relative to GitHub, so they get the most conservative storage in the
 // project: two slots `.runtime/metadata-a.json` / `metadata-b.json`, each
 // carrying a monotonic `seq` — the same protocol already battle-tested by
@@ -23,7 +23,7 @@
 // backup, a plugin restart between writes).
 //
 // One blob per write, not per field (§2.1.2): lastSyncCommitSha +
-// lastSyncTreeSha + lastCommitMtime are ONE anchor to the merge bases —
+// lastSyncTreeSha are ONE anchor to the merge bases —
 // a skew between them points the anchor at the wrong tree. Callers that
 // mutate several fields for one logical event MUST pass them in a single
 // update() call.
@@ -57,8 +57,6 @@ export interface ConflictBranchState {
 export interface HotFields {
   lastSyncCommitSha: string | null;
   lastSyncTreeSha: string | null;
-  // Watermark for ChangeDetector's mtime short-circuit.
-  lastCommitMtime: number | null;
   remoteIdentity: RemoteIdentity | null;
   conflictBranch: ConflictBranchState | null;
   // PLUGIN-UPDATE-COMPAT §5.5 — plugin updates held back because this
@@ -77,7 +75,6 @@ export interface HotFields {
 const DEFAULTS: HotFields = {
   lastSyncCommitSha: null,
   lastSyncTreeSha: null,
-  lastCommitMtime: null,
   remoteIdentity: null,
   conflictBranch: null,
   heldPluginUpdates: {},
@@ -96,9 +93,6 @@ function fieldsFromRaw(raw: Record<string, unknown>): HotFields {
   }
   if (typeof raw.lastSyncTreeSha === "string") {
     out.lastSyncTreeSha = raw.lastSyncTreeSha;
-  }
-  if (typeof raw.lastCommitMtime === "number") {
-    out.lastCommitMtime = raw.lastCommitMtime;
   }
   const ri = raw.remoteIdentity as Partial<RemoteIdentity> | undefined;
   if (
@@ -213,10 +207,6 @@ export default class HotMetadataStore {
 
   getLastSyncTreeSha(): string | null {
     return this.state.lastSyncTreeSha;
-  }
-
-  getLastCommitMtime(): number | null {
-    return this.state.lastCommitMtime;
   }
 
   getRemoteIdentity(): RemoteIdentity | null {

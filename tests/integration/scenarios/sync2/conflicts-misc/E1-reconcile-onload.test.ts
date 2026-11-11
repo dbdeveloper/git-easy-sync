@@ -29,7 +29,7 @@ import {
 // by findChanges' full vault walk on the next click. This test
 // proves that disable + offline edit + re-enable doesn't lose the
 // changes: a NEW client instance over the SAME vault dir finds the
-// edits via its snapshot watermark and pushes them.
+// edits by comparing the disk to its baselines and pushes them.
 
 describe.skipIf(!integrationEnabled())(
   "sync2 E1 — reconcile after disable/edit/re-enable",
@@ -95,7 +95,7 @@ describe.skipIf(!integrationEnabled())(
         // on-disk vault. The metadata stores read the persisted
         // lastSyncCommitSha; findChanges walks the vault on the
         // next click and detects the edit purely by stat+SHA
-        // (snapshot watermark works regardless of whether the
+        // (the baseline comparison works regardless of whether the
         // client was running when the edit happened).
         client = await createSync2Client({
           branch,

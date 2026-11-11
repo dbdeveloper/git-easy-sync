@@ -76,7 +76,7 @@ async function shaOf(content: string): Promise<string> {
 }
 
 // Helper to set a file's mtime to a specific timestamp so tests can
-// drive the watermark-filter deterministically.
+// drive the stat comparison deterministically.
 function setMtime(root: string, rel: string, msEpoch: number): void {
   const abs = path.join(root, rel);
   fs.utimesSync(abs, new Date(msEpoch), new Date(msEpoch));
@@ -94,8 +94,8 @@ describe("ChangeDetector", () => {
     fs.rmSync(f.root, { recursive: true, force: true });
   });
 
-  describe("findChanges() — first sync (no watermark)", () => {
-    it("emits added for every syncable file when watermark is null", async () => {
+  describe("findChanges() — first sync (no baselines)", () => {
+    it("emits added for every syncable file when there are no baselines", async () => {
       writeFile(f.root, "Notes/x.md", "hello");
       writeFile(f.root, "Notes/y.md", "world");
       const out = await f.detector.findChanges();
@@ -245,8 +245,8 @@ describe("ChangeDetector", () => {
     });
   });
 
-  describe("findChanges() — incremental (with watermark)", () => {
-    it("skips files whose mtime <= watermark (cache short-circuit)", async () => {
+  describe("findChanges() — incremental (stat short-circuit)", () => {
+    it("a file whose mtime + size equal its baseline is NOT read and NOT emitted (stat short-circuit)", async () => {
       writeFile(f.root, "Notes/old.md", "untouched");
       const oldStat = fs.statSync(path.join(f.root, "Notes/old.md"));
       const sha = await shaOf("untouched");
@@ -255,29 +255,28 @@ describe("ChangeDetector", () => {
         mtime: oldStat.mtimeMs,
         size: oldStat.size,
       });
-      // Watermark equals the file's mtime → file is skipped.
-      await f.hot.update({ lastCommitMtime: oldStat.mtimeMs });
 
+      // mock-obsidian's `adapter` getter builds a fresh object per access,
+      // so a patch on one copy is never seen — pin one copy first. (Until
+      // 2026-11-11 this test patched a throwaway copy and passed with the
+      // stat short-circuit switched off.)
       const adapter = f.vault.adapter as unknown as {
         readBinary: (p: string) => Promise<Buffer>;
       };
+      Object.defineProperty(f.vault, "adapter", { configurable: true, get: () => adapter });
       const original = adapter.readBinary;
       const calls: string[] = [];
       adapter.readBinary = async (p: string) => {
         calls.push(p);
         return original.call(adapter, p);
       };
-      try {
-        const out = await f.detector.findChanges();
-        expect(out).toEqual([]);
-        expect(calls).toEqual([]);
-      } finally {
-        adapter.readBinary = original;
-      }
+      const out = await f.detector.findChanges();
+      expect(out).toEqual([]);
+      expect(calls, "an unchanged file must not be read").toEqual([]);
     });
 
-    it("picks up files modified after the watermark", async () => {
-      // Old file: under watermark, snapshot in sync.
+    it("an unchanged file stays out; a new file is emitted as added", async () => {
+      // Old file: baseline stat matches the disk.
       writeFile(f.root, "Notes/old.md", "v1");
       setMtime(f.root, "Notes/old.md", 1_000_000_000_000);
       const oldSha = await shaOf("v1");
@@ -287,11 +286,10 @@ describe("ChangeDetector", () => {
         size: 2,
       });
 
-      // New file: ahead of watermark.
+      // New file: no baseline.
       writeFile(f.root, "Notes/new.md", "fresh");
       setMtime(f.root, "Notes/new.md", 2_000_000_000_000);
 
-      await f.hot.update({ lastCommitMtime: 1_500_000_000_000 });
 
       const out = await f.detector.findChanges();
       expect(out).toMatchObject([
@@ -299,7 +297,7 @@ describe("ChangeDetector", () => {
       ]);
     });
 
-    it("emits modified when stat moved past watermark and content changed", async () => {
+    it("emits modified when the stat moved and the content changed", async () => {
       writeFile(f.root, "Notes/x.md", "v1");
       setMtime(f.root, "Notes/x.md", 1_000_000_000_000);
       const oldSha = await shaOf("v1");
@@ -308,9 +306,8 @@ describe("ChangeDetector", () => {
         mtime: 1_000_000_000_000,
         size: 2,
       });
-      await f.hot.update({ lastCommitMtime: 1_000_000_000_000 });
 
-      // Edit. mtime advances past watermark.
+      // Edit. The stat moves.
       writeFile(f.root, "Notes/x.md", "v2-bigger");
       setMtime(f.root, "Notes/x.md", 2_000_000_000_000);
 
@@ -338,8 +335,7 @@ describe("ChangeDetector", () => {
           size: 2,
         });
       }
-      await f.hot.update({ lastCommitMtime: 1_000_000_000_000 });
-      // Edit both → modified candidates past the watermark.
+      // Edit both → modified candidates.
       writeFile(f.root, "Notes/vanish.md", "v2-bigger");
       setMtime(f.root, "Notes/vanish.md", 2_000_000_000_000);
       writeFile(f.root, "Notes/ok.md", "o2-bigger");
@@ -387,7 +383,6 @@ describe("ChangeDetector", () => {
         mtime: 1_000_000_000_000,
         size: 4,
       });
-      await f.hot.update({ lastCommitMtime: 1_000_000_000_000 });
 
       // Bump mtime without changing content.
       setMtime(f.root, "Notes/x.md", 3_000_000_000_000);
@@ -570,7 +565,6 @@ describe("ChangeDetector", () => {
         mtime: stat.mtimeMs,
         size: stat.size,
       });
-      await f.hot.update({ lastCommitMtime: stat.mtimeMs });
 
       // Rename a.md → b.md. The new path's mtime is fresh (bumped on
       // rename in most filesystems, but we set it explicitly to be
@@ -606,7 +600,6 @@ describe("ChangeDetector", () => {
         mtime: giStat.mtimeMs,
         size: giStat.size,
       });
-      await f.hot.update({ lastCommitMtime: Math.max(stat.mtimeMs, giStat.mtimeMs) });
 
       fs.mkdirSync(path.join(f.root, "archive"), { recursive: true });
       fs.renameSync(
@@ -634,14 +627,13 @@ describe("ChangeDetector", () => {
         mtime: giStat.mtimeMs,
         size: giStat.size,
       });
-      await f.hot.update({ lastCommitMtime: giStat.mtimeMs });
 
       fs.mkdirSync(path.join(f.root, "drafts"), { recursive: true });
       fs.renameSync(
         path.join(f.root, "archive/note.md"),
         path.join(f.root, "drafts/note.md"),
       );
-      // Bump mtime so it exceeds the watermark deterministically.
+      // Bump mtime so the stat differs from any baseline deterministically.
       setMtime(f.root, "drafts/note.md", giStat.mtimeMs + 5000);
 
       const out = await f.detector.findChanges();
@@ -664,7 +656,6 @@ describe("ChangeDetector", () => {
         mtime: giStat.mtimeMs,
         size: giStat.size,
       });
-      await f.hot.update({ lastCommitMtime: giStat.mtimeMs });
 
       fs.mkdirSync(path.join(f.root, "trash"), { recursive: true });
       fs.renameSync(
@@ -689,7 +680,6 @@ describe("ChangeDetector", () => {
   // (recordSync never advances the snapshot), so every commit re-detected
   // the same file → an unbounded pile of identical commits.
   describe("findChanges() — push-queue dedup (TODO §40)", () => {
-    const WATERMARK = 1_500_000_000_000;
     const AHEAD = 2_000_000_000_000;
 
     const detectorWithQueue = (
@@ -707,13 +697,12 @@ describe("ChangeDetector", () => {
         queue: { peekLatestPathSha: peek },
       });
 
-    // Stage a modified candidate: file ahead of watermark, snapshot at a
+    // Stage a modified candidate: stat differs from the baseline, snapshot at a
     // DIFFERENT (stale) sha so it reaches the queue-dedup check.
     const stageModified = async (content: string): Promise<void> => {
       writeFile(f.root, "a.md", content);
       setMtime(f.root, "a.md", AHEAD);
       await f.store.set("a.md", { baselineSha: "STALE_REMOTE_SHA", mtime: 1, size: 1 });
-      await f.hot.update({ lastCommitMtime: WATERMARK });
     };
 
     it("modified: current bytes == last commit → NOT re-emitted", async () => {
@@ -741,7 +730,6 @@ describe("ChangeDetector", () => {
     it("added (no snapshot): current bytes == last commit → NOT re-emitted", async () => {
       writeFile(f.root, "a.md", "current");
       setMtime(f.root, "a.md", AHEAD);
-      await f.hot.update({ lastCommitMtime: WATERMARK });
       const det = detectorWithQueue(async () => await shaOf("current"));
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")).toBeUndefined();
@@ -750,7 +738,6 @@ describe("ChangeDetector", () => {
     it("added (no snapshot): current bytes != last commit → emitted as added", async () => {
       writeFile(f.root, "a.md", "current");
       setMtime(f.root, "a.md", AHEAD);
-      await f.hot.update({ lastCommitMtime: WATERMARK });
       const det = detectorWithQueue(async () => "A_DIFFERENT_SHA");
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")?.kind).toBe("added");
@@ -770,7 +757,6 @@ describe("ChangeDetector", () => {
       writeFile(f.root, "a.md", "v1");
       setMtime(f.root, "a.md", AHEAD);
       await f.store.set("a.md", { baselineSha: await shaOf("v1"), mtime: 1, size: 1 });
-      await f.hot.update({ lastCommitMtime: WATERMARK });
       const det = detectorWithQueue(async () => await shaOf("v2")); // last commit = v2
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")?.kind).toBe("modified");
@@ -780,7 +766,6 @@ describe("ChangeDetector", () => {
       writeFile(f.root, "a.md", "v1");
       setMtime(f.root, "a.md", AHEAD);
       await f.store.set("a.md", { baselineSha: await shaOf("v1"), mtime: 1, size: 1 });
-      await f.hot.update({ lastCommitMtime: WATERMARK });
       const det = detectorWithQueue(async () => null); // nothing queued for a.md
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")).toBeUndefined();
@@ -790,7 +775,6 @@ describe("ChangeDetector", () => {
   // ── §26: tracked-conflict base reference is the conflict-branch value,
   // not main. Only consult main to know it's tracked.
   describe("findChanges() — §26 tracked-conflict base", () => {
-    const WM = 1_500_000_000_000;
     const AHEAD_TS = 2_000_000_000_000;
 
     const detectorWithConflictBase = (
@@ -812,7 +796,6 @@ describe("ChangeDetector", () => {
       writeFile(f.root, "a.md", content);
       setMtime(f.root, "a.md", AHEAD_TS);
       await f.store.set("a.md", { baselineSha: remoteSha, mtime: 1, size: 1 });
-      await f.hot.update({ lastCommitMtime: WM });
     };
 
     it("UNCHANGED base (disk == branch value) → NOT emitted, even though disk ≠ main", async () => {
@@ -854,7 +837,6 @@ describe("ChangeDetector", () => {
     // pass reported "deleted" again.
     it("🔑 base DELETED and the branch records the deletion → NOT reported again", async () => {
       await f.store.set("a.md", { baselineSha: "MAIN-SHA", mtime: 1, size: 1 });
-      await f.hot.update({ lastCommitMtime: WM });
       const det = detectorWithConflictBase((p) => (p === "a.md" ? null : undefined));
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")).toBeUndefined();
@@ -862,7 +844,6 @@ describe("ChangeDetector", () => {
 
     it("base deleted but the branch still holds our version → the deletion IS reported", async () => {
       await f.store.set("a.md", { baselineSha: "MAIN-SHA", mtime: 1, size: 1 });
-      await f.hot.update({ lastCommitMtime: WM });
       const det = detectorWithConflictBase((p) => (p === "a.md" ? "BRANCH-SHA" : undefined));
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")?.kind).toBe("deleted");
@@ -1449,7 +1430,6 @@ describe("§5.3 a held plugin is invisible to sync, both ways", () => {
 // spy was called — a hasher that is called and then ignored would pass a
 // call-count check.
 describe("COMMIT-PASS-PERF Крок 1 — the detector hashes through the injected hashBlob", () => {
-  const WATERMARK = 1_500_000_000_000;
   const AHEAD = 2_000_000_000_000;
   let f: ReturnType<typeof fixture>;
 
@@ -1483,7 +1463,6 @@ describe("COMMIT-PASS-PERF Крок 1 — the detector hashes through the inject
     writeFile(f.root, "a.md", "edited on disk");
     setMtime(f.root, "a.md", AHEAD);
     await f.store.set("a.md", { baselineSha: "BASELINE", mtime: 1, size: 1 });
-    await f.hot.update({ lastCommitMtime: WATERMARK });
     const seen: string[] = [];
     const det = detectorWith(async (bytes) => {
       seen.push(new TextDecoder().decode(bytes));
@@ -1497,7 +1476,6 @@ describe("COMMIT-PASS-PERF Крок 1 — the detector hashes through the inject
   it("added dedup: an injected sha equal to the queued one suppresses the re-emit", async () => {
     writeFile(f.root, "a.md", "queued bytes");
     setMtime(f.root, "a.md", AHEAD);
-    await f.hot.update({ lastCommitMtime: WATERMARK });
     const spy = vi.fn(async () => "QUEUED");
     const det = detectorWith(spy, async () => "QUEUED");
     const out = await det.findChanges();
@@ -1534,7 +1512,6 @@ describe("COMMIT-PASS-PERF Крок 1 — the detector hashes through the inject
 // never stored; a file that still needs its canonical write-back goes
 // sha-less, so the writer (not the scan) rewrites it.
 describe("COMMIT-PASS-PERF Крок 2 — store the blob while hashing it", () => {
-  const WATERMARK = 1_500_000_000_000;
   const AHEAD = 2_000_000_000_000;
   let f: ReturnType<typeof fixture>;
   let saved: Map<string, string>;
@@ -1577,7 +1554,6 @@ describe("COMMIT-PASS-PERF Крок 2 — store the blob while hashing it", () =
     writeFile(f.root, rel, content);
     setMtime(f.root, rel, AHEAD);
     await f.store.set(rel, { baselineSha: baseline, mtime: 1, size: 1 });
-    await f.hot.update({ lastCommitMtime: WATERMARK });
   };
 
   it("modified, proven: the change carries the sha + byte length, and exactly those bytes were stored", async () => {
@@ -1869,7 +1845,6 @@ describe("stats — read and SHA-1 per candidate, one dot-space measurement per 
 // so the plan (M and its bytes) is known before the first read; stage 2
 // reads, hashes and stores, reporting each check.
 describe("3b — classify first, then check", () => {
-  const WATERMARK = 1_500_000_000_000;
   const AHEAD = 2_000_000_000_000;
   let f: ReturnType<typeof fixture>;
   beforeEach(async () => {
@@ -1925,7 +1900,6 @@ describe("3b — classify first, then check", () => {
     setMtime(f.root, "edited.md", AHEAD);
     await f.store.set("edited.md", { baselineSha: "OLD", mtime: 1, size: 1 });
     await f.store.set("gone.md", { baselineSha: "G", mtime: 1, size: 1 }); // deleted
-    await f.hot.update({ lastCommitMtime: WATERMARK });
     const { v, reads } = countingVault();
     let readsAtPlan = -1;
     let plan: unknown = null;
@@ -1951,7 +1925,6 @@ describe("3b — classify first, then check", () => {
     writeFile(f.root, "changed.md", "x\n");
     setMtime(f.root, "changed.md", AHEAD);
     await f.store.set("changed.md", { baselineSha: "OLD", mtime: 1, size: 1 });
-    await f.hot.update({ lastCommitMtime: WATERMARK });
     const seen: Array<[number, number]> = [];
     const out = await f.detector.findChanges({ onChecked: (d, t) => seen.push([d, t]) });
     expect(seen).toEqual([

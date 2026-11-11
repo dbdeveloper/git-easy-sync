@@ -62,7 +62,6 @@ describe("HotMetadataStore", () => {
   it("starts with all-null fields when no slot files exist", () => {
     expect(store.getLastSyncCommitSha()).toBeNull();
     expect(store.getLastSyncTreeSha()).toBeNull();
-    expect(store.getLastCommitMtime()).toBeNull();
     expect(store.getRemoteIdentity()).toBeNull();
     expect(store.getConflictBranch()).toBeNull();
   });
@@ -78,7 +77,6 @@ describe("HotMetadataStore", () => {
     await store.update({
       lastSyncCommitSha: "commit-sha",
       lastSyncTreeSha: "tree-sha",
-      lastCommitMtime: 12345,
       remoteIdentity: { owner: "o", repo: "r", branch: "main" },
       conflictBranch: { name: "conf-branch", head: "head-sha" },
     });
@@ -90,7 +88,6 @@ describe("HotMetadataStore", () => {
     await fresh.load();
     expect(fresh.getLastSyncCommitSha()).toBe("commit-sha");
     expect(fresh.getLastSyncTreeSha()).toBe("tree-sha");
-    expect(fresh.getLastCommitMtime()).toBe(12345);
     expect(fresh.getRemoteIdentity()).toEqual({
       owner: "o",
       repo: "r",
@@ -107,7 +104,9 @@ describe("HotMetadataStore", () => {
       lastSyncCommitSha: "sha-1",
       remoteIdentity: { owner: "o", repo: "r", branch: "b" },
     });
-    await store.update({ lastCommitMtime: 777 });
+    await store.update({
+      heldPluginUpdates: { p: { minAppVersion: "1.13.0", heldVersion: "1", baselines: [] } },
+    });
 
     const fresh = new HotMetadataStore({
       vault: vault as never,
@@ -120,7 +119,7 @@ describe("HotMetadataStore", () => {
       repo: "r",
       branch: "b",
     });
-    expect(fresh.getLastCommitMtime()).toBe(777);
+    expect(Object.keys(fresh.getHeldPluginUpdates())).toEqual(["p"]);
   });
 
   it("setting a field back to null persists the null", async () => {
@@ -204,7 +203,7 @@ describe("HotMetadataStore", () => {
     // The FIRST instance's memory thinks the max is a(0); disk says the
     // max is b(1). Its next write must target a (the on-disk smaller
     // slot) with seq 2 — never clobber b, the freshest completed state.
-    await store.update({ lastCommitMtime: 5 });
+    await store.update({ lastSyncCommitSha: "mine" });
     expect(seqOf("a")).toBe(2);
     expect(seqOf("b")).toBe(1);
     expect(readRawSlot("b")!.lastSyncCommitSha).toBe("other");
@@ -215,15 +214,35 @@ describe("HotMetadataStore", () => {
     await store.update({
       lastSyncCommitSha: "c2",
       lastSyncTreeSha: "t2",
-      lastCommitMtime: 22,
     });
     // Everything landed in the single b write; a untouched.
     const b = readRawSlot("b")!;
     expect(b.seq).toBe(1);
     expect(b.lastSyncCommitSha).toBe("c2");
     expect(b.lastSyncTreeSha).toBe("t2");
-    expect(b.lastCommitMtime).toBe(22);
     expect(seqOf("a")).toBe(0);
+  });
+
+  it("a slot from an older build that still carries the removed `lastCommitMtime` loads, and the next write drops it", async () => {
+    // `lastCommitMtime` was the change detector's mtime watermark; nothing has
+    // written it since THE SWITCH (2026-08-31) and the field is gone. A device
+    // that ran a build from the day before may still carry a number in its
+    // slots — every write re-persisted the whole state.
+    fs.mkdirSync(path.dirname(slotFile("a")), { recursive: true });
+    fs.writeFileSync(
+      slotFile("a"),
+      JSON.stringify({ seq: 3, lastSyncCommitSha: "kept", lastCommitMtime: 1_700_000_000_000 }),
+    );
+    const fresh = new HotMetadataStore({
+      vault: vault as never,
+      selfPluginId: PLUGIN_ID,
+    });
+    await fresh.load();
+    expect(fresh.getLastSyncCommitSha()).toBe("kept");
+    await fresh.update({ remoteIdentity: { owner: "o", repo: "r", branch: "b" } });
+    const written = readRawSlot("b")!;
+    expect(written.lastSyncCommitSha).toBe("kept");
+    expect("lastCommitMtime" in written).toBe(false);
   });
 
   it("lenient reads: malformed field values degrade to null without disqualifying the slot", async () => {
@@ -233,7 +252,7 @@ describe("HotMetadataStore", () => {
       JSON.stringify({
         seq: 4,
         lastSyncCommitSha: "good-sha",
-        lastCommitMtime: "not-a-number",
+        lastSyncTreeSha: 42, // not a string
         remoteIdentity: { owner: "o" }, // missing repo/branch
         conflictBranch: "garbage",
       }),
@@ -244,7 +263,7 @@ describe("HotMetadataStore", () => {
     });
     await fresh.load();
     expect(fresh.getLastSyncCommitSha()).toBe("good-sha");
-    expect(fresh.getLastCommitMtime()).toBeNull();
+    expect(fresh.getLastSyncTreeSha()).toBeNull();
     expect(fresh.getRemoteIdentity()).toBeNull();
     expect(fresh.getConflictBranch()).toBeNull();
   });
@@ -345,7 +364,7 @@ describe("HotMetadataStore", () => {
       selfPluginId: PLUGIN_ID,
     });
     await fresh.load();
-    await fresh.update({ lastCommitMtime: 9 });
+    await fresh.update({ lastSyncCommitSha: "next" });
     expect(seqOf("a")).toBe(1);
     expect(seqOf("b")).toBe(0);
   });

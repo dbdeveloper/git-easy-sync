@@ -1179,12 +1179,13 @@ at a blob (file) or another tree (subdirectory). Trees are
 content-addressed; identical directory contents produce the same
 tree SHA regardless of where in the project they appear.
 
-**Watermark** — A timestamp threshold used to skip stat-and-hash
-work for unchanged files. The change detector compares each
-vault file's `mtime` to `SnapshotStore.lastCommitMtime` and only
-considers files modified since that point as candidates for a real
-diff. The same pattern is used per-record in the conflict store for
-the cached `(siblingMtime, siblingSize, siblingSha)` triple.
+**Stat short-circuit** — How unchanged files skip the read-and-hash
+work. The change detector compares each vault file's `mtime` and
+`size` to the ones recorded in its baseline; when both match, the file
+is unchanged and is not read. Only files whose stat moved are read and
+hashed for a real diff. (An earlier global `mtime` watermark,
+`lastCommitMtime`, was removed in 2026-11: nothing had set it since the
+new drain, and the per-file comparison alone decides.)
 
 **Cross-platform contract** — A rule of the form "this filesystem
 / URL / adapter behaves differently on platform X than on platform
