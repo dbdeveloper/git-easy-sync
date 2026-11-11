@@ -519,15 +519,22 @@ reads it, together with the files on disk, to answer one question: *is this conf
 still in force?* That answer comes from one place in the code, so every part of the
 plugin agrees on it (chapter 5).
 
-**If lost.** It reads as empty, and the plugin logs that as a real degradation.
-Nothing is lost, but the conflict is not detected again: the copies stay in the
-vault, and with no entry they hold nothing back. With no entry, the Commit compares
-the person's file with its baseline again, so in step 5 of §1.4 **L2** would be sent
-to `main` as an ordinary change, the other side's **P** remaining in the copy, and
-the conflict branch would be joined to `main` at the end of that drain. For that
-file, I2 then holds only in a weaker form: **P** is replaced on `main` without a
-decision by Ann, although it stays in the copy in her vault and in the Repo's
-history.
+**If lost.** The ledger is written atomically (the new content goes to a temporary
+file that then replaces the old one, chapter 6), so an interrupted write leaves
+either the old ledger or the new one. It can still be lost in rarer ways: a power
+loss right after the replacement on a device that has not yet flushed the file to
+storage, or damage from outside the plugin. A ledger that cannot be read counts as
+empty, and the plugin logs that as a real degradation.
+
+The conflict itself does not disappear. The copies are still in the vault, and a
+copy with no ledger entry is a *synthetic* conflict: the plugin's conflict view
+still finds it and shows it as a conflict until the person resolves it (chapter 5).
+What is lost is the holding back. With no entry, the Commit compares the person's
+file with its baseline again, so in step 5 of §1.4 **L2** would be sent to `main` as
+an ordinary change, and the conflict branch would be joined to `main` at the end of
+that drain. The decision is still Ann's, only in a different order: deleting the
+copy keeps **L2**, which `main` already has; renaming the copy over her file sends
+**P** back to `main` as an ordinary change.
 
 ### 1.5.7 Other files
 
