@@ -10,7 +10,7 @@ import DrainJournal from "../../src/sync2/drain-journal";
 import NetworkRetry from "../../src/sync2/retry-network";
 import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import SiblingTx, {
-  SIBLING_TX_MARK_FILE,
+  SIBLING_TX_MARKER,
 } from "../../src/sync2/sibling-tx";
 import { drainOnce, DrainDeps } from "../../src/sync2/drain";
 import { cleanSyntheticConflicts } from "../../src/sync2/synthetic-conflicts";
@@ -472,7 +472,7 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
     ).toBe(REMOTE_2);
     // The OLD sibling file is gone (mark transaction step 4).
     expect(vaultHas(remoteSiblingName(firstSibling.timeLabel!))).toBe(false);
-    expect(fs.existsSync(path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime", SIBLING_TX_MARK_FILE))).toBe(false);
+    expect(fs.existsSync(path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime", SIBLING_TX_MARKER))).toBe(false);
     // C.13/pull-folding, owner rule §II.6 п.5 — asserted against the
     // SOURCE of the name, not against the stored value. `rec.siblings
     // [0].timeLabel` above is the very field the rule sets, so deriving
@@ -532,7 +532,7 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
     expect(rec.siblings[0].originSha).toBe(await sha(SAME));
     // And no transaction mark was left behind by a run that should
     // never have started.
-    expect(fs.existsSync(path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime", SIBLING_TX_MARK_FILE))).toBe(false);
+    expect(fs.existsSync(path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime", SIBLING_TX_MARKER))).toBe(false);
   });
 
   it("C.21 (free size): every sibling persisted in conflicts.json carries a PROVEN size — the fake compare gives none", async () => {
@@ -1384,7 +1384,7 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       }),
     );
     fs.writeFileSync(
-      path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime", SIBLING_TX_MARK_FILE),
+      path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime", SIBLING_TX_MARKER),
       Buffer.from(markBytes),
     );
 

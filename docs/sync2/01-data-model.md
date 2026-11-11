@@ -555,7 +555,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `.sync_network_error` | The last network failure that outlasted every retry, so the settings page can still show it after a restart; removed by the first network call that succeeds (chapter 6). |
 | `diff2-layout-restore.json` | Which conflict-editor tabs to reopen after a restart. Not part of the engine. |
 | `gitignore-seeds.json` | The plugin writes rules into `.gitignore` files to keep its own and Obsidian's private files out of the Repo (chapter 2). This file holds the fingerprints of what it wrote, so the first sync treats that content as a base and not as the person's edit. |
-| `sibling-tx-mark.json` | A write of conflict copies that is in progress — a new copy, or a newer version of the other side replacing an existing copy — so a crash in the middle can be completed (chapter 5). |
+| `.sibling-tx-mark` | A write of conflict copies that is in progress — a new copy, or a newer version of the other side replacing an existing copy — so a crash in the middle can be completed (chapter 5). |
 | `.gitignore-migration-done` | A one-time cleanup of older `.gitignore` rules has run (chapter 2). |
 | `.self-update-applied` | What the plugin's start-up code installed when a new version of the plugin arrived through sync, so the baselines can learn it (chapter 7). |
 | `.token_expired` | The last known state of the GitHub token, for the settings page and the status bar. The value in memory decides; the file only carries it across restarts. |
