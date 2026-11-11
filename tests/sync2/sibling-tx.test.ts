@@ -9,7 +9,6 @@ import ConflictStoreV2, {
   emptyConflictsState,
 } from "../../src/sync2/conflict-store-v2";
 import SiblingTx, {
-  LEGACY_SIBLING_TX_MARKER,
   SIBLING_TX_MARKER,
 } from "../../src/sync2/sibling-tx";
 import { buildSiblingFilePath } from "../../src/sync2/conflict-siblings";
@@ -432,34 +431,18 @@ describe("SiblingTx (§II.11 / §VIII C.14-22)", () => {
   });
 
   // Owner, 2026-11-11: the mark DECIDES recovery, so it is a marker and
-  // follows the marker naming rule (dot, no extension). A build from before
-  // the rename may have crashed with `sibling-tx-mark.json` on disk; the
-  // next drain must still finish that transaction and remove the old name.
-  it("the mark is written as `.sibling-tx-mark`; a mark left under the OLD name `sibling-tx-mark.json` is recovered and removed", async () => {
+  // follows the marker naming rule (dot, no extension).
+  it("the mark is written as `.sibling-tx-mark`", async () => {
     expect(SIBLING_TX_MARKER).toBe(".sibling-tx-mark");
     const oldSib = await sibling("old\n", 1000);
     const newSib = await sibling("merged\n", 2000);
-    fs.rmSync(siblingAbs(oldSib));
-    const committed = stateWith([{ ...newSib, blob: null }]);
-    committed.lastSiblingTxGuid = "guid-test";
-    await store.save(committed);
     await (tx as never as { writeMark: (m: unknown) => Promise<void> })[
       "writeMark"
     ]({ guid: "guid-test", path: BASE, oldSibling: oldSib, newSibling: newSib });
-    expect(fs.existsSync(markAbs()), "written under the new name").toBe(true);
-    // What an older build left behind: the same mark under the old name.
-    const legacyAbs = path.join(path.dirname(markAbs()), LEGACY_SIBLING_TX_MARKER);
-    fs.renameSync(markAbs(), legacyAbs);
-
-    expect(await tx.readMark(), "the old name is still read").not.toBeNull();
-    await tx.recoverIfNeeded();
-
-    expect(fs.existsSync(legacyAbs), "the old name is gone after recovery").toBe(false);
-    expect(fs.existsSync(markAbs())).toBe(false);
-    expect(fs.existsSync(siblingAbs(newSib))).toBe(true);
+    expect(fs.existsSync(markAbs())).toBe(true);
   });
 
-  it("no mark on disk → recovery is a cheap no-op (an exists check per name, store not loaded)", async () => {
+  it("no mark on disk → recovery is a cheap no-op (single exists check, store not loaded)", async () => {
     let loads = 0;
     const origLoad = store.load.bind(store);
     store.load = async () => {

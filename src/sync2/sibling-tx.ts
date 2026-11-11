@@ -24,9 +24,8 @@
 // File name: `.sibling-tx-mark` — a MARKER: its presence decides that
 // recovery must run, and carrying a payload (two FileInfos) does not make
 // it data (marker naming rule, tests/architecture-boundaries.test.ts).
-// Until 2026-11-11 it was `sibling-tx-mark.json`, under the older "a
-// payload makes it data" reading; a mark left under that name by a build
-// from before the rename is still read, and removed by the unmark.
+// It was `sibling-tx-mark.json` until 2026-11-11; the old name is NOT
+// read (owner: no migration while the plugin has a single user).
 //
 // Recovery runs ONCE, as the FIRST line of drain(), under the running
 // lock (owner, third revision) — process_conflicts() knows nothing
@@ -45,9 +44,6 @@ import { FileInfo } from "./diff3";
 import { fileInfoFromJson, fileInfoToJson } from "./drain-journal";
 
 export const SIBLING_TX_MARKER = ".sibling-tx-mark";
-// Read once and removed — the migration away from the old name, not a
-// marker of its own (the naming test skips LEGACY_* by design).
-export const LEGACY_SIBLING_TX_MARKER = "sibling-tx-mark.json";
 
 export interface SiblingTxMark {
   guid: string;
@@ -87,9 +83,9 @@ export default class SiblingTx {
     this.logger = deps.logger;
   }
 
-  private markPath(name: string = SIBLING_TX_MARKER): string {
+  private markPath(): string {
     return normalizePath(
-      `${this.vault.configDir}/plugins/${this.selfPluginId}/.runtime/${name}`,
+      `${this.vault.configDir}/plugins/${this.selfPluginId}/.runtime/${SIBLING_TX_MARKER}`,
     );
   }
 
@@ -133,12 +129,8 @@ export default class SiblingTx {
   }
 
   async readMark(): Promise<SiblingTxMark | null> {
-    let p = this.markPath();
-    if (!(await this.vault.adapter.exists(p))) {
-      // A mark an older build left under the old name (see the header).
-      p = this.markPath(LEGACY_SIBLING_TX_MARKER);
-      if (!(await this.vault.adapter.exists(p))) return null;
-    }
+    const p = this.markPath();
+    if (!(await this.vault.adapter.exists(p))) return null;
     try {
       const raw = JSON.parse(await this.vault.adapter.read(p)) as Record<
         string,
@@ -159,11 +151,9 @@ export default class SiblingTx {
   }
 
   private async deleteMark(): Promise<void> {
-    for (const name of [SIBLING_TX_MARKER, LEGACY_SIBLING_TX_MARKER]) {
-      const p = this.markPath(name);
-      if (await this.vault.adapter.exists(p)) {
-        await this.vault.adapter.remove(p);
-      }
+    const p = this.markPath();
+    if (await this.vault.adapter.exists(p)) {
+      await this.vault.adapter.remove(p);
     }
   }
 
