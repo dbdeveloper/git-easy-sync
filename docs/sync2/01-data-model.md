@@ -26,7 +26,8 @@ How to read it:
 
 The engine keeps no copy of the repository's history (§0.2). What it keeps instead
 is the smallest set of records that lets it answer, at any moment, the questions a
-sync has to ask. There are six, and each exists because of one question:
+sync has to ask. There are six (the queue and the store that holds its content count
+as one), and each exists because of one question:
 
 | The question | The record that answers it |
 |---|---|
@@ -80,7 +81,7 @@ The engine uses git's own fingerprint rather than one of its own choosing so tha
 value computed on the device can be compared directly with the values GitHub
 reports, with nothing to translate.
 
-Three conventions follow:
+Four conventions follow:
 
 - **A deletion has a fingerprint too.** "This file is deleted" is written as the
   all-zero SHA, `0000000000000000000000000000000000000000`. No content hashes to it,
@@ -136,7 +137,8 @@ has been agreed with GitHub yet.
 
 ### Step 2 — the laptop sends it (Drain)
 
-The drain starts by asking GitHub for the head of `main`: still **C1**, equal to the
+The drain starts by asking GitHub for the latest commit on `main` — its *head*:
+still **C1**, equal to the
 anchor, so nobody else has changed anything. Then it takes the batch:
 
 1. It decides `ideas.md`: base **A** (the baseline), local **B** (the batch),
@@ -186,8 +188,10 @@ with **P**, and the phone's baseline and anchor follow.
 The laptop's Commit records **L** in a batch, as in step 1. Its drain finds `main`
 at **C3**, and the list of changes since **C2** contains `ideas.md` → **P**. Now it
 decides `ideas.md` with base **B**, local **L** and remote **P**: both sides differ.
-It tries a three-way merge, the edits overlap, and the merge fails. From here the
-records change in a new way:
+It tries a three-way merge, the edits overlap, and the merge fails. This is a
+**manual conflict**: one only Ann can resolve, as opposed to the overlapping-free
+case of step 3 in §0.3, which the merge resolves by itself. From here the records
+change in a new way:
 
 - **L** does not go to `main`. It goes to the laptop's **conflict branch** on GitHub.
   The name of that branch is written into the drain journal while the drain runs,
@@ -228,9 +232,9 @@ Ann resolves the conflict by deleting the copy: her version wins. Her file holds
 **L2**, the baseline still says **P**. With the copy gone, the conflict is no longer
 in force, so the Commit goes back to comparing the file with its baseline: **L2 ≠
 P**, an ordinary change, recorded once. The drain sees that the copy is gone, drops
-the ledger entry, and sends **L2** to `main`. Once no conflict is left, it joins the conflict branch to
-`main` with a merge commit and deletes the branch (§0.4), and the branch name is
-cleared.
+the ledger entry, and sends **L2** to `main`. Once no conflict is left on this
+device — the branch serves all of them — it joins the conflict branch to `main` with
+a merge commit and deletes the branch (§0.4), and the branch name is cleared.
 
 ## 1.5 The records in detail
 
@@ -241,7 +245,8 @@ writes it and when it goes away, and what happens if it is lost or damaged.
 
 **For.** Remembering where in the Repo's history the last completed drain ended,
 and a few other values that describe this device's relationship with the Repo as a
-whole.
+whole. "The anchor" names both that commit and the small record that holds it
+together with those values; the context makes clear which.
 
 **Holds.**
 
@@ -250,7 +255,7 @@ whole.
 | `lastSyncCommitSha` | The anchor proper: the commit the last completed drain ended on. The next drain asks GitHub for the changes between this commit and the current head. |
 | `remoteIdentity` | The Repo the records were built against: *(owner, repository, branch)*. |
 | `conflictBranch` | The name of this device's conflict branch, or nothing. Only the name is kept; where the branch currently points is always asked from GitHub. |
-| `heldPluginUpdates` | Plugin updates this device has deliberately not installed, because its Obsidian is too old to run them (chapter 7). Normally empty. While an update is held, that plugin's folder is left out of synchronization on this device, and leaving a file out of synchronization normally drops its baseline. The baselines are kept here instead and put back first when the hold ends; without them the old plugin files would look like new local files and be sent back, undoing the update on every other device. |
+| `heldPluginUpdates` | Plugin updates this device has deliberately not installed, because its Obsidian is too old to run them, together with a copy of those plugin files' baselines, which must survive until the update is installed (chapter 7). Normally empty. |
 
 **Written by** the drain, once, at its very end, and only if the drain completed. An
 interrupted drain leaves the anchor where it was, so the next drain asks about the
@@ -263,22 +268,32 @@ baselines go in one write (chapter 7).
 §1.7.1), so a crash while writing it costs at most that one write. If both copies
 are gone, the drain cannot ask for "changes since a commit". It reads the Repo's
 whole file list instead and compares each file with its baseline — which is also
-what a device's very first sync does, when it has no anchor yet. Files that already match are left alone. The same fallback is used when
-GitHub cannot answer the short question: when the anchor commit no longer exists
+what a device's very first sync does, when it has no anchor yet. Files that already
+match are left alone. The same fallback is used when GitHub cannot answer "what
+changed since the anchor": when the anchor commit no longer exists
 (someone rewrote the history), or when more files changed than GitHub lists in
 one answer (chapter 4).
 
-**The identity check.** A drain does not only run as part of a Sync. It also runs on
-its own: when the plugin starts, and on the automatic sync interval when the person
-has set Sync not to start with a Commit. A Commit can run on its own as well
-(§0.5). At the start of each of these,
-`remoteIdentity` is compared with the Repo named in the settings. If the
-person has pointed the plugin at a different repository or branch, nothing recorded
-against the old one is true for the new one, and all of it is wiped: progress log,
-journal, baselines, queue, conflict ledger, and finally the anchor, which is
-rewritten with the new identity. Conflict copies in the vault are left where they
-are, and so is the sync store: a version named by its fingerprint is the same in any
-repository, and the sweep removes what nothing needs any more.
+**The identity check.** If the person points the plugin at a different repository
+or branch, nothing this device recorded against the old one is true for the new one.
+This cannot be detected from the data: to a device with old baselines, an empty new
+repository looks exactly like a repository in which every file was deleted — and
+pulling that "deletion" would empty the vault. Only the identity tells the two
+apart.
+
+So before every Sync, and before every Commit or drain that runs on its own (a drain
+also runs by itself when the plugin starts, for example), `remoteIdentity` is
+compared with the Repo named in the settings. On a mismatch everything recorded
+against the old Repo is wiped: progress log, journal, baselines, queue, conflict
+ledger, and finally the anchor, which is rewritten with the new identity.
+
+Nothing the person wrote is lost by this. The vault is untouched, and with no
+baselines the next Commit records every file in it afresh against the new Repo.
+What disappears is only what exists nowhere in the vault — chiefly a deletion still
+waiting in the queue — because it referred to the old Repo. Conflict copies stay in
+the vault, and the sync store stays too: a version named by its fingerprint is the
+same in any repository, and the store's cleanup (§1.5.3) removes what nothing needs
+any more.
 
 The very first check on a device — or the first after an update from a build that
 did not record the identity — finds no identity on record. It records the current one
@@ -288,11 +303,6 @@ its baselines once, for nothing.
 The order is what makes the wipe safe to interrupt. The new identity is written
 **last**. Until then, a crash leaves the old identity on record, the next sync sees
 the same mismatch, and the whole wipe runs again.
-
-This check cannot be replaced by looking at the data. To a device with old
-baselines, an empty new repository looks exactly like a repository in which every
-file was deleted — and pulling that "deletion" would empty the vault. Only the
-identity tells the two apart.
 
 ### 1.5.2 Baselines
 
@@ -330,7 +340,8 @@ usually confined to a fraction of them. A file whose baseline is missing is trea
 as a file this device has never seen. If its content matches the Repo, the
 baseline is simply recorded again. If it differs, the engine decides with no base:
 for a note the result is a conflict copy, never a silent overwrite; for a file in
-configDir the Repo's version wins (chapter 4). Losing baselines costs extra work and
+configDir the Repo's version wins (chapter 4). The "newer edit wins" rule of §0.5
+needs a base to tell which side edited; without one the engine does not guess. Losing baselines costs extra work and
 possibly extra conflicts, never lost content.
 
 ### 1.5.3 The queue and the sync store
@@ -381,7 +392,8 @@ batch still waiting in the queue.
 **Goes away.** A batch is deleted once its commit is confirmed by GitHub. The sync
 store is cleaned at the start and at the end of each drain by the **sweep**, which
 keeps every version still named by a batch, the drain journal, the conflict ledger,
-the Deleted bin, or a Commit in progress, and removes the rest. The sweep decides by
+the Deleted bin (where the plugin keeps recently deleted files for a while, so they
+can be restored), or a Commit in progress, and removes the rest. The sweep decides by
 these references only; it never removes a version for being damaged.
 
 **If lost.** The store holds two kinds of version, and this is why it is called a
@@ -392,9 +404,11 @@ content from the vault if the file there still matches, and otherwise skips the
 entry for this round; the next Commit records the file again. If space ever had to
 be freed by force, only downloaded versions could go.
 
-The store's main gain is fewer network requests, not less disk space: a version
-this device sent becomes the remote version the next drain would otherwise
-download again.
+The store's main gain is fewer network requests, not less disk space. Inside one
+drain, a version this device has just sent becomes the remote version for the
+following batches, and its bytes are already in the store — nothing has to be
+downloaded. At the end of the drain the store is cleaned (step 2 of §1.4); by then
+no record needs those bytes.
 
 ### 1.5.4 The drain journal
 
@@ -407,9 +421,21 @@ conflict. There is no third, local version in it, and that is not an omission. T
 local version is in the batch, where the drain reads it. Once a file in a batch is
 decided, both halves move forward: the base becomes this batch's local version, and
 the remote becomes the decided result. The next batch that touches the same file is
-decided against that pair. So inside a drain, "remote" widens from §0.5's "the
-version on GitHub now" to "the version that will be on GitHub once this drain has
-sent what it decided".
+decided against that pair.
+
+An example shows why the base moves to the *local* version. Ann commits `ideas.md`
+twice while offline: batch 1 holds **L1**, batch 2 holds **L2**, which she wrote by
+editing **L1**. Meanwhile the phone sent **R**. Both were edited from **B**. The
+drain decides batch 1 with base **B**, local **L1**, remote **R**, and the merge gives
+**D1**, which contains both Ann's and the phone's edits; it is sent. For batch 2 the
+common ancestor of Ann's **L2** and GitHub's **D1** is **L1**: **L2** was made from it,
+and **D1** contains it. So batch 2 is decided with base **L1**, local **L2**, remote
+**D1**, and the merge adds Ann's second edit to **D1** while keeping the phone's. With
+**D1** as the base instead, the phone's edits would look like something **L2**
+removed, and the merge would undo them.
+
+So inside a drain, "remote" widens from §0.5's "the version on GitHub now" to "the
+version that will be on GitHub once this drain has sent what it decided".
 
 The journal also holds the drain's working copy of the conflict ledger (§1.5.6) and
 the name of the conflict branch, if this drain is using one. The ledger file is the
@@ -452,7 +478,8 @@ line in the log the next Commit would record **B** once more and send it again.
 
 **Holds** one line per file the current drain has settled with the Repo, written
 *after* the vault write or the push is confirmed — never before. Files in a manual
-conflict, and the plugin's own files, get no line.
+conflict get no line, because nothing about them is settled; nor do the plugin's
+own files, whose new version is installed only at the next start (chapter 7).
 
 **Written by** the drain. **Read by** the next Commit, which first replays the lines
 into the baselines and only then looks for changes, and by the next drain, which
@@ -475,7 +502,7 @@ drains — a person may take a week to decide — so they need a record of their
 
 - the version this device sent to its conflict branch;
 - the list of conflict copies in the vault, in the order they were created. The
-  newest is the one later merges compare with. An empty list is a valid state: the
+  newest is the working copy (chapter 5). An empty list is a valid state: the
   file is still in conflict, and its version is still held on the conflict branch,
   although no copy is in the vault at the moment. "No entry" means the file is not
   in conflict at all.
@@ -497,7 +524,10 @@ Nothing is lost, but the conflict is not detected again: the copies stay in the
 vault, and with no entry they hold nothing back. With no entry, the Commit compares
 the person's file with its baseline again, so in step 5 of §1.4 **L2** would be sent
 to `main` as an ordinary change, the other side's **P** remaining in the copy, and
-the conflict branch would be joined to `main` at the end of that drain.
+the conflict branch would be joined to `main` at the end of that drain. For that
+file, I2 then holds only in a weaker form: **P** is replaced on `main` without a
+decision by Ann, although it stays in the copy in her vault and in the Repo's
+history.
 
 ### 1.5.7 Other files
 
