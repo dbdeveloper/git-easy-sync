@@ -1,440 +1,735 @@
-# 1. Data Model
+# 1. Data Model: What a Device Remembers
 
-Part of the SYNC2 reference ([overview](../SYNC2.md)).
+Part of the SYNC2 reference ([overview](../SYNC2.md)). This chapter assumes the
+overview and nothing else.
 
-This chapter defines what the engine knows and where it keeps it. Every later
-chapter is an algorithm over these structures, so the vocabulary introduced
-here — *Vault*, *Repo*, *baseline*, *batch*, *sync store*, *journal*,
-*ledger* — is used without further definition elsewhere.
+The overview describes synchronization as two steps, **Commit** and **Drain**, with
+a queue between them, and a drain that decides each file by comparing three
+versions: **base**, **local** and **remote** (§0.5). This chapter answers the
+question those ideas leave open: *what does a device have to keep on its own disk
+for all of that to work, and why exactly that?*
+
+How to read it:
+
+- §1.1–§1.3 are the model: what is remembered, where, and how content is named.
+- §1.4 follows the example from the overview, record by record, including a
+  conflict from start to end. If you read only one section, read that one.
+- §1.5 describes each record in turn: what it holds, who writes it, when it goes
+  away, and what happens if it is lost.
+- §1.6 shows which record keeps which of the promises I1–I7.
+- §1.7 holds implementation notes — file formats, caching, code locations. It can
+  be skipped on a first reading.
 
 ---
 
-## 1.1 Three places, three versions
+## 1.1 Six records, and the questions they answer
+
+The engine keeps no copy of the repository's history (§0.2). What it keeps instead
+is the smallest set of records that lets it answer, at any moment, the questions a
+sync has to ask. There are six, and each exists because of one question:
+
+| The question | The record that answers it |
+|---|---|
+| What did this device and GitHub last agree on, file by file? | **Baselines** — one per synchronized file: the *base* of §0.5. |
+| What has this device changed that GitHub has not seen yet? | **The queue** of batches, and the **sync store** that holds their content: the *local* side. |
+| Where in GitHub's history did the last sync end? | **The anchor** — the GitHub commit the last completed drain ended on. The next drain asks GitHub what changed *since* that commit: the *remote* side. |
+| A drain was interrupted. What had it already worked out? | **The drain journal.** |
+| A drain was interrupted. Which files had it already finished? | **The progress log.** |
+| Which files are in conflict, and with what? | **The conflict ledger.** |
+
+The first three are the three versions of §0.5, turned into storage. None of them
+is a copy of a file the person is editing: the base is a fingerprint, the local
+version is a snapshot taken by the Commit, and the remote version stays on GitHub
+until it is needed. The last three exist because a drain can stop at any moment
+(§0.6) and because a conflict can stay open for days.
+
+A few smaller files exist as well; they are listed in §1.5.7.
+
+## 1.2 Three places
 
 A file under synchronization exists in up to three places:
 
-- **The Vault** — the user's Obsidian vault on this device. It is the only
-  place the user edits, and the engine treats it as the user's property: it
-  writes into the Vault only as the result of a decided merge, and never
-  deletes from it without a reason it can name.
-- **The Repo** — one branch of one GitHub repository, identified by
-  `(owner, repo, branch)`. It is the shared truth all devices converge on. The
-  engine reaches it only through the GitHub REST API. Next to it, each device
-  may own one **conflict branch** in the same repository (chapter 5), which
-  holds the versions that could not be merged automatically.
-- **The device's runtime state** — a folder the engine owns,
-  `<configDir>/plugins/<plugin-id>/.runtime/`. It records what this device
-  last agreed with the Repo, what it has committed but not yet pushed, and
-  where an interrupted sync stopped. It is per device and is **never
-  synchronized**: the change detector denies the whole `.runtime/` subtree by
-  a hardcoded rule, not by a `.gitignore` line a user could remove.
+- **The Vault** — Obsidian's folder on this device. It is the only place the
+  person edits. The engine treats it as the person's property. It writes there only
+  what a decision produced — a version received from GitHub, a merge result, a
+  conflict copy — and deletes there only for a reason it can name: another device
+  deleted a file this device had not changed, or a conflict copy has become
+  identical to its note.
+- **The Repo** — one branch of one GitHub repository, identified by the triple
+  *(owner, repository, branch)*. It is the shared truth all devices converge on,
+  and the engine reaches it only through GitHub's web API. Each device may also own
+  a private **conflict branch** in the same repository (§0.4, chapter 5).
+- **The device's own records** — the six records above, in a folder the plugin
+  owns: `<configDir>/plugins/<plugin-id>/.runtime/`, where *configDir* is
+  Obsidian's settings folder, usually `.obsidian/`. These records describe this
+  device's relationship with the Repo, so they are **never synchronized**: the
+  rule that excludes the whole `.runtime/` folder is written into the code, not
+  into a `.gitignore` the person could edit by mistake. This is a matter of
+  correctness, not tidiness: a record that travelled to another device would bring
+  this device's counters and agreements with it and corrupt that device's view.
 
-Every merge decision compares three versions of one path:
+## 1.3 How content is named
 
-| Name | Meaning | Where it comes from |
-|---|---|---|
-| **base** | The last version this device and the Repo agreed on | the per-file baseline (§1.4) |
-| **local** | What this device has to say about the path | a committed batch (§1.5), never the live Vault file |
-| **remote** | What the Repo says now | the delta between two Repo commits (chapter 4) |
+The engine never compares files by name and date to decide whether they are the
+same. It compares their **blob SHA**: the 40-character fingerprint git computes from
+a file's bytes (precisely, SHA-1 over `"blob <size>\0"` followed by the bytes).
+Two files with the same blob SHA have the same content; a one-byte difference gives
+a different SHA.
 
-`local` is deliberately not "the file on disk right now". The engine splits
-synchronization into two independent processes: the **commit pass** records
-local changes into an append-only queue of batches, and the **drain** later
-pushes those batches and pulls remote changes. The drain never scans the
-Vault for edits; it only sees what a commit recorded. This separation is what
-lets the user keep editing during a long drain without the drain reading a
-half-saved file, and what lets a commit made offline survive until the next
-network window.
+The engine uses git's own fingerprint rather than one of its own choosing so that a
+value computed on the device can be compared directly with the values GitHub
+reports, with nothing to translate.
 
-## 1.2 Identity of content
+Three conventions follow:
 
-Content is identified by its **git blob SHA-1** — the hash git itself computes
-over `"blob <size>\0" + bytes`. Using git's own identity, rather than a hash of
-our choosing, means a sha recorded locally can be compared directly with the
-shas the GitHub API returns, with no translation and no second hash.
+- **A deletion has a fingerprint too.** "This file is deleted" is written as the
+  all-zero SHA, `0000000000000000000000000000000000000000`. No content hashes to it,
+  so a deletion can travel through the same fields as a SHA. The one exception is
+  the batch, where a deletion is written as an empty SHA (`null`), because that is
+  what GitHub's own API uses for deletions.
+- **Size first, fingerprint second.** When two versions are compared and both sizes
+  are known, the sizes are compared first. Different sizes prove a change without
+  reading the file; equal sizes alone prove nothing and only lead to the
+  fingerprint.
+- **One shortcut is trusted.** A vault file whose size *and* modification time are
+  exactly those recorded when this device last agreed on it is taken as unchanged,
+  without reading it (§1.4, step 1). That is the only place a time stands in for
+  content, and it only ever concludes "unchanged since recorded"; a time never
+  proves that two versions differ (§1.7.6).
+- **Normalized text is compared in its normal form.** When the person turns on text
+  normalization, a text file is compared in its canonical form — line endings `LF`,
+  no byte-order mark, and a final newline added if it is missing — so two versions
+  that differ only in those details count as the same. Binary files and files in
+  configDir are never normalized: Obsidian rewrites its settings files itself. Chapter 3 describes where normalization is
+  applied.
 
-Two conventions follow from it:
+## 1.4 One sync, record by record
 
-- **The deletion sentinel.** A deletion is represented by the git null sha,
-  `0000000000000000000000000000000000000000` (`DELETED_SHA_HASH`,
-  `src/sync2/discovery.ts`). No real content hashes to it, so "deleted" can
-  travel through the same fields as a sha without a second channel. In a batch
-  entry the same meaning is carried by `sha: null`, the convention the GitHub
-  tree API itself uses for deletions.
-- **Size before hash.** Where only "did it change?" is asked and a size is
-  already at hand, sizes are compared first. A different size *proves* a
-  change and saves reading and hashing the file; an equal size proves nothing
-  and only invites the hash. This rule is applied wherever it fits — the
-  change detector, the crash repair of a batch — and is never inverted: equal
-  sizes are never taken as equality.
+This is the example of §0.3, Ann with a laptop and a phone, seen through the
+records: its four steps, then two more that show a conflict while it is open and
+when it is resolved. Fingerprints are shortened to letters: `ideas.md` has content
+**A** on both devices, and both devices' baselines say **A**. GitHub's `main` is at
+commit **C1**, and both anchors say **C1**.
 
-When the user enables text normalization, text files the user edits are
-compared in their canonical form — LF line endings, no byte-order mark, one
-trailing newline — not byte-for-byte: two versions that differ only in what
-normalization removes are the same content. Files under the configuration
-folder are never normalized; Obsidian rewrites them itself. Chapter
-3 describes where normalization is applied; here it matters only that a
-baseline sha is always the sha of the bytes *as they are in the Repo*.
+### Step 1 — the laptop records an edit (Commit)
 
-## 1.3 The sync anchor (hot metadata)
+Ann edits `ideas.md` on the laptop; its content is now **B**. She presses Sync. The
+Commit runs first:
 
-A handful of global values tell the engine where this device stands relative
-to the Repo. Losing them means the engine no longer knows what "changed since
-last time" means, so they get the most conservative storage in the project.
+1. It walks the vault and compares each file's size and modification time with
+   those stored in its baseline. For `ideas.md` they differ, so it reads the file
+   and computes its fingerprint: **B**, not the baseline's **A**. It is a change.
+   (A file whose size and time still match its baseline is not read at all — this
+   is what keeps the Commit fast on a large vault. Strictly, the Commit compares a
+   file with the newest version of it already waiting in the queue, if there is
+   one, and with the baseline otherwise; chapter 3 gives the full rule.)
+2. It copies the bytes it just read into the **sync store**, under the name **B**.
+   These are the very bytes it fingerprinted, so the file cannot change between the
+   two.
+3. It writes a **batch**: a small directory in the queue whose list says
+   "`ideas.md` → **B**, this size, this modification time". The list holds no file
+   content.
+
+Ann can keep typing now. Records on the laptop: one batch in the queue, **B** in the
+sync store. The baseline still says **A**, and the anchor still says **C1** — nothing
+has been agreed with GitHub yet.
+
+### Step 2 — the laptop sends it (Drain)
+
+The drain starts by asking GitHub for the head of `main`: still **C1**, equal to the
+anchor, so nobody else has changed anything. Then it takes the batch:
+
+1. It decides `ideas.md`: base **A** (the baseline), local **B** (the batch),
+   remote **A** (GitHub has not changed it). Only the local side differs, so the
+   local version wins.
+2. It uploads **B** and creates commit **C2** on `main`.
+3. Once GitHub has confirmed the commit, the drain saves its records in a fixed
+   order: the conflict ledger (unchanged here), the **drain journal**, a line in the
+   **progress log** ("`ideas.md` is settled at **B**"), and finally it deletes the
+   batch. An interruption from here on loses nothing it worked out.
+4. At the end it writes the results: the baseline of `ideas.md` becomes **B**, the
+   progress log is deleted, the anchor becomes **C2**, and the journal is deleted.
+   Last, it removes **B** from the sync store, because no batch, journal or conflict
+   needs it any more. The content is safe on GitHub, which can be asked for it by its
+   fingerprint.
+
+Records on the laptop afterwards: baseline **B**, anchor **C2**, nothing else.
+
+### Step 3 — the phone receives it (Drain)
+
+On the phone Ann opens Obsidian, which syncs. The Commit finds nothing (the phone
+changed nothing), so the queue is empty. The drain asks GitHub for the head: **C2**,
+which differs from the phone's anchor **C1**. So it asks GitHub for the list of
+files changed between **C1** and **C2**: `ideas.md`, now **B**.
+
+It decides `ideas.md`: base **A**, local **A** (no batch mentions the file, so the
+local side is unchanged), remote **B**. Only the remote side differs, so the remote
+version wins. The drain downloads **B**, checks the file in the vault once more just
+before writing (Ann might have started typing in it), writes **B** into the vault,
+and appends "`ideas.md` → **B**" to the progress log. At the end it sets the
+baseline to **B** and the anchor to **C2**, and clears the journal, the progress
+log and the downloaded copy.
+
+One detail is worth knowing. The drain records the baseline of `ideas.md` with a
+modification time of zero, because the time the phone's file system gave the file it
+just wrote is not something the drain controls. The phone's next Commit therefore
+sees a time that differs from the baseline, reads the file once, finds fingerprint
+**B** equal to the baseline, and stores the real time. From then on the file is not
+read again until it changes.
+
+### Step 4 — a conflict
+
+Ann edits the same sentence on both devices: the phone's version is **P**, the
+laptop's **L**. The phone syncs first, exactly as in step 2: `main` moves to **C3**
+with **P**, and the phone's baseline and anchor follow.
+
+The laptop's Commit records **L** in a batch, as in step 1. Its drain finds `main`
+at **C3**, and the list of changes since **C2** contains `ideas.md` → **P**. Now it
+decides `ideas.md` with base **B**, local **L** and remote **P**: both sides differ.
+It tries a three-way merge, the edits overlap, and the merge fails. From here the
+records change in a new way:
+
+- **L** does not go to `main`. It goes to the laptop's **conflict branch** on GitHub.
+  The name of that branch is written into the drain journal while the drain runs,
+  and into the anchor's record when the drain ends, so the next drain finds the
+  same branch again.
+- The vault gets a conflict copy of `ideas.md` holding **P**, next to Ann's file
+  holding **L**.
+- The **conflict ledger** gets an entry for `ideas.md`: the version this device sent
+  to the conflict branch (**L**), and the conflict copy in the vault (**P**).
+- The baseline of `ideas.md` becomes **P** and the anchor **C3**. That is what
+  GitHub's `main` now holds; the disagreement is recorded in the ledger, not in the
+  baseline.
+
+### Step 5 — the conflict is open, and Ann keeps writing
+
+Ann does not resolve the conflict at once. Her laptop file holds **L**, but its
+baseline now says **P**. By the rule of step 1, every Commit would see **L ≠ P** and
+record **L** again, and the drain would send it to `main` — exactly what the conflict
+is meant to prevent. Two rules stop that, and both read the conflict ledger:
+
+- **The Commit compares a conflicted file with its conflict-branch version, not
+  with its baseline.** While the ledger says `ideas.md` is in conflict, the Commit's
+  question is "does the file differ from **L**, the version on the conflict branch?"
+  An untouched **L** is therefore not recorded again.
+- **The drain sends edits of a conflicted file to the conflict branch.** Ann adds a
+  paragraph; the file is now **L2**. The Commit records **L2** once, because it
+  differs from **L**. The drain finds `ideas.md` in the ledger, sends **L2** as a new
+  commit on the conflict branch, not on `main`, and updates the ledger entry: the
+  version on the conflict branch is now **L2**. The conflict copy is left as it is.
+
+So while the conflict is open, `main` keeps **P**, the conflict branch collects every
+version Ann writes, and the baseline stays **P**. The rest of the vault syncs as
+usual.
+
+### Step 6 — Ann resolves the conflict
+
+Ann resolves the conflict by deleting the copy: her version wins. Her file holds
+**L2**, the baseline still says **P**. With the copy gone, the conflict is no longer
+in force, so the Commit goes back to comparing the file with its baseline: **L2 ≠
+P**, an ordinary change, recorded once. The drain sees that the copy is gone, drops
+the ledger entry, and sends **L2** to `main`. Once no conflict is left, it joins the conflict branch to
+`main` with a merge commit and deletes the branch (§0.4), and the branch name is
+cleared.
+
+## 1.5 The records in detail
+
+Each record below is described the same way: what it is for, what it holds, who
+writes it and when it goes away, and what happens if it is lost or damaged.
+
+### 1.5.1 The anchor
+
+**For.** Remembering where in the Repo's history the last completed drain ended,
+and a few other values that describe this device's relationship with the Repo as a
+whole.
+
+**Holds.**
 
 | Field | Meaning |
 |---|---|
-| `lastSyncCommitSha` | The Repo commit the last completed drain ended on — the starting point of the next remote delta |
-| `lastSyncTreeSha` | The tree of that commit, stored beside it as one pair |
-| `lastCommitMtime` | A modification-time watermark for the change detector (see the note below) |
-| `remoteIdentity` | `(owner, repo, branch)` the state was built against |
-| `conflictBranch` | This device's conflict branch, `{ name, head }`, or `null` |
-| `heldPluginUpdates` | Plugin updates held back because this Obsidian cannot load them (chapter 7); `{}` normally |
+| `lastSyncCommitSha` | The anchor proper: the commit the last completed drain ended on. The next drain asks GitHub for the changes between this commit and the current head. |
+| `remoteIdentity` | The Repo the records were built against: *(owner, repository, branch)*. |
+| `conflictBranch` | The name of this device's conflict branch, or nothing. Only the name is kept; where the branch currently points is always asked from GitHub. |
+| `heldPluginUpdates` | Plugin updates this device has deliberately not installed, because its Obsidian is too old to run them (chapter 7). Normally empty. While an update is held, that plugin's folder is left out of synchronization on this device, and leaving a file out of synchronization normally drops its baseline. The baselines are kept here instead and put back first when the hold ends; without them the old plugin files would look like new local files and be sent back, undoing the update on every other device. |
 
-Implementation: `src/sync2/hot-metadata.ts`.
+**Written by** the drain, once, at its very end, and only if the drain completed. An
+interrupted drain leaves the anchor where it was, so the next drain asks about the
+same span of history again — together with the journal, that is how it resumes.
+`heldPluginUpdates` is the exception: it is written in the middle of a drain, when an
+update is held or released, and a held update's record and its copy of the
+baselines go in one write (chapter 7).
 
-**Storage: a two-slot ping-pong.** The values live in two files,
-`metadata-a.json` and `metadata-b.json`, each carrying a monotonically
-increasing integer `seq`. Reading takes the slot with the highest valid `seq`.
-Writing goes to the *other* slot — the one with the smaller `seq` — with the
-next `seq`. The slot holding the maximum `seq` is never written.
+**If lost.** The anchor is kept in two alternating copies (§0.6, details in
+§1.7.1), so a crash while writing it costs at most that one write. If both copies
+are gone, the drain cannot ask for "changes since a commit". It reads the Repo's
+whole file list instead and compares each file with its baseline — which is also
+what a device's very first sync does, when it has no anchor yet. Files that already match are left alone. The same fallback is used when
+GitHub cannot answer the short question: when the anchor commit no longer exists
+(someone rewrote the history), or when more files changed than GitHub lists in
+one answer (chapter 4).
 
-This is why a plain, non-atomic file write is safe here. A write that is torn
-by a crash or power loss damages only the slot being replaced; the other slot
-still holds the last good state, and the damaged slot reads as invalid and
-becomes the next write target, so it heals without a repair path. The target
-slot and the next `seq` are derived from the disk on every write, never from
-memory, because the disk can change in ways memory cannot see: a torn slot
-after a crash, a reset that wiped `.runtime/`, a restored backup.
+**The identity check.** A drain does not only run as part of a Sync. It also runs on
+its own: when the plugin starts, and on the automatic sync interval when the person
+has set Sync not to start with a Commit. A Commit can run on its own as well
+(§0.5). At the start of each of these,
+`remoteIdentity` is compared with the Repo named in the settings. If the
+person has pointed the plugin at a different repository or branch, nothing recorded
+against the old one is true for the new one, and all of it is wiped: progress log,
+journal, baselines, queue, conflict ledger, and finally the anchor, which is
+rewritten with the new identity. Conflict copies in the vault are left where they
+are, and so is the sync store: a version named by its fingerprint is the same in any
+repository, and the sweep removes what nothing needs any more.
 
-**One blob, not one file per field.** Every write persists all fields
-together. `lastSyncCommitSha` and `lastSyncTreeSha` describe one point in the
-Repo's history; a crash between writing one and the other would leave an
-anchor that points at two different places. `heldPluginUpdates` lives here for
-the same reason: a held update and the per-file baselines it set aside must
-change together (chapter 7).
+The very first check on a device — or the first after an update from a build that
+did not record the identity — finds no identity on record. It records the current one
+and wipes nothing; treating it as a mismatch would cost every existing installation
+its baselines once, for nothing.
 
-**A counter, not a clock.** `seq` orders writes; a clock can step backwards,
-tie within a millisecond, or differ between the moments two slots were
-written. The payload carries no timestamp at all, so nothing can mistake one
-for the discriminator.
+The order is what makes the wipe safe to interrupt. The new identity is written
+**last**. Until then, a crash leaves the old identity on record, the next sync sees
+the same mismatch, and the whole wipe runs again.
 
-**Leniency per field.** A malformed field reads as its default instead of
-disqualifying the slot; only a missing `seq` or unparseable JSON does. A
-held-update record missing either its condition or its saved baselines is
-dropped whole, because acting on half of it would hold paths whose baselines
-are gone.
+This check cannot be replaced by looking at the data. To a device with old
+baselines, an empty new repository looks exactly like a repository in which every
+file was deleted — and pulling that "deletion" would empty the vault. Only the
+identity tells the two apart.
 
-**The identity check.** At the start of every sync the recorded
-`remoteIdentity` is compared with the current settings
-(`Sync2Manager.reconcileRemoteIdentity`). A mismatch means the user pointed
-the plugin at a different repository or branch, and nothing recorded against
-the old one is valid. The progress log, the drain journal and the baselines
-are wiped first; then the anchor is reset to the new identity; then the queue
-and the conflict records are cleared. Wiping the old state before recording
-the new identity makes that part safe to interrupt: until the identity is
-recorded, the next sync sees the same mismatch and wipes again. Conflict copies
-in the Vault are left untouched, as a reset leaves them. The data cannot make this decision on its own — a different
-repository can look exactly like a mass deletion — so only identity can.
+### 1.5.2 Baselines
 
-> **Note for the owner (open).** In the current code nothing writes
-> `lastCommitMtime`; it is always `null`, so the change detector never uses the
-> watermark and always falls through to the per-file stat comparison (§1.4).
-> `lastSyncTreeSha` is written by the drain's epilogue and read only by that
-> same epilogue, to avoid re-fetching the tree when the head did not move; no
-> other code reads it. This note is temporary: it is removed once the owner
-> has decided what both fields should be.
+**For.** The *base* of every decision. A baseline records, for one file, the
+fingerprint of the version this device and the Repo last agreed on. Comparing the
+local and remote versions with it is what tells "the other device changed this"
+from "both devices changed this" (§0.5). Baselines are therefore not a cache: they
+cannot be recomputed from the vault or from GitHub alone.
 
-## 1.4 Per-file baselines (cold metadata)
+**Holds**, per file: the agreed fingerprint, and the size and modification time the
+file had in the vault when the agreement was recorded. The size and time serve the
+Commit's shortcut: a file whose current size and time equal the stored ones is
+unchanged and is not read (§1.4, step 1).
 
-For every synchronized path the engine records its **baseline**: the blob sha
-of the version this device and the Repo last agreed on, together with the
-local `(mtime, size)` observed when that agreement was recorded.
+**Written by**, only when an agreement with the Repo has been reached:
+
+- the **drain**, for every file it sent, received or deleted, and for every file it
+  found already equal on both sides, all at once at its end;
+- the **progress log** replay (§1.5.5), for agreements an interrupted drain had
+  already reached;
+- the plugin's **start-up**, after it has installed a new version of itself that
+  arrived through sync (chapter 7);
+- the **release of a held plugin update**, which puts back the baselines it set
+  aside, and records the files it then installs (chapter 7).
+
+Two operations erase baselines wholesale: the identity check (§1.5.1) and Reset, a
+command in the settings that returns the plugin to a clean state.
+
+The Commit never records a new agreed fingerprint. It only updates the stored size
+and time of a file it found unchanged, and drops the baselines of files that are no
+longer synchronized.
+
+**If lost.** Baselines are stored in 64 separate files (§1.7.2), so damage is
+usually confined to a fraction of them. A file whose baseline is missing is treated
+as a file this device has never seen. If its content matches the Repo, the
+baseline is simply recorded again. If it differs, the engine decides with no base:
+for a note the result is a conflict copy, never a silent overwrite; for a file in
+configDir the Repo's version wins (chapter 4). Losing baselines costs extra work and
+possibly extra conflicts, never lost content.
+
+### 1.5.3 The queue and the sync store
+
+**For.** The *local* side: everything this device has changed and GitHub has not yet
+received.
+
+**Holds.** The queue is a folder of **batches** in the order they were recorded. A
+batch is a directory with one list, its *metafile*, naming up to 100 files. For each
+file the list holds its path, its fingerprint (empty for a deletion), its size and
+its modification time at the moment of the Commit. The batch also records that
+moment, which later becomes the date of the GitHub commit.
+
+The list holds **no file content**. Content lives in the **sync store**, a folder
+with one file per version, named by its fingerprint. A batch refers to content by
+fingerprint, and the drain reads the bytes from the store.
+
+This split has three consequences later chapters rely on:
+
+- **A version is stored once**, however many batches, merges or conflicts refer to
+  it.
+- **Content is protected before any list names it.** The Commit stores a version
+  first and writes the list after it. In between, nothing names the version, so the
+  Commit *pins* it — marks it, in memory, as in use — and a cleanup running at the
+  same moment leaves it alone; the pin is released once the list is on disk. A list
+  can still name a version the store does not have (after damage, or for a change
+  recorded without a fingerprint). The drain then takes the content from the vault
+  — or, if the file has changed since, drops that one entry for the next Commit to
+  record afresh (chapter 3).
+- **A file name is a claim, not a proof.** After a power loss a phone can leave a
+  file with the right name and size but wrong bytes. The first time a drain reads a
+  version from the store, it recomputes the fingerprint; a mismatch is treated as if
+  the version were missing.
+
+**Written by** the Commit (new batches, at the end of the queue, and their content)
+and the drain (which takes batches from the front, and adds to the store the
+versions it downloads and the results of its merges). The two do not lock
+each other out. Two small marker files in each batch directory, `.attempted-commit`
+and `.attempted`, tell them which batches each may touch, and the only lock is per
+version, in memory, around storing and removing it (chapter 3).
+
+**Batches are not merged by default.** Each Commit with changes makes its own
+batches, and each batch becomes its own commit on GitHub (§0.4). Only if the person
+turns on the setting that folds work done offline into one commit
+(`consolidateCommits`, off by default) does a new Commit add its changes to the last
+batch still waiting in the queue.
+
+**Goes away.** A batch is deleted once its commit is confirmed by GitHub. The sync
+store is cleaned at the start and at the end of each drain by the **sweep**, which
+keeps every version still named by a batch, the drain journal, the conflict ledger,
+the Deleted bin, or a Commit in progress, and removes the rest. The sweep decides by
+these references only; it never removes a version for being damaged.
+
+**If lost.** The store holds two kinds of version, and this is why it is called a
+store and not a cache. Versions received from GitHub can be downloaded again.
+Versions created on this device — committed content, merge results — exist nowhere
+else until they are sent. When one is missing or damaged, the drain takes the
+content from the vault if the file there still matches, and otherwise skips the
+entry for this round; the next Commit records the file again. If space ever had to
+be freed by force, only downloaded versions could go.
+
+The store's main gain is fewer network requests, not less disk space: a version
+this device sent becomes the remote version the next drain would otherwise
+download again.
+
+### 1.5.4 The drain journal
+
+**For.** Letting an interrupted drain resume instead of starting over. A drain can
+cover many batches and, on a poor connection, several attempts hours apart.
+
+**Holds.** For each file the drain is handling, a **tracked file**: the base it is
+deciding against, the remote version, and whether the file has turned out to be a
+conflict. There is no third, local version in it, and that is not an omission. The
+local version is in the batch, where the drain reads it. Once a file in a batch is
+decided, both halves move forward: the base becomes this batch's local version, and
+the remote becomes the decided result. The next batch that touches the same file is
+decided against that pair. So inside a drain, "remote" widens from §0.5's "the
+version on GitHub now" to "the version that will be on GitHub once this drain has
+sent what it decided".
+
+The journal also holds the drain's working copy of the conflict ledger (§1.5.6) and
+the name of the conflict branch, if this drain is using one. The ledger file is the
+durable record; after each batch the drain saves the ledger first and then the
+journal, so a conflict the journal knows about is always in the ledger too. A
+resumed drain does not take its conflicts from the journal: it reloads the ledger
+and looks at the vault.
+
+The journal holds only fingerprints, sizes and similar facts. Content stays in the
+sync store.
+
+**Written by** the drain, after each batch it finishes, never per file — and also
+when it first creates a conflict branch name and at the steps of joining the conflict
+branch to `main`. Never after the drain has started writing into the vault.
+
+**Goes away** when the drain completes: the drain deletes it after writing the
+anchor. A journal found at the start of a drain therefore means "the last drain did
+not finish", and the new drain continues from it.
+
+What the journal deliberately does **not** hold is the head of `main`. It is always
+asked from GitHub, because a head remembered from an interrupted attempt may be
+days old.
+
+Why the conflict branch's name is in two places: while a drain runs, the journal is
+its working state, and the name is part of it. Between drains there is no journal,
+so the anchor carries the name forward.
+
+**If lost.** The drain starts from the anchor again and repeats the work. Batches
+already sent were deleted the moment their commits were confirmed, and their files
+are in the progress log, so they are not sent twice.
+
+### 1.5.5 The progress log
+
+**For.** Making sure that work an interrupted drain had already finished is not
+mistaken for new local edits. Without it, a drain that wrote **B** into the vault
+and then died would leave a vault file **B** next to a baseline **A**, and the next
+Commit would report **B** as Ann's own change. The same holds for a file the drain
+*sent*: its batch is already gone, but its baseline still says **A**, so without a
+line in the log the next Commit would record **B** once more and send it again.
+
+**Holds** one line per file the current drain has settled with the Repo, written
+*after* the vault write or the push is confirmed — never before. Files in a manual
+conflict, and the plugin's own files, get no line.
+
+**Written by** the drain. **Read by** the next Commit, which first replays the lines
+into the baselines and only then looks for changes, and by the next drain, which
+does the same when it starts. Replaying deletes the log.
+
+**Goes away** at the end of a completed drain, after the drain has written the
+baselines itself.
+
+**If lost.** A damaged line — typically the last one, being written when the power
+failed — is skipped. If the whole log is lost, the files it listed can come back as apparent
+local changes, which the next drain then finds already equal to the Repo: extra
+work, no wrong result.
+
+### 1.5.6 The conflict ledger
+
+**For.** Remembering the conflicts that are open on this device. Conflicts outlive
+drains — a person may take a week to decide — so they need a record of their own.
+
+**Holds**, per file in conflict:
+
+- the version this device sent to its conflict branch;
+- the list of conflict copies in the vault, in the order they were created. The
+  newest is the one later merges compare with. An empty list is a valid state: the
+  file is still in conflict, and its version is still held on the conflict branch,
+  although no copy is in the vault at the moment. "No entry" means the file is not
+  in conflict at all.
+
+The two halves can be recovered in different ways. The conflict copies are files in
+the vault, so they can be found again by looking at the vault. The version on the
+conflict branch can only be fetched from GitHub. So any code that rewrites an
+entry — for example to update the list of copies — must keep the conflict-branch
+half exactly as it was.
+
+**Written by** the drain. The only other writers are the identity check (§1.5.1),
+which empties it, and Reset, which deletes it. Everything else — the plugin's conflict views, the Commit — only
+reads it, together with the files on disk, to answer one question: *is this conflict
+still in force?* That answer comes from one place in the code, so every part of the
+plugin agrees on it (chapter 5).
+
+**If lost.** It reads as empty, and the plugin logs that as a real degradation.
+Nothing is lost, but the conflict is not detected again: the copies stay in the
+vault, and with no entry they hold nothing back. With no entry, the Commit compares
+the person's file with its baseline again, so in step 5 of §1.4 **L2** would be sent
+to `main` as an ordinary change, the other side's **P** remaining in the copy, and
+the conflict branch would be joined to `main` at the end of that drain.
+
+### 1.5.7 Other files
+
+All of these live in `.runtime/` unless noted otherwise.
+
+Files fall into two kinds. **Data files** have ordinary names. **Marker files** —
+files whose presence decides something; they may also carry content — start with a
+dot and have no extension, wherever they live. The convention makes a marker recognizable at
+a glance, and outside `.runtime/` the dot also hides it from Obsidian's file list.
+
+| File | What it is for |
+|---|---|
+| `.recheck-paths` | Files a drain had to skip (writing into the vault failed, or a plugin update could not be installed), and files the plugin's start-up code asks to have checked again. Written *before* the drain moves on, so the anchor can move forward without hiding the file. The next drain asks GitHub about each one again. |
+| `vault-step-progress.jsonl` | The progress log (§1.5.5). |
+| `push-queue/<batch>/.attempted-commit`, `.attempted` | Which batches the Commit and the drain may touch (chapter 3). |
+| `.sync_network_error` | The last network failure that outlasted every retry, so the settings page can still show it after a restart; removed by the first network call that succeeds (chapter 6). |
+| `diff2-layout-restore.json` | Which conflict-editor tabs to reopen after a restart. Not part of the engine. |
+| `gitignore-seeds.json` | The plugin writes rules into `.gitignore` files to keep its own and Obsidian's private files out of the Repo (chapter 2). This file holds the fingerprints of what it wrote, so the first sync treats that content as a base and not as the person's edit. |
+| `sibling-tx-mark.json` | A write of conflict copies that is in progress — a new copy, or a newer version of the other side replacing an existing copy — so a crash in the middle can be completed (chapter 5). |
+| `.gitignore-migration-done` | A one-time cleanup of older `.gitignore` rules has run (chapter 2). |
+| `.self-update-applied` | What the plugin's start-up code installed when a new version of the plugin arrived through sync, so the baselines can learn it (chapter 7). |
+| `.token_expired` | The last known state of the GitHub token, for the settings page and the status bar. The value in memory decides; the file only carries it across restarts. |
+| `commit-stats.json` | Timings from which the Commit estimates how long it will take, to decide whether to show a progress notice (chapter 9). It can never affect data. |
+| `push-queue/<batch>/uploaded-blobs.json` | Contents of a batch already uploaded to GitHub, so a retried send continues instead of uploading again (chapter 4). |
+| `push-queue-staging/` | Where a new batch is assembled before it is moved into the queue in one step (chapter 3). |
+| `deleted.json`, `diff2-autosave/` | The state of the plugin's conflict editor and of its **Deleted bin**, which keeps recently deleted files for a while so they can be restored. Not part of the engine; the sweep keeps the versions the bin still needs. |
+| `../.reset-in-progress`, `../.gitignore-migration-in-progress` | Markers that must survive **Reset** — a command in the settings that returns the plugin to a clean state and deletes `.runtime/` entirely — so they live one folder up. |
+
+## 1.6 Which record keeps which promise
+
+The promises I1–I7 of §0.7 are kept by the records together with the algorithms of
+later chapters. The records' share is this:
+
+| Promise | What the records contribute |
+|---|---|
+| I1 — no local change lost | A change exists in the queue and the sync store from the moment of the Commit until GitHub confirms it. A stored version is pinned until a list names it, and a missing version falls back to the vault. |
+| I2 — no remote change overwritten | The baseline is the base of every decision, so "both changed" is always recognized. When baselines are lost, a note gets a conflict copy, not an overwrite. |
+| I3 — synchronization settles | The anchor moves forward only after a complete drain; `.recheck-paths` keeps every skipped file on the list until it is settled. |
+| I4 — a batch is all-or-nothing | A batch is assembled in `push-queue-staging/` and enters the queue in one move; the marker files decide which batches a drain may take. |
+| I5 — consistent bookkeeping | Baselines change only on an agreement with the Repo. The progress log is replayed before the next Commit looks for changes. The identity check wipes everything that belongs to another Repo. |
+| I6 — nothing retries forever | Every record can be left as it is at any point, so the drain can stop and let the next run continue. |
+| I7 — a crash after any batch is harmless | The journal is written after each batch, the progress log after each confirmed write, and the anchor only at the end. Every record's write is safe to interrupt (§1.7). |
+
+## 1.7 Implementation notes
+
+This section is for readers changing the code. The design decisions at the end
+explain choices that look surprising from outside.
+
+### 1.7.1 Two alternating copies: the anchor and the journal
+
+Code: `src/sync2/hot-metadata.ts` (the anchor, `metadata-a.json` /
+`metadata-b.json`), `src/sync2/drain-journal.ts` (the journal,
+`tracked-files-a.json` / `tracked-files-b.json`).
+
+Each copy carries an integer `seq` that grows by one with every write. Reading
+takes the copy with the higher valid `seq`. Writing always replaces the *other*
+copy, the one with the lower `seq`, and gives it the next number. The copy with the
+higher `seq` is never written.
+
+This is why an ordinary file write, with no atomic rename, is safe here. A write
+torn by a crash damages only the copy being replaced; the other copy still holds
+the last good state. The damaged copy reads as invalid and is the next write's
+target, so it heals without a repair step. Which copy to write, and the next
+`seq`, are worked out from the disk on every write, never remembered in memory:
+the disk can change in ways memory does not see — a torn copy after a crash, a
+Reset that deleted `.runtime/`, a restored backup.
+
+- **One write carries every field.** Values that change for one event — the anchor
+  commit and the conflict-branch name at the end of a drain; a held plugin update
+  and the baselines it set aside — go in one write, so a crash cannot leave half of
+  the event.
+- **A counter, not a clock.** A clock can go backwards or give two writes the same
+  value. The copies carry no timestamp at all, so nothing can mistake one for the
+  counter.
+- **Slot choice in detail.** On equal `seq` the copy `a` is read and `b` written; an
+  invalid copy counts as `seq` −1; with both invalid, the next write gets `seq` 0.
+  A damaged copy is never deleted — it is simply the next one overwritten. The two
+  copies are separate files, so a torn write cannot reach the other one, and parsing
+  plus a shape check is enough; no checksum is needed.
+- **A write succeeded when it did not throw.** There is no read-back. The value in
+  memory changes only after the write returns, so a failed write needs no rollback.
+- **Lenient per field.** A malformed field reads as empty without invalidating the
+  copy; only a missing `seq` or unreadable JSON does. A held-update entry missing
+  either of its halves is dropped whole, because acting on half of it would hold
+  files whose baselines are gone.
+
+### 1.7.2 Baselines in 64 files
+
+Code: `src/sync2/file-baselines.ts`; files `.runtime/file-baselines/<id>.json`.
 
 ```ts
 interface FileBaseline {
-  baselineSha: string; // the diff3 base
-  mtime: number;       // local stat at the time of agreement
+  baselineSha: string; // the agreed fingerprint: the base of every decision
+  mtime: number;       // the vault file's modification time when it was agreed
   size: number;
 }
 ```
 
-The baseline plays two roles:
+- **Buckets.** A path's baseline lives in one of 64 files, chosen by a hash of the
+  path (FNV-1a, 32-bit, modulo 64). A change to one file rewrites one bucket, not
+  the whole map, and a torn write damages one bucket. Each bucket is written through
+  `atomicWriteFile` (chapter 6). The hash function and the number 64 together define
+  where every path's baseline is stored, so neither can change without moving every
+  baseline of every vault.
+- **A small cache.** Six buckets are kept in memory. Any access, a read included,
+  makes a bucket the most recent, so a bucket that is often read and never written
+  does not drop out. Writes go to disk at once.
+- **Group access.** `getMany`, `setMany` and `removeMany` sort the paths by bucket
+  and open each bucket once: ten paths in three buckets cost three reads and three
+  writes. A loop of single calls across more than six buckets would evict and re-read
+  on every step, so a per-path loop over many files is not merely slower — it is a
+  pattern the code must not use. A full pass (`forEachBucket`) reads each bucket once and does not
+  put what it read into the cache, so it does not push out the working set.
+- **Times after a drain.** The drain writes a new baseline with `mtime: 0` (§1.4,
+  step 3). A precise time would be harmful, not just unneeded: if the person edited
+  the file during the drain without changing its size, a recorded time could match
+  the edited file and hide that edit from every later Commit. With zero, the next
+  Commit reads the file exactly once. If a baseline's fingerprint did not change,
+  the drain keeps the stored size and time instead (`keepProvenStats`), so an
+  unchanged file is not read again.
+- **A damaged bucket reads as empty**, and is replaced by the next write to it.
 
-1. **It is the base of every three-way decision.** `local == base` means "this
-   device did not change the path"; `remote == base` means "nobody else did".
-   Without it, two different versions of a file cannot be told apart from an
-   edit on one side, and the engine would have to raise a conflict where a
-   clean pull or push was correct. Baselines are therefore *not* a cache; they
-   cannot be recomputed from either side alone.
-2. **Its stat pair is the change detector's short-circuit.** If a file's
-   current `(mtime, size)` equals the recorded pair, the file is unchanged and
-   is not read. Only a stat mismatch costs a read and a hash.
+### 1.7.3 The queue and the sync store
 
-Implementation: `src/sync2/file-baselines.ts`.
-
-**Storage: hash buckets.** The map is split into 64 buckets,
-`.runtime/file-baselines/<id>.json`, where the bucket of a path is FNV-1a
-(32-bit) of the path modulo 64. A change to one file rewrites one bucket, not
-a map of the whole vault, and a torn write can damage one bucket, not all of
-them. Each bucket is written through `atomicWriteFile` (chapter 6). The hash
-function and the bucket count together are the on-disk layout: changing
-either would move every path of every vault, so both are fixed.
-
-**A small MRU cache.** Six buckets are kept in memory; any access, a read
-included, refreshes a bucket's recency, so a bucket that is read often but
-never written does not age out. Writes go through to disk immediately.
-
-**Group access is the primary interface.** `getMany`, `setMany` and
-`removeMany` group the requested paths by bucket and open each bucket once.
-With six buckets in memory, a loop that sets paths one by one across more
-buckets than that would evict and re-read on every step; the grouped calls
-make "ten paths in three buckets" cost exactly three bucket reads and three
-writes. Full scans (`forEachBucket`) read every bucket once and do not insert
-what they read into the cache, so a scan does not wipe the working set.
-
-**Who writes baselines.** A baseline records an *agreement* with the Repo, so
-it is written only when one has been reached:
-
-- the **drain**, after it has applied a remote version to the Vault, deleted a
-  file the Repo deleted, or pushed a local version (the epilogue writes them
-  all at once);
-- the **progress log** replay (§1.8), for agreements a drain reached before it
-  was interrupted;
-- the **self-update settle** at start-up, when the bootloader has applied a
-  new build of this plugin (chapter 7);
-- the **hold lift**, which restores the baselines it set aside (chapter 7).
-
-The commit pass never records a new `baselineSha`. It only refreshes the stat
-pair of a file that was touched but whose content still equals its baseline,
-and forgets the baselines of paths that have left the synchronized set.
-
-The drain writes a new baseline with `mtime: 0`, because the local mtime of a
-file it just wrote is not a fact it controls. The first commit pass after it
-sees the stat mismatch, hashes the file once, finds it equal to the baseline
-and records the real stat pair. If the baseline sha did not change, the drain
-keeps the existing stat pair instead (`keepProvenStats`), so an unchanged file
-is not re-hashed.
-
-**Losing a bucket.** A bucket that cannot be parsed reads as empty: its paths
-become paths the device has never seen. The next commit pass re-reads and
-re-hashes them, and the drain decides each one without a base. Where a path
-reaches the three-way decision with different content on both sides and no
-base, the rules treat it as created independently on both sides: for an
-ordinary file the result is a conflict copy, never a silent overwrite; for a
-configuration file the Repo's version wins (chapter 4). The cost of the loss
-is extra work and possibly extra conflicts, not lost content.
-
-## 1.5 The commit queue and the sync store
-
-A commit pass produces a **batch**: a directory under `.runtime/push-queue/`
-holding one metafile, `meta.json`.
+Code: `src/sync2/batch-metafile.ts`, `batch-writer.ts`, `get-batch.ts`,
+`sync-store.ts`; folders `.runtime/push-queue/<id>/` and `.runtime/sync_store/`.
 
 ```ts
-interface BatchMetafile {
+interface BatchMetafile {        // push-queue/<id>/meta.json
   v: 1;
   id: string;
-  createdAt: number;   // the local commit moment
-  entries: BatchEntry[];
+  createdAt: number;             // the moment of the Commit
+  entries: BatchEntry[];         // at most 100 (MAX_BATCH_ENTRIES)
 }
 interface BatchEntry {
   path: string;
-  sha: string | null;       // null = deletion
+  sha: string | null;            // null = deleted
   size: number | null;
-  mtime: number | null;     // local mtime at commit time
-  deletedSha: string | null;// deletion only: the last live bytes, kept for restore
+  mtime: number | null;          // the vault file's time at the Commit
+  deletedSha: string | null;     // deletions only: the last content, for the Deleted bin
 }
 ```
 
-Implementation: `src/sync2/batch-metafile.ts`, `batch-writer.ts`,
-`get-batch.ts`.
+- `deletedSha` is separate from `sha` on purpose: `sha: null` is what tells GitHub
+  "delete", and `deletedSha` lets the Deleted bin offer the file back after the
+  deletion was committed.
+- The metafile parser is strict about structure — one malformed entry rejects the
+  whole file — but ignores fields it does not know.
+- Every code path that rewrites a metafile — crash repair, and folding a new
+  Commit into the last batch when `consolidateCommits` is on — rebuilds each entry from the fields the parser
+  knows. A field the parser does not carry is erased by ordinary operation.
+- The sync store names each file by its fingerprint. A Commit in progress *pins*
+  the versions it has written but not yet listed, so a sweep running at the same
+  time does not remove them.
 
-The metafile is the batch's only content list, and it carries **no file
-content**. The bytes of every version the engine handles live in the **sync
-store**, `.runtime/sync_store/<sha>`: one file per blob, named by its git
-blob sha (`src/sync2/sync-store.ts`). A batch refers to content by sha.
-
-This design has three consequences that later chapters rely on:
-
-- **A version is stored once**, however many batches, merges or conflict
-  records refer to it.
-- **Metadata is written before content.** The commit records the metafile
-  first and the blobs after it. A crash in between leaves a metafile that
-  names blobs not yet present — which the drain can detect and repair from
-  the Vault, or discard if the file has changed since (chapter 3) — but never
-  an unreferenced blob that a cleanup could reap while a batch still needs it.
-- **A file name is a claim, not a proof.** On a mobile device a power loss
-  without `fsync` can leave a file with the right name and size and wrong
-  bytes. The first read of a blob within a drain hashes it (*hash-on-load*)
-  and treats a mismatch exactly like absence: a remote version is downloaded
-  again, a local one is repaired from the Vault or skipped for this round.
-
-The store holds two kinds of blob, and the difference is why it is called a
-store and not a cache. **Local versions** — committed content, intermediate
-merge results — exist nowhere else; losing one makes its commit
-uncompletable. **Remote versions** — bases and remote content downloaded from
-GitHub — can be fetched again. The cleanup (the *sweep*) keeps every blob that
-something still references (a batch, the drain journal, a conflict record, a
-pin held by a running commit) and removes the rest; it does not need to know
-which kind a blob is.
-
-Commit and drain share the queue without a lock: the commit appends at the
-tail and the drain claims from the head, coordinating through two marker files
-in each batch directory (`.attempted-commit`, `.attempted`). Chapter 3
-describes the protocol.
-
-## 1.6 The drain journal
-
-A drain can span many batches, several pushes and pulls, and — when the
-network is unstable — several attempts hours or days apart. Its working state
-is persisted so that an interrupted drain resumes where it stopped instead of
-starting over.
+### 1.7.4 The journal
 
 ```ts
 interface DrainState {
   trackedFiles: Map<string, TrackedFile>;
-  conflicts: Map<string, ConflictEntry>;
+  conflicts: Map<string, ConflictEntry>;  // the conflict ledger as this drain sees it
   conflictBranchName: string | null;
 }
 interface TrackedFile {
-  base: FileInfo;            // the version the path is being merged against
-  remote: FileInfo;          // the current Repo-side version, possibly a merge result
-  isManualConflict: boolean;
+  base: FileInfo;       // the base this file is decided against
+  remote: FileInfo;     // the Repo's version, or the merge result that replaced it
+  isManualConflict: boolean; // "manual": only the person can resolve it
 }
 ```
 
-Implementation: `src/sync2/drain-journal.ts`.
+The journal's code is a copy of the anchor's two-copy code, not a shared base: the
+two check their contents differently.
 
-A **tracked file** carries one path through the whole drain: it starts as the
-remote version from the delta, may be replaced by a merge result when a local
-batch touches the same path, and at the end is applied to the Vault. Chapter 4
-gives the algorithm; here it matters that the journal stores only metadata —
-shas, sizes, modes — and never content, which stays in the sync store.
+`FileInfo` is the engine's description of one version of one file: path,
+fingerprint, size, modification time, kind (ordinary, deleted, or unknown), and,
+where known, the name of the device that made it. A conflict copy's `FileInfo` also
+records the fingerprint of the version it was made from (`originSha`) and the time
+shown in its name (`timeLabel`). The journal is written once per completed
+batch, and its three parts go in one write because they must be read back
+consistent with each other. The sweep reads it to keep the versions an interrupted
+drain still needs.
 
-The journal uses the same two-slot ping-pong as the anchor,
-`tracked-files-a.json` / `tracked-files-b.json`, and is written once per
-**completed batch**, not per file. Its three parts are one blob because they
-must be read back consistent with each other. Its presence at the start of a
-drain is the signal that the previous drain died mid-way; a drain that
-finishes deletes it. Because it names every blob an interrupted drain still
-depends on, it is also one of the sources the sweep consults.
+### 1.7.5 The progress log and the ledger
 
-The Repo head is deliberately *not* in the journal. It is always read live:
-a head remembered from an earlier attempt may be days old.
+- Progress log: `src/sync2/vault-step-progress.ts`, file
+  `.runtime/vault-step-progress.jsonl` — one JSON object per line, appended. A
+  damaged last line is skipped on reading.
+- Conflict ledger: `src/sync2/conflict-store-v2.ts`, file `.runtime/conflicts.json`:
 
-## 1.7 The conflict ledger
-
-Manual conflicts outlive drains. Their durable record is
-`.runtime/conflicts.json` (`src/sync2/conflict-store-v2.ts`):
-
-```ts
-{
-  lastSiblingTxGuid: string | null,  // the last completed copy-replace transaction
-  conflicts: {
-    "<path>": {
-      conflictBase: FileInfo,   // this device's version, as pushed to the conflict branch
-      siblings: FileInfo[],     // the conflict copies in the Vault, in creation order
+  ```ts
+  {
+    lastSiblingTxGuid: string | null,   // the last completed copy replacement
+    conflicts: {
+      "<path>": {
+        conflictBase: FileInfo,         // the version on the conflict branch
+        siblings: FileInfo[],           // the conflict copies, oldest first
+      }
     }
   }
-}
-```
+  ```
 
-The two halves differ in how they can be recovered, and the format reflects
-it. `conflictBase` refers to content on the conflict branch and can be
-recovered only from the network, so whoever rewrites a record carries it
-through unchanged. `siblings` describes files in the Vault and can be
-re-derived from the filesystem; it is an ordered list because the newest copy
-is the one later merges work with. An empty list is a legal state, distinct
-from "no record".
+  The sweep keeps each entry's `conflictBase` version (it can be fetched again only
+  while the conflict branch exists) and each copy's `originSha`; the copies
+  themselves are files in the vault.
 
-The ledger is written by the drain; the only other writer is the identity
-check (§1.3), which clears it when the Repo changes. Everything else — the user interface,
-the commit pass — reads it together with the disk to answer "is this conflict
-still in force?" through one predicate (chapter 5). A ledger that cannot be
-parsed reads as empty and the event is logged as a real degradation: the
-sibling halves come back from the filesystem, the conflict-branch halves do
-not.
+- The identity check: `Sync2Manager.reconcileRemoteIdentity`
+  (`src/sync2/sync2-manager.ts`).
 
-## 1.8 Other per-device state
+### 1.7.6 Design decisions
 
-Everything below lives in `.runtime/` unless stated otherwise. **Data files**
-there have ordinary names; **marker files** — files whose existence or content
-*decides* something — start with a dot and have no extension, wherever they
-live. The convention makes a marker recognisable at a glance and, outside
-`.runtime/`, hides it from Obsidian's file index.
+**Why Commit and Drain keep separate records.** One "scan, merge, send" pass would
+have to hold the vault still during network work that takes minutes on a phone, or
+read files while the person edits them. With the queue between them, the Commit is
+fast, local and frequent, and the drain slow, networked and resumable. The cost is
+that the drain sees a change only after a Commit has recorded it — which is also
+what makes I4 possible.
 
-| File | Purpose | Durability |
-|---|---|---|
-| `vault-step-progress.jsonl` | **Progress log.** One line per path the current drain has already settled with the Repo, appended *after* the Vault write or the push is confirmed. Replayed into the baselines before the next commit pass, so an interrupted drain does not make its finished work look like new local edits. Deleted by the drain epilogue once it has written the baselines itself. | Append-only lines; a torn last line is ignored |
-| `.recheck-paths` | **Ask-again list.** Paths a drain skipped (the Vault write failed, a staged update failed its check). Written *before* the drain moves past the skip, so the anchor can advance without hiding the path; the next drain asks the Repo about each one again. | Append-only lines; removal via temp file and rename |
-| `gitignore-seeds.json` | The shas of `.gitignore` content the plugin itself seeded, so the first sync can treat that content as a base instead of as a user edit (chapter 2). | Plain write; loss costs at most one conflict on a first sync |
-| `sibling-tx-mark.json` | The in-flight conflict-copy replace transaction (chapter 5). | See chapter 6 |
-| `.gitignore-migration-done` | The one-time migration of nested `.gitignore` rules has run (chapter 2). | Marker |
-| `.self-update-applied` | What the bootloader applied at start-up, so the baselines can learn it (chapter 7). | Best effort |
-| `token_expired` | The last known authentication state, for the UI. In memory the flag is authoritative; the file mirrors it. | Best effort |
-| `commit-stats.json` | Timing records from which the commit pass forecasts its own cost (chapter 9). A stale record can only make a progress notice appear or not; it cannot affect data. | Plain write |
-| `push-queue/<id>/uploaded-blobs.json` | Blobs of a batch already uploaded to GitHub, so a retried push resumes instead of re-uploading (chapter 4). | Per batch |
-| `push-queue-staging/` | Where a new batch directory is born, with its claim marker, before one rename moves it into the queue (chapter 3). | Swept at start-up |
-| `deleted.json`, `diff2-autosave/` | State of the conflict editor and the Deleted bin; not part of the engine. | — |
-| `../.reset-in-progress`, `../.gitignore-migration-in-progress` | Markers that must survive a reset deleting `.runtime/`, so they live one level up. | — |
+**Why content lives in a store named by fingerprint, not inside batches.** A batch
+carrying copies of its files would duplicate every version on every new Commit.
+Named by fingerprint, a batch is a few hundred bytes of metadata, folding one batch
+into another (when the person asked for it) is a merge of two lists, and the same stored version serves the Commit, the
+merge and the conflict record.
 
-## 1.9 Invariants
+**Why the anchor and the baselines are stored differently.** The anchor is a few
+values that must change together and must never be lost: two complete copies are
+cheap and give a crash-proof write without relying on the platform's file rename.
+Baselines are tens of thousands of small independent records: two complete copies
+would rewrite the whole map on every sync. Buckets keep a write proportional to the
+change and confine damage to one bucket.
 
-The engine is designed against seven invariants. Tests are written against
-them rather than against the steps of an implementation, and code comments
-cite them by number.
-
-- **I1 — No local change is lost silently.** Every change a commit recorded
-  eventually reaches the Repo or becomes an explicit conflict.
-- **I2 — No remote change is overwritten silently.** When this device and
-  another changed the same path from a common base, and the changes cannot be
-  merged, the result is a conflict, never an overwrite.
-- **I3 — Convergence.** Without new activity, a finite number of syncs brings
-  the system to a stable, correct state: the queue empty, conflicts explicit,
-  the Repo as expected. A single sync may stop short; the next one finishes
-  the work.
-- **I4 — A commit is atomic with respect to a drain.** A batch that appears
-  while a drain runs is either taken whole by that drain or left whole for the
-  next. Never half.
-- **I5 — The queue and the baselines are never observably inconsistent.** The
-  base each batch is merged against is a real ancestor of the current Repo
-  head, and no baseline survives for a path whose agreement was undone.
-- **I6 — Nothing spins forever.** Every retry is bounded. When convergence
-  cannot be reached now, the drain exits cleanly and leaves its state for the
-  next attempt.
-- **I7 — Every batch is crash-atomic.** A crash is expected during and after
-  every batch. After each one the state on disk is consistent, and a restart
-  continues from the queue and the live head. Consequently the drain never
-  precomputes the outcome of later batches: each batch is merged against the
-  head as it is when that batch's turn comes.
-
-## 1.10 Design decisions
-
-**Why the commit pass and the drain are separate processes.** A single
-"scan, merge, push" pass would have to hold the Vault still for the duration
-of a network operation that can take minutes on a phone, or read files the
-user is editing. Splitting it lets the commit be fast, local and frequent, and
-the drain slow, networked and resumable; the queue between them is the only
-thing they share. The cost is that a change is visible to the drain only after
-a commit has recorded it — which is also what makes I4 enforceable.
-
-**Why content lives in a store addressed by sha, not inside batches.** A
-batch that carried copies of its files would duplicate every version on every
-re-commit and make a batch the unit of storage as well as the unit of work.
-With content addressed by sha, a batch is a few hundred bytes of metadata,
-consolidating two batches is a metadata merge, and the same blob serves the
-commit, the merge and the conflict record.
-
-**Why hot and cold metadata are stored differently.** The anchor is a few
-values that must change together and must never be lost; two whole copies are
-cheap and give a crash-proof write without any atomic-rename support from the
-platform. Baselines are tens of thousands of small independent records; two
-whole copies of them would rewrite the entire map on every sync. Buckets keep
-the write proportional to the change and confine damage to one bucket.
-
-**Why mtimes are not trusted for decisions.** Modification times are compared
-only as a shortcut ("unchanged since recorded") and, in one deliberately
-chosen place, as a tie-breaker between two configuration files (chapter 4).
-They are never evidence that content differs: clocks differ between devices,
-file copies reset them, and the drain writes files whose mtime it does not
-control.
+**Why modification times are never evidence.** Times are used only as a shortcut
+("unchanged since recorded") and, in one deliberately chosen place, to break a tie
+between two versions of a file in configDir (chapter 4). They never prove that
+content differs: clocks differ between devices, copying a file resets its time, and
+the drain writes files whose time it does not control.

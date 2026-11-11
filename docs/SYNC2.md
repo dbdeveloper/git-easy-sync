@@ -314,7 +314,7 @@ two terms in the table above that this overview does not use — *blob SHA* and
 
 | # | Chapter | What it covers | Status |
 |---|---|---|---|
-| 1 | [Data Model](./sync2/01-data-model.md) | What the engine stores on the device and why | first draft, being rewritten |
+| 1 | [Data Model](./sync2/01-data-model.md) | What the engine stores on the device and why | written, owner review |
 | 2 | [Scope: What Is Synchronized](./sync2/02-scope.md) | Which files sync, `.gitignore`, Obsidian's settings folder | not yet written |
 | 3 | [The Commit Pass](./sync2/03-commit-pass.md) | How changes are found and recorded quickly | not yet written |
 | 4 | [The Drain](./sync2/04-drain.md) | Receiving, merging and sending | not yet written |
