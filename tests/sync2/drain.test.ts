@@ -2515,8 +2515,10 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
   it("D.15: pull-only drain → the hot anchor is the NEW head, written with no extra request", async () => {
     // Until 2026-11-11 the anchor was a (commit, tree) pair, and a
     // pull-only drain paid one getCommit in the epilogue to learn the
-    // tree — which nothing ever read. A pull-only drain makes no
-    // getCommit at all: it pushes nothing, so it never builds a tree.
+    // tree — which nothing ever read. A pull-only drain with no conflict
+    // branch to FINALIZE makes no getCommit at all: the drain reads a
+    // commit only to start a batch's tree (accumulator init) and in
+    // FINALIZE; discovery never does.
     await setupAligned();
     const c1 = await world.commitFiles({ "note.md": "R\n" }); // remote-only
     const client = world.makeClient();
