@@ -837,6 +837,33 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(await baselinesRef.allPaths()).toEqual(["a.md"]);
   });
 
+  // Found 2026-11-11 while documenting the check (owner: fix it). A held
+  // plugin update carries a COPY of that plugin's baselines — repo A's — and
+  // the hold lift puts them back FIRST. Surviving the switch, it would write
+  // repo A's agreements into repo B's freshly wiped baselines: the same
+  // repo-substitution class as the progress log and the journal above.
+  it("🔴 a repo switch also drops the PREVIOUS repo's held plugin updates (their baseline copies are repo A's)", async () => {
+    await hotMetaRef.update({
+      remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
+      lastSyncCommitSha: "commit-from-repo-A",
+      heldPluginUpdates: {
+        "some-plugin": {
+          minAppVersion: "99.0.0",
+          heldVersion: "2.0.0",
+          baselines: [
+            { path: ".obsidian/plugins/some-plugin/main.js", baselineSha: "sha-from-repo-A", mtime: 0, size: 1 },
+          ],
+        },
+      },
+    });
+    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
+      () => ({ owner: "me", repo: "repo-B", branch: "main" });
+
+    await manager.syncAll();
+
+    expect(hotMetaRef.getHeldPluginUpdates(), "repo A's held updates may not reach repo B").toEqual({});
+  });
+
   // Found 2026-11-11 while documenting the check. The wipe is idempotent ONLY
   // while the new identity is not yet recorded: once "repo-B" is written, the
   // next sync sees B == B and never wipes again. The identity used to be

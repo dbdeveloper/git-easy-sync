@@ -285,7 +285,9 @@ So before every Sync, and before every Commit or drain that runs on its own (a d
 also runs by itself when the plugin starts, for example), `remoteIdentity` is
 compared with the Repo named in the settings. On a mismatch everything recorded
 against the old Repo is wiped: progress log, journal, baselines, queue, conflict
-ledger, and finally the anchor, which is rewritten with the new identity.
+ledger, and finally the anchor, which is rewritten with the new identity and with
+no held plugin updates (each held update carries a copy of the old Repo's
+baselines; the new Repo's first drain decides its own holds).
 
 Nothing the person wrote is lost by this. The vault is untouched, and with no
 baselines the next Commit records every file in it afresh against the new Repo.

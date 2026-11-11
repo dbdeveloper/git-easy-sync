@@ -471,10 +471,14 @@ export class Sync2Manager {
     const conflicts = await this.deps.conflictStore.load();
     conflicts.entries.clear();
     await this.deps.conflictStore.save(conflicts);
-    // LAST — see the order note above.
+    // LAST — see the order note above. Held plugin updates go in the same
+    // write: each carries a COPY of repo A's baselines, which the hold lift
+    // would put back into repo B's. Repo B's own holds are decided afresh
+    // by its first drain, against its own content.
     await this.deps.hotMeta.update({
       lastSyncCommitSha: null,
       conflictBranch: null,
+      heldPluginUpdates: {},
       remoteIdentity: current,
     });
   }
