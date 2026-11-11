@@ -234,7 +234,8 @@ describe("makeDrainClient — adapter semantics", () => {
 describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () => {
   const PLUGIN_ID = "git-easy-sync";
 
-  const build = () => {
+  type BaselinesArg = Parameters<typeof buildDrainDeps>[0]["baselines"];
+  const build = (baselines?: BaselinesArg) => {
     const dir = mkdtempSync(path.join(tmpdir(), "drain-deps-test-"));
     const vault = new Vault(dir);
     const syncStore = new SyncStore({
@@ -284,7 +285,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
           }
         },
       },
-      baselines: {
+      baselines: baselines ?? {
         get: async () => undefined,
         setMany: async () => {},
         removeMany: async () => {},
@@ -299,6 +300,44 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
     });
     return { deps, hotUpdates, dir };
   };
+
+  // §5.4: a hold copies every baseline under the plugin's folder, with
+  // `{mtime, size}` (without them the stat short-circuit is defeated for
+  // good). One GROUP read (§2.2.1), never a `get` per path.
+  it("baselines.listUnder: the full entries under a folder prefix, through ONE group read", async () => {
+    const table = new Map([
+      [".obsidian/plugins/p/main.js", { baselineSha: "s1", mtime: 5, size: 10 }],
+      [".obsidian/plugins/p/manifest.json", { baselineSha: "s2", mtime: 6, size: 20 }],
+      [".obsidian/plugins/p-extra/main.js", { baselineSha: "s3", mtime: 7, size: 30 }],
+      ["note.md", { baselineSha: "s4", mtime: 8, size: 40 }],
+    ]);
+    let gets = 0;
+    const groupReads: string[][] = [];
+    const { deps, dir } = build({
+      get: async (p) => {
+        gets += 1;
+        return table.get(p);
+      },
+      setMany: async () => {},
+      removeMany: async () => {},
+      allPaths: async () => [...table.keys()],
+      getMany: async (paths) => {
+        groupReads.push(paths);
+        return new Map(paths.filter((p) => table.has(p)).map((p) => [p, table.get(p)!]));
+      },
+    });
+    try {
+      const out = await deps.baselines.listUnder(".obsidian/plugins/p/");
+      expect(out).toEqual([
+        { path: ".obsidian/plugins/p/main.js", baselineSha: "s1", mtime: 5, size: 10 },
+        { path: ".obsidian/plugins/p/manifest.json", baselineSha: "s2", mtime: 6, size: 20 },
+      ]);
+      expect(gets, "no per-path get").toBe(0);
+      expect(groupReads).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("hot adapter: the conflict branch travels by NAME only, both ways (§II.7 — its head is never persisted)", async () => {
     const { deps, hotUpdates, dir } = build();

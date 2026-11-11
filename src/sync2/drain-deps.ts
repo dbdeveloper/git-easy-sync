@@ -515,10 +515,14 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
       listUnder: async (prefix: string) => {
         // §5.4 — every baseline under a plugin folder, so a hold can
         // put them back after the change detector erases them. Built
-        // over `allPaths` + `getMany` rather than a new store query:
-        // it runs once per hold, which is rare by construction.
+        // over `allPaths` + ONE `getMany` (§2.2.1 group read) rather than
+        // a new store query: it runs once per hold, which is rare by
+        // construction. The full entry is kept — a hold has to restore
+        // `{mtime, size}` too, or the change detector's stat
+        // short-circuit is defeated for that path for good.
         const all = await args.baselines.allPaths();
         const under = all.filter((p: string) => p.startsWith(prefix));
+        const found = await args.baselines.getMany(under);
         const out: Array<{
           path: string;
           baselineSha: string;
@@ -526,12 +530,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
           size: number;
         }> = [];
         for (const path of under) {
-          // A hold has to restore `{mtime, size}` too — a baseline
-          // missing those permanently defeats the change detector's stat
-          // short-circuit for that path. (Per-path `get` dates from when
-          // this composition typed `getMany` as sha-only; the store's
-          // group read carries the full entry, and the drain now uses it.)
-          const b = await args.baselines.get(path);
+          const b = found.get(path);
           if (b === undefined) continue;
           out.push({
             path,
