@@ -431,10 +431,13 @@ export class Sync2Manager {
       from: recorded,
       to: current,
     });
-    // ⚠️ COLD first, then HOT — the order is what makes this safe to
-    // crash in the middle: with the baselines already gone but the
-    // identity not yet updated, the next sync detects the same mismatch
-    // and repeats the wipe. Idempotent by construction.
+    // ⚠️ EVERYTHING of repo A first, the new identity LAST — the order is
+    // what makes this safe to crash in the middle: while the identity
+    // still reads A, the next sync detects the same mismatch and repeats
+    // the whole wipe. Once B is recorded the check passes and never wipes
+    // again, so any step left AFTER that write is lost for good on a power
+    // loss (until 2026-11-11 the queue and the conflict ledger were, and
+    // repo A's batches and conflict records survived into repo B).
     //
     // §II.19: repo A's progress log goes FIRST — the commit pass replays
     // it before scanning, and its lines would seed repo B's empty
@@ -450,17 +453,12 @@ export class Sync2Manager {
     // conflict-branch name is A's as well.
     await this.deps.journal.clear();
     await this.deps.baselines.clear();
-    await this.deps.hotMeta.update({
-      lastSyncCommitSha: null,
-      lastSyncTreeSha: null,
-      conflictBranch: null,
-      remoteIdentity: current,
-    });
-    // The queue holds batches enqueued against repo A's baselines. The
-    // BYTES are repo-independent (content-addressed in sync_store), but
-    // each entry's `previousRemoteSha` is repo A's — and the wipe above
-    // guarantees the next commit pass re-enqueues everything anyway, so
-    // keeping them buys nothing and carries stale provenance.
+    // The queue holds batches built against repo A's baselines: a file
+    // committed there and since deleted locally would be pushed into
+    // repo B as a new file. The wipe guarantees the next commit pass
+    // re-enqueues everything that is really in the vault, so keeping the
+    // batches buys nothing. (The bytes in sync_store are content-addressed
+    // and repo-independent; they stay.)
     const queueRoot = normalizePath(
       `${this.deps.vault.configDir}/plugins/${this.deps.selfPluginId}/${QUEUE_DIRNAME}`,
     );
@@ -473,6 +471,13 @@ export class Sync2Manager {
     const conflicts = await this.deps.conflictStore.load();
     conflicts.entries.clear();
     await this.deps.conflictStore.save(conflicts);
+    // LAST — see the order note above.
+    await this.deps.hotMeta.update({
+      lastSyncCommitSha: null,
+      lastSyncTreeSha: null,
+      conflictBranch: null,
+      remoteIdentity: current,
+    });
   }
 
   // ONE guard for a Sync (commit + drain) and a standalone drain (owner,

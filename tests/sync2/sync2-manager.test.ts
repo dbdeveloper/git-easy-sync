@@ -837,6 +837,73 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(await baselinesRef.allPaths()).toEqual(["a.md"]);
   });
 
+  // Found 2026-11-11 while documenting the check. The wipe is idempotent ONLY
+  // while the new identity is not yet recorded: once "repo-B" is written, the
+  // next sync sees B == B and never wipes again. The identity used to be
+  // written BEFORE the queue and the conflict ledger were cleared, so a power
+  // loss between the two left repo A's batches (pushed into B as new files —
+  // a file the user deleted could reappear in B) and repo A's ledger (a clean
+  // file held as a manual conflict in B) — for good. The identity must be the
+  // LAST write; a crash anywhere before it repeats the whole wipe.
+  it.each([
+    ["the queue removal", "queue"],
+    ["the conflict-ledger save", "ledger"],
+  ] as const)(
+    "🔴 a power loss during %s leaves the OLD identity, and the next sync finishes the wipe",
+    async (_label, where) => {
+      const QUEUE_ROOT = `${CONFIG_DIR}/plugins/${PLUGIN_ID}/.runtime/push-queue`;
+      await hotMetaRef.update({
+        remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
+        lastSyncCommitSha: "commit-from-repo-A",
+      });
+      await baselinesRef.setMany([{ path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 }]);
+      // A batch committed against repo A, still waiting to be pushed.
+      fs.mkdirSync(path.join(dir, QUEUE_ROOT, "batch-from-repo-A"), { recursive: true });
+      fs.writeFileSync(path.join(dir, QUEUE_ROOT, "batch-from-repo-A", "meta.json"), "{}");
+      // A conflict recorded against repo A.
+      const f = (mtime: number) => ({ path: "note.md", size: 1, mtime, sha: `s${mtime}`, blob: null, mode: "" as const, deviceLabel: "X" });
+      const ledger = await deps.conflictStore.load();
+      ledger.entries.set("note.md", { conflictBase: f(1), siblings: [f(2)] });
+      await deps.conflictStore.save(ledger);
+      (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
+        () => ({ owner: "me", repo: "repo-B", branch: "main" });
+
+      // The power loss: the chosen step throws, and nothing after it runs.
+      // mock-obsidian's `adapter` getter builds a fresh object per access —
+      // pin one so the patched rmdir is the one the manager calls.
+      const adapter = vault.adapter as unknown as { rmdir: (p: string, r: boolean) => Promise<void> };
+      Object.defineProperty(vault, "adapter", { get: () => adapter, configurable: true });
+      const realRmdir = adapter.rmdir.bind(adapter);
+      const realSave = deps.conflictStore.save.bind(deps.conflictStore);
+      if (where === "queue") {
+        adapter.rmdir = async (p, r) => {
+          if (p === QUEUE_ROOT) throw new Error("power loss");
+          return realRmdir(p, r);
+        };
+      } else {
+        deps.conflictStore.save = async () => {
+          throw new Error("power loss");
+        };
+      }
+      await expect(manager.syncAll()).rejects.toThrow("power loss");
+
+      expect(
+        hotMetaRef.getRemoteIdentity(),
+        "the new identity may be recorded only after everything of repo A is gone",
+      ).toEqual({ owner: "me", repo: "repo-A", branch: "main" });
+
+      // Power is back.
+      adapter.rmdir = realRmdir;
+      deps.conflictStore.save = realSave;
+      await manager.syncAll();
+
+      expect(fs.existsSync(path.join(dir, QUEUE_ROOT, "batch-from-repo-A")), "repo A's batch").toBe(false);
+      expect((await deps.conflictStore.load()).entries.size, "repo A's conflict records").toBe(0);
+      expect(await baselinesRef.allPaths()).toEqual([]);
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-B", branch: "main" });
+    },
+  );
+
   it("🔑 §II.16: the progress snapshot is cleared at the SYNC start, not at the drain start", async () => {
     // FIELD REPORT 2026-10-03 — the owner glimpsed "258" in the notice
     // on a sync that did nothing, and said it confused them. The log
