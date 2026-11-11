@@ -1,22 +1,18 @@
-// E1 — persistent `token_expired` marker (TODO.md §5 / DIFF2 R2.7.3.a).
+// E1 — persistent `.token_expired` marker (TODO.md §5 / DIFF2 R2.7.3.a).
 //
-// ⚠️ Path corrected 2026-09-28: this header described
-// `<configDir>/plugins/<id>/.token_expired`, a dot-file in the plugin's own
-// directory. The marker moved into `.runtime/` with everything else
-// device-local and lost the dot; only the comments stayed behind, pointing a
-// future reader at a file that does not exist.
+// File: `<configDir>/plugins/<id>/.runtime/.token_expired` (TOKEN_EXPIRED_MARKER
+// below). It records the LAST KNOWN auth state, so Settings and the
+// status-bar menu (§7) can show "Token expired" with NO live network check
+// and NO events.
 //
-// `<configDir>/plugins/<id>/.runtime/token_expired` records the LAST KNOWN auth
-// state, so Settings and the status-bar menu (§7) can show "Token expired" with
-// NO live network check and NO events.
-//
-// No leading dot, and that is the convention rather than an oversight: the
-// WHOLE `.runtime/` subtree is denied in one hardcoded line
-// (change-detector.ts — "ALL of our plugin's per-device runtime state lives
-// under a SINGLE `.runtime/` subfolder"), so a dot on each child would guard
-// nothing. Dots are for markers that must live OUTSIDE that folder —
-// `.reset-in-progress` and `.gitignore-migration-in-progress`, both of which
-// have to survive the `rmdir .runtime` that RESET performs.
+// A MARKER, so dot-prefixed with no extension (marker naming rule,
+// tests/architecture-boundaries.test.ts), even inside `.runtime/` and even
+// though it carries a kind tag. It was `token_expired` (no dot) until
+// 2026-09-28; init() adopts a file under that old name once and removes it
+// (LEGACY_TOKEN_EXPIRED_MARKER). Living in `.runtime/`, it is deleted by
+// RESET together with everything else there; only `.reset-in-progress` and
+// `.gitignore-migration-in-progress` live one level up, because they must
+// survive that.
 //
 // The IN-MEMORY flag is authoritative; the file is a best-effort mirror:
 //   - init() seeds the in-memory flag from disk once at onload.

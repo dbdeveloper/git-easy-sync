@@ -564,11 +564,10 @@ export class DiffEditorView extends ItemView implements DiffDetailHost {
     // Closed: an answer still pending in a window (e.g. "files changed" →
     // Reload) must not mount into this leaf any more.
     this.mounted = false;
-    // UI reconcile site 3 of 3 (§III "ЗАУВАЖЕННЯ"): leaving the editor
-    // is where resolutions land on disk (base rewritten, sibling
-    // deleted) — reconcile conflicts.json with that reality so the
-    // resolved entry prunes (and, via the prune seam, trash's
-    // the record is pruned) without waiting for the next drain.
+    // UI refresh point 3 of 3: leaving the editor is where resolutions
+    // land on disk (base rewritten, sibling deleted) — refresh what the
+    // user sees from that reality at once. Read-only: conflicts.json is
+    // the drain's ledger, and the next drain prunes the resolved entry.
     // Only for a conflict copy — not History, not two ordinary files.
     const closed = this.entry;
     if (closed && isConflictPair(closed.basePath, closed.siblingPath)) {

@@ -58,11 +58,13 @@ export const DIFF2_PANEL_VIEW_TYPE = "diff2-panel-view";
 export interface DiffEditViewDeps {
   vault: Vault;
   conflictStore: ConflictStoreV2;
-  // Phase 5.5 step 3b — the §III "ЗАУВАЖЕННЯ" UI reconcile sites: the
-  // panel calls this on open (site 2 of 3) so the list reflects
-  // reality even between drains (user resolved a conflict manually,
-  // deleted a sibling in the file explorer, …). main.ts binds it to
-  // processConflicts + store.save + counter refresh.
+  // One of the three UI refresh points (onload / panel open / editor
+  // close): the panel calls this on open so the list reflects the disk
+  // even between drains (a conflict resolved by hand, a copy deleted in
+  // the file explorer, …). READ-ONLY since 2026-10-11 (owner):
+  // conflicts.json is the drain's ledger and only the drain writes it.
+  // main.ts binds this to a counter refresh + closing editor tabs whose
+  // copy is gone.
   reconcileConflicts?: () => Promise<void>;
   // The conflict model's per-copy verdict (owner, 2026-10-12): the copy is
   // gone or byte-equal to its base. Used before a diff editor mounts.
@@ -220,11 +222,10 @@ export class DiffPanelView extends ItemView {
       l.detach();
     }
 
-    // UI reconcile site 2 of 3 (§III "ЗАУВАЖЕННЯ"): opening the panel
-    // reconciles conflicts.json with the CURRENT vault reality before
-    // the first render — fire-and-forget so a slow scan never blocks
-    // the view mount; the counter subscription below repaints when it
-    // lands.
+    // UI refresh point 2 of 3: opening the panel re-reads the CURRENT
+    // vault reality before the first render (read-only — conflicts.json
+    // is the drain's) — fire-and-forget so a slow scan never blocks the
+    // view mount; the counter subscription below repaints when it lands.
     void this.deps.reconcileConflicts?.();
 
     // ConflictAnalyzer notifies on any sibling-event vault change → re-render the list.
