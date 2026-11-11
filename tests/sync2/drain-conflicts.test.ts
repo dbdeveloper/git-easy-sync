@@ -212,7 +212,6 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       discoverChangedFiles: honestDiscovery,
       hot: {
         getLastSyncCommitSha: () => baseCommit,
-        getLastSyncTreeSha: () => null,
         getConflictBranch: () => null,
         getHeldPluginUpdates: () => ({}),
         update: async () => {},
@@ -1649,7 +1648,6 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       now: () => 1_800_000_600_000,
       hot: {
         getLastSyncCommitSha: () => baseCommit,
-        getLastSyncTreeSha: () => null,
         getConflictBranch: () => null,
         getHeldPluginUpdates: () => ({}),
         update: async (f) => {
@@ -1862,7 +1860,6 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
   // `heldPluginUpdates`, mid-run, so the fields are optional here too.
   let hotUpdates: Array<{
     lastSyncCommitSha?: string | null;
-    lastSyncTreeSha?: string | null;
     conflictBranchName?: string | null;
     heldPluginUpdates?: Record<string, unknown>;
   }>;
@@ -1992,7 +1989,6 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     discoverChangedFiles: honest,
     hot: {
       getLastSyncCommitSha: () => baseCommit,
-      getLastSyncTreeSha: () => null,
       // ⚠️ READS BACK what update() wrote, as production's hot pair
       // does. It used to return a flat null, and the whole G-series
       // still passed — because `now` is FROZEN here, so a drain that
@@ -2379,7 +2375,6 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     const d = deps({
       hot: {
         getLastSyncCommitSha: () => baseCommit,
-        getLastSyncTreeSha: () => null,
         getHeldPluginUpdates: () => ({}),
         getConflictBranch: () => ({ name: "hot-carried-branch" }),
         update: async (f) => {

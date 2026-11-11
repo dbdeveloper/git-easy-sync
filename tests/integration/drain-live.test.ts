@@ -333,7 +333,6 @@ describe.skipIf(!integrationEnabled())(
             ),
           hot: {
             getLastSyncCommitSha: () => seedCommit,
-            getLastSyncTreeSha: () => null,
             getConflictBranch: () => null,
             getHeldPluginUpdates: () => ({}),
             update: async () => {},
@@ -552,7 +551,6 @@ describe.skipIf(!integrationEnabled())(
             ),
           hot: {
             getLastSyncCommitSha: () => seedCommit,
-            getLastSyncTreeSha: () => null,
             getConflictBranch: () => null,
             getHeldPluginUpdates: () => ({}),
             update: async () => {},

@@ -12,10 +12,9 @@
 //                        (replica lag is a session concern), so the
 //                        caller owns the instance
 //   baselines          ← FileBaselinesStore group ops (§2.2.1)
-//   hot                ← HotMetadataStore (conflictBranch.head is
-//                        written as "" — VESTIGIAL, the new drain
-//                        always reads the conflict head live per
-//                        §II.7; the field dies at THE SWITCH)
+//   hot                ← HotMetadataStore (the conflict branch is
+//                        stored by NAME only; its head is always read
+//                        live, §II.7)
 //   vaultFiles         ← makeVaultFileReader (step 2b)
 //   mergeBlobs         ← makeWorkerMergeBlobs (step 2b)
 //   discovery          ← discovery.ts Layer 1 + getCommitInfoForPath
@@ -336,7 +335,7 @@ export function makeDrainClient(deps: MakeDrainClientDeps): DrainClient {
         retry: true,
       });
       headGuard.noteConfirmedHead(r.commitSha); // the seed MOVED main
-      return { commitSha: r.commitSha, treeSha: r.treeSha };
+      return { commitSha: r.commitSha };
     },
 
     getCommitInfoForPath: (path, atSha) =>
@@ -412,15 +411,13 @@ export interface BuildDrainDepsArgs {
   siblingTx: SiblingTx;
   hotMeta: {
     getLastSyncCommitSha(): string | null;
-    getLastSyncTreeSha(): string | null;
     getConflictBranch(): { name: string } | null;
     getHeldPluginUpdates(): HeldPluginUpdates;
     // PARTIAL — see the adapter below: a hold writes its own field
     // alone, mid-run, and must not blank the sync pointers.
     update(fields: {
       lastSyncCommitSha?: string | null;
-      lastSyncTreeSha?: string | null;
-      conflictBranch?: { name: string; head: string } | null;
+      conflictBranch?: { name: string } | null;
       heldPluginUpdates?: HeldPluginUpdates;
     }): Promise<void>;
   };
@@ -562,7 +559,6 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
       ),
     hot: {
       getLastSyncCommitSha: () => args.hotMeta.getLastSyncCommitSha(),
-      getLastSyncTreeSha: () => args.hotMeta.getLastSyncTreeSha(),
       getConflictBranch: () => {
         const cb = args.hotMeta.getConflictBranch();
         return cb === null ? null : { name: cb.name };
@@ -578,17 +574,11 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
         if (f.lastSyncCommitSha !== undefined) {
           partial.lastSyncCommitSha = f.lastSyncCommitSha;
         }
-        if (f.lastSyncTreeSha !== undefined) {
-          partial.lastSyncTreeSha = f.lastSyncTreeSha;
-        }
         if (f.conflictBranchName !== undefined) {
-          // `head` is VESTIGIAL: §II.7 — the conflict head is always
-          // read live, never persisted. The field exists only because
-          // the old engine's schema carries it until THE SWITCH.
+          // The NAME only: §II.7 — the conflict head is always read
+          // live, never persisted.
           partial.conflictBranch =
-            f.conflictBranchName === null
-              ? null
-              : { name: f.conflictBranchName, head: "" };
+            f.conflictBranchName === null ? null : { name: f.conflictBranchName };
         }
         if (f.heldPluginUpdates !== undefined) {
           partial.heldPluginUpdates = f.heldPluginUpdates;

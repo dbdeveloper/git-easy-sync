@@ -79,7 +79,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
   // `heldPluginUpdates`, mid-run, so every field is optional.
   let hotUpdates: Array<{
     lastSyncCommitSha?: string | null;
-    lastSyncTreeSha?: string | null;
     conflictBranchName?: string | null;
     heldPluginUpdates?: Record<string, unknown>;
   }>;
@@ -249,7 +248,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       (discoveryOverride ?? honestDiscovery)(base, head),
     hot: {
       getLastSyncCommitSha: () => baseCommit,
-      getLastSyncTreeSha: () => null,
       getConflictBranch: () => null,
       getHeldPluginUpdates: () => heldState as never,
       update: async (f) => {
@@ -1637,6 +1635,8 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     //   3. getGuardedHead() again, in FINALIZE       — unlocked by #2
     //   4. getBranchHeadSha(<the same phantom>)      — unlocked by #2
     //   5. getCommit(head) for a tree the hot pair already stored
+    //      (since 2026-11-11 the tree is not stored at all, and the
+    //      epilogue never asks for it)
     //
     // This is a COST test, so it counts calls rather than asserting on
     // the end state: every regression here is invisible to correctness
@@ -1661,29 +1661,11 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
         return orig(...a);
       };
     }
-    // The stored anchor already describes this very head, which is what
-    // lets the epilogue skip request 5.
-    const r = await drainOnce(
-      makeDeps({
-        client,
-        hot: {
-          getLastSyncCommitSha: () => baseCommit,
-          getLastSyncTreeSha: () => world.commitTrees.get(world.head!)!,
-          getConflictBranch: () => null,
-          getHeldPluginUpdates: () => ({}),
-          update: async (f) => {
-            hotUpdates.push(f);
-          },
-        },
-      }),
-    );
+    const r = await drainOnce(makeDeps({ client }));
     expect(r.status).toBe("ok");
     expect(calls).toEqual(["getGuardedHead"]);
-    // …and the anchor it writes is still the honest (commit, tree)
-    // pair — the saving must not come from writing a skewed one.
     const last = hotUpdates[hotUpdates.length - 1];
     expect(last.lastSyncCommitSha).toBe(world.head);
-    expect(last.lastSyncTreeSha).toBe(world.commitTrees.get(world.head!)!);
   });
 
   it("B.5: remote-only (no batches) → zero pushes, the vault receives R_n, honest read short-circuit", async () => {
@@ -1996,7 +1978,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
           },
           hot: {
             getLastSyncCommitSha: () => c0,
-            getLastSyncTreeSha: () => null,
             getConflictBranch: () => null,
             getHeldPluginUpdates: () => ({}),
             update: async () => {},
@@ -2531,16 +2512,28 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     });
   });
 
-  it("D.15: pull-only drain → the hot anchor (commit, tree) pair is aligned via one getCommit, never a stale-tree skew", async () => {
+  it("D.15: pull-only drain → the hot anchor is the NEW head, written with no extra request", async () => {
+    // Until 2026-11-11 the anchor was a (commit, tree) pair, and a
+    // pull-only drain paid one getCommit in the epilogue to learn the
+    // tree — which nothing ever read. A pull-only drain makes no
+    // getCommit at all: it pushes nothing, so it never builds a tree.
     await setupAligned();
     const c1 = await world.commitFiles({ "note.md": "R\n" }); // remote-only
+    const client = world.makeClient();
+    let getCommits = 0;
+    const orig = client.getCommit.bind(client);
+    client.getCommit = (...a: Parameters<typeof orig>) => {
+      getCommits += 1;
+      return orig(...a);
+    };
 
-    const r = await drainOnce(makeDeps());
+    const r = await drainOnce(makeDeps({ client }));
     expect(r.status).toBe("ok");
-    expect(r.pushedCommits).toHaveLength(0); // nothing pushed → tree unknown in-run
+    expect(r.pushedCommits).toHaveLength(0);
+    expect(getCommits, "a pull-only drain builds no tree, so it reads none").toBe(0);
     const last = hotUpdates[hotUpdates.length - 1];
     expect(last.lastSyncCommitSha).toBe(c1);
-    expect(last.lastSyncTreeSha).toBe(world.commitTrees.get(c1)!);
+    expect("lastSyncTreeSha" in last).toBe(false);
     expect(last.conflictBranchName).toBeNull();
     expect(await journal.load()).toBeNull();
   });

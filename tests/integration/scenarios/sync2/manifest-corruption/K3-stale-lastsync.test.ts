@@ -99,7 +99,6 @@ describe.skipIf(!integrationEnabled())(
         const [slotAbs, raw] = readMaxHotSlot(vaultPath);
         const bogus = "deadbeef".repeat(5); // 40 hex chars, plausible
         raw.lastSyncCommitSha = bogus;
-        raw.lastSyncTreeSha = bogus;
         fs.writeFileSync(slotAbs, JSON.stringify(raw));
 
         // Re-instantiate. pullIfNeeded should warn & return current

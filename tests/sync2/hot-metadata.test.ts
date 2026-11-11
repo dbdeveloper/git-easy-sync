@@ -61,7 +61,6 @@ describe("HotMetadataStore", () => {
 
   it("starts with all-null fields when no slot files exist", () => {
     expect(store.getLastSyncCommitSha()).toBeNull();
-    expect(store.getLastSyncTreeSha()).toBeNull();
     expect(store.getRemoteIdentity()).toBeNull();
     expect(store.getConflictBranch()).toBeNull();
   });
@@ -76,9 +75,8 @@ describe("HotMetadataStore", () => {
   it("round-trips every field through a fresh instance", async () => {
     await store.update({
       lastSyncCommitSha: "commit-sha",
-      lastSyncTreeSha: "tree-sha",
       remoteIdentity: { owner: "o", repo: "r", branch: "main" },
-      conflictBranch: { name: "conf-branch", head: "head-sha" },
+      conflictBranch: { name: "conf-branch" },
     });
 
     const fresh = new HotMetadataStore({
@@ -87,16 +85,12 @@ describe("HotMetadataStore", () => {
     });
     await fresh.load();
     expect(fresh.getLastSyncCommitSha()).toBe("commit-sha");
-    expect(fresh.getLastSyncTreeSha()).toBe("tree-sha");
     expect(fresh.getRemoteIdentity()).toEqual({
       owner: "o",
       repo: "r",
       branch: "main",
     });
-    expect(fresh.getConflictBranch()).toEqual({
-      name: "conf-branch",
-      head: "head-sha",
-    });
+    expect(fresh.getConflictBranch()).toEqual({ name: "conf-branch" });
   });
 
   it("update merges: untouched fields survive a partial update", async () => {
@@ -124,7 +118,7 @@ describe("HotMetadataStore", () => {
 
   it("setting a field back to null persists the null", async () => {
     await store.update({
-      conflictBranch: { name: "cb", head: "h" },
+      conflictBranch: { name: "cb" },
     });
     await store.update({ conflictBranch: null });
     const fresh = new HotMetadataStore({
@@ -209,29 +203,38 @@ describe("HotMetadataStore", () => {
     expect(readRawSlot("b")!.lastSyncCommitSha).toBe("other");
   });
 
-  it("a grouped update lands as ONE slot write carrying all fields (the merge-base anchor stays consistent)", async () => {
+  it("a grouped update lands as ONE slot write carrying all fields (the drain epilogue's anchor + branch name)", async () => {
     await store.update({ lastSyncCommitSha: "seed" }); // a seq 0
     await store.update({
       lastSyncCommitSha: "c2",
-      lastSyncTreeSha: "t2",
+      conflictBranch: { name: "cb-2" },
     });
     // Everything landed in the single b write; a untouched.
     const b = readRawSlot("b")!;
     expect(b.seq).toBe(1);
     expect(b.lastSyncCommitSha).toBe("c2");
-    expect(b.lastSyncTreeSha).toBe("t2");
+    expect(b.conflictBranch).toEqual({ name: "cb-2" });
     expect(seqOf("a")).toBe(0);
   });
 
-  it("a slot from an older build that still carries the removed `lastCommitMtime` loads, and the next write drops it", async () => {
-    // `lastCommitMtime` was the change detector's mtime watermark; nothing has
-    // written it since THE SWITCH (2026-08-31) and the field is gone. A device
-    // that ran a build from the day before may still carry a number in its
-    // slots — every write re-persisted the whole state.
+  it("a slot from an older build that still carries removed fields loads, and the next write drops them", async () => {
+    // Removed 2026-11-11, each with no reader left:
+    //  - `lastCommitMtime` — the change detector's mtime watermark, unwritten
+    //    since THE SWITCH (2026-08-31); a device that ran a build from the day
+    //    before may still carry a number (every write re-persists the state);
+    //  - `lastSyncTreeSha` — the anchor commit's tree, read only to skip its
+    //    own getCommit;
+    //  - `conflictBranch.head` — always written as "", the head is read live.
     fs.mkdirSync(path.dirname(slotFile("a")), { recursive: true });
     fs.writeFileSync(
       slotFile("a"),
-      JSON.stringify({ seq: 3, lastSyncCommitSha: "kept", lastCommitMtime: 1_700_000_000_000 }),
+      JSON.stringify({
+        seq: 3,
+        lastSyncCommitSha: "kept",
+        lastCommitMtime: 1_700_000_000_000,
+        lastSyncTreeSha: "old-tree",
+        conflictBranch: { name: "cb-kept", head: "" },
+      }),
     );
     const fresh = new HotMetadataStore({
       vault: vault as never,
@@ -239,10 +242,13 @@ describe("HotMetadataStore", () => {
     });
     await fresh.load();
     expect(fresh.getLastSyncCommitSha()).toBe("kept");
+    expect(fresh.getConflictBranch(), "the branch name must survive the upgrade").toEqual({ name: "cb-kept" });
     await fresh.update({ remoteIdentity: { owner: "o", repo: "r", branch: "b" } });
     const written = readRawSlot("b")!;
     expect(written.lastSyncCommitSha).toBe("kept");
+    expect(written.conflictBranch).toEqual({ name: "cb-kept" });
     expect("lastCommitMtime" in written).toBe(false);
+    expect("lastSyncTreeSha" in written).toBe(false);
   });
 
   it("lenient reads: malformed field values degrade to null without disqualifying the slot", async () => {
@@ -252,7 +258,6 @@ describe("HotMetadataStore", () => {
       JSON.stringify({
         seq: 4,
         lastSyncCommitSha: "good-sha",
-        lastSyncTreeSha: 42, // not a string
         remoteIdentity: { owner: "o" }, // missing repo/branch
         conflictBranch: "garbage",
       }),
@@ -263,7 +268,6 @@ describe("HotMetadataStore", () => {
     });
     await fresh.load();
     expect(fresh.getLastSyncCommitSha()).toBe("good-sha");
-    expect(fresh.getLastSyncTreeSha()).toBeNull();
     expect(fresh.getRemoteIdentity()).toBeNull();
     expect(fresh.getConflictBranch()).toBeNull();
   });

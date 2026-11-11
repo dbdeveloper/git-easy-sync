@@ -474,7 +474,6 @@ export class Sync2Manager {
     // LAST — see the order note above.
     await this.deps.hotMeta.update({
       lastSyncCommitSha: null,
-      lastSyncTreeSha: null,
       conflictBranch: null,
       remoteIdentity: current,
     });

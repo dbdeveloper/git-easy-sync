@@ -88,10 +88,7 @@ describe.skipIf(!integrationEnabled())(
     // Shared setup: baseline 3 files, diverge all three on the same
     // line, sync → 3 pending conflicts + a conflict branch. Returns
     // the conflict-branch state.
-    const registerThreeConflicts = async (): Promise<{
-      name: string;
-      head: string;
-    }> => {
+    const registerThreeConflicts = async (): Promise<{ name: string }> => {
       for (let i = 1; i <= N; i++) {
         await writeRemoteFile(
           branch,

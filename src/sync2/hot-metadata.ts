@@ -1,8 +1,7 @@
 // Hot sync metadata — 2-slot ping-pong pair (METAFILE-REFACTOR §2.1).
 //
 // The handful of tiny, critical global sync parameters (§1.A):
-// lastSyncCommitSha / lastSyncTreeSha / remoteIdentity / conflictBranch /
-// heldPluginUpdates. Losing them means the plugin "forgets where it is"
+// lastSyncCommitSha / remoteIdentity / conflictBranch / heldPluginUpdates. Losing them means the plugin "forgets where it is"
 // relative to GitHub, so they get the most conservative storage in the
 // project: two slots `.runtime/metadata-a.json` / `metadata-b.json`, each
 // carrying a monotonic `seq` — the same protocol already battle-tested by
@@ -22,11 +21,10 @@
 // (torn slot after a crash, `.runtime/` wiped by reset, a restored
 // backup, a plugin restart between writes).
 //
-// One blob per write, not per field (§2.1.2): lastSyncCommitSha +
-// lastSyncTreeSha are ONE anchor to the merge bases —
-// a skew between them points the anchor at the wrong tree. Callers that
-// mutate several fields for one logical event MUST pass them in a single
-// update() call.
+// One blob per write, not per field (§2.1.2): callers that mutate
+// several fields for one logical event (the drain's epilogue writes the
+// anchor commit and the conflict-branch name together) MUST pass them in
+// a single update() call, so a crash never leaves half of the event.
 //
 // The seq discriminator is a counter, deliberately NOT a clock, and the
 // payload carries NO timestamp field (§2.1.1) — the slot file's own mtime
@@ -47,16 +45,15 @@ export interface RemoteIdentity {
 }
 
 // Per-device conflict branch state (pseudo-merge mode). `name` is the
-// bare branch name (no `refs/heads/` prefix), `head` its commit SHA.
-// `null` = no active conflict branch on this device.
+// bare branch name (no `refs/heads/` prefix). Its head is NOT stored:
+// the drain always reads it live (§II.7). `null` = no active conflict
+// branch on this device.
 export interface ConflictBranchState {
   name: string;
-  head: string;
 }
 
 export interface HotFields {
   lastSyncCommitSha: string | null;
-  lastSyncTreeSha: string | null;
   remoteIdentity: RemoteIdentity | null;
   conflictBranch: ConflictBranchState | null;
   // PLUGIN-UPDATE-COMPAT §5.5 — plugin updates held back because this
@@ -74,7 +71,6 @@ export interface HotFields {
 
 const DEFAULTS: HotFields = {
   lastSyncCommitSha: null,
-  lastSyncTreeSha: null,
   remoteIdentity: null,
   conflictBranch: null,
   heldPluginUpdates: {},
@@ -91,9 +87,6 @@ function fieldsFromRaw(raw: Record<string, unknown>): HotFields {
   if (typeof raw.lastSyncCommitSha === "string") {
     out.lastSyncCommitSha = raw.lastSyncCommitSha;
   }
-  if (typeof raw.lastSyncTreeSha === "string") {
-    out.lastSyncTreeSha = raw.lastSyncTreeSha;
-  }
   const ri = raw.remoteIdentity as Partial<RemoteIdentity> | undefined;
   if (
     ri &&
@@ -105,13 +98,9 @@ function fieldsFromRaw(raw: Record<string, unknown>): HotFields {
     out.remoteIdentity = { owner: ri.owner, repo: ri.repo, branch: ri.branch };
   }
   const cb = raw.conflictBranch as Partial<ConflictBranchState> | undefined;
-  if (
-    cb &&
-    typeof cb === "object" &&
-    typeof cb.name === "string" &&
-    typeof cb.head === "string"
-  ) {
-    out.conflictBranch = { name: cb.name, head: cb.head };
+  // A slot from an older build also carries `head` (always "") — ignored.
+  if (cb && typeof cb === "object" && typeof cb.name === "string") {
+    out.conflictBranch = { name: cb.name };
   }
   out.heldPluginUpdates = heldFromRaw(raw.heldPluginUpdates);
   return out;
@@ -203,10 +192,6 @@ export default class HotMetadataStore {
 
   getLastSyncCommitSha(): string | null {
     return this.state.lastSyncCommitSha;
-  }
-
-  getLastSyncTreeSha(): string | null {
-    return this.state.lastSyncTreeSha;
   }
 
   getRemoteIdentity(): RemoteIdentity | null {

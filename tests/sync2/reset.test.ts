@@ -68,9 +68,8 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
   const seedEverything = async (): Promise<void> => {
     await hot.update({
       lastSyncCommitSha: "GHOST_COMMIT",
-      lastSyncTreeSha: "GHOST_TREE",
       remoteIdentity: { owner: "o", repo: "r", branch: "b" },
-      conflictBranch: { name: "cb", head: "h" },
+      conflictBranch: { name: "cb" },
     });
     await baselines.set("Notes/ghost.md", {
       baselineSha: "GHOST_SHA",
@@ -128,7 +127,6 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
     walk(runtimeAbs());
     const blob = everything.join("\n");
     expect(blob).not.toContain("GHOST_COMMIT");
-    expect(blob).not.toContain("GHOST_TREE");
     expect(blob).not.toContain("GHOST_SHA");
     expect(blob).not.toContain("GHOST_HASH");
     expect(blob).not.toContain("ghost.md");

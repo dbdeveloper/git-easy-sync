@@ -151,12 +151,12 @@ export interface DrainClient {
   // parentless first commit is IMPOSSIBLE — the Contents API is the
   // only door into an empty repo. One PUT creates the first commit +
   // the branch; everything after it goes the normal Git Data way.
-  // Returns the seed commit and its tree.
+  // Returns the seed commit.
   seedBareRepoWithFile(args: {
     path: string;
     contentBase64: string;
     message: string;
-  }): Promise<{ commitSha: string; treeSha: string }>;
+  }): Promise<{ commitSha: string }>;
   // Creates the commit on a READY tree and moves the branch ref.
   // Throws ValidationError on 422 (someone else moved the head).
   pushCommitFromTree(args: {
@@ -320,11 +320,6 @@ export interface DrainDeps {
   ): Promise<DiscoveryResult>;
   hot: {
     getLastSyncCommitSha(): string | null;
-    // The tree stored BESIDE getLastSyncCommitSha(), written together
-    // as one pair. Read by the epilogue to skip a getCommit when the
-    // head never moved this run (§II.7.1) — the stored pair already
-    // describes exactly that commit.
-    getLastSyncTreeSha(): string | null;
     // J.2 fallback: the conflict-branch name survives BETWEEN drains
     // without a journal via the hot pair.
     getConflictBranch(): { name: string } | null;
@@ -339,7 +334,6 @@ export interface DrainDeps {
     // together (§5.5) — the epilogue is far too late for that.
     update(fields: {
       lastSyncCommitSha?: string | null;
-      lastSyncTreeSha?: string | null;
       conflictBranchName?: string | null;
       heldPluginUpdates?: HeldPluginUpdates;
     }): Promise<void>;
@@ -1171,12 +1165,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   let error422Count = 0;
   let state: DrainState = emptyDrainState();
   let headHash: string | null = null;
-  // The tree of headHash, when this run happens to KNOW it without a
-  // request (a push's own accumulator tree; the FINALIZE merge tree).
-  // Invalidated whenever headHash is re-read live. The epilogue needs
-  // the pair (commit, tree) written together — a skew points the
-  // anchor at the wrong tree (METAFILE §2.1.2).
-  let knownHeadTreeSha: string | null = null;
   let conflictHeadHash: string | null = null;
   // Has ensureConflictBranch() run for the CURRENT batch attempt?
   // `conflictHeadHash === null` cannot answer that — null is also the
@@ -1271,7 +1259,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         const r = await deps.retry.run(() => deps.client.getGuardedHead());
         if (r.error !== null) return statusFromError(r.error, result);
         headHash = r.result;
-        knownHeadTreeSha = null; // live read — the tree is unknown again
       }
 
       // §5.12.3 — BEFORE discovery, deliberately: discovery answers
@@ -1488,7 +1475,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           );
           if (r.error !== null) return statusFromError(r.error, result);
           headHash = r.result!.commitSha;
-          knownHeadTreeSha = r.result!.treeSha;
           deps.logger?.info("bare repo seeded via Contents API", {
             path: seedEntry.path,
             commit: headHash,
@@ -2151,7 +2137,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       }
       const { sha, committedAt } = r.result!;
       headHash = sha; // MANDATORY: the next batch pushes against THIS head
-      knownHeadTreeSha = acc.treeSha; // we BUILT this tree — no request needed later
       pushedCommits.push(sha);
       // mtime invariant: one authoritative GitHub date per batch,
       // stamped only after the CONFIRMED push.
@@ -2247,7 +2232,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       const r = await deps.retry.run(() => deps.client.getGuardedHead());
       if (r.error !== null) return statusFromError(r.error, result);
       headHash = r.result; // fresh, not the last batch-push value
-      knownHeadTreeSha = null;
     }
     const ch = await deps.retry.run(() =>
       deps.client.getBranchHeadSha(state.conflictBranchName!),
@@ -2314,7 +2298,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           // MANDATORY (§II.14): the anchor must be honest — without
           // this the epilogue would record the PRE-merge commit.
           headHash = merge.result!.sha;
-          knownHeadTreeSha = headCommit.result!.tree.sha; // tree-of-main by construction
           finalizedMergeSha = merge.result!.sha;
           const del = await deps.retry.run(() =>
             deps.client.deleteBranch(state.conflictBranchName!),
@@ -3147,35 +3130,14 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   await deps.conflictStore.save(conflicts);
 
   // Step 3 — the CONFIRMED hot anchor, exactly once per completed
-  // drain (§1.C). The (commit, tree) pair goes TOGETHER; when this
-  // run never learned the head's tree (pull-only drain — no push, no
-  // merge), one getCommit aligns the pair honestly. ⚠️ Deliberate
-  // deviation from the spec's 'значення НЕ змінюється' note for that
-  // case: leaving the OLD tree beside the NEW commit is exactly the
-  // skew METAFILE §2.1.2 forbids — one request per pull-only drain is
-  // the price of an honest anchor.
-  if (headHash !== null && knownHeadTreeSha === null) {
-    // …and when the head never moved, the stored anchor is already the
-    // honest pair for THIS commit (§II.7.1): `hot` still holds the
-    // pre-run values here — update() is the next statement, not this
-    // one. Measured 2026-09-23: this was the 5th round trip of an
-    // empty sync, spent re-learning what was already on disk.
-    if (headHash === deps.hot.getLastSyncCommitSha()) {
-      knownHeadTreeSha = deps.hot.getLastSyncTreeSha();
-    }
-  }
-  if (headHash !== null && knownHeadTreeSha === null) {
-    // Either the head moved, or the stored pair had no tree to give
-    // (a pre-anchor install) — pay for it honestly.
-    const r = await deps.retry.run(() =>
-      deps.client.getCommit({ sha: headHash!, retry: true }),
-    );
-    if (r.error !== null) return statusFromError(r.error, result);
-    knownHeadTreeSha = r.result!.tree.sha;
-  }
+  // drain (§1.C): the commit the next drain's discovery compares from.
+  // ⚰️ Until 2026-11-11 the commit's TREE was stored beside it
+  // (`lastSyncTreeSha`), and a pull-only drain paid one getCommit here
+  // to keep the pair aligned. Nothing ever read that tree except this
+  // very step, to skip its own request; every tree the drain needs is
+  // read from the head commit when it needs it (accumulator init).
   await deps.hot.update({
     lastSyncCommitSha: headHash,
-    lastSyncTreeSha: knownHeadTreeSha,
     // Nulled ONLY by a confirmed FINALIZE (merge+delete or 404) —
     // 'no conflicts right now' is NOT 'the branch was merged'.
     conflictBranchName: state.conflictBranchName,

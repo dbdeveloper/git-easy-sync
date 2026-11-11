@@ -142,7 +142,6 @@ describe("P7 — metafile write-amplification (20k entries)", () => {
       // Hot anchor write (one slot).
       await hot.update({
         lastSyncCommitSha: fakeSha(1),
-        lastSyncTreeSha: fakeSha(2),
       });
       const hotBytes = fs.statSync(
         path.join(

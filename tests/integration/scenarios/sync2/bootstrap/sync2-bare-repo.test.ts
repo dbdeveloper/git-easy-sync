@@ -235,7 +235,7 @@ import {
 
         // Simulated re-enable: fresh manager + store over the same
         // on-disk vault. The metadata stores pick up the persisted
-        // metadata (lastSyncCommitSha, lastSyncTreeSha, invariantState,
+        // metadata (lastSyncCommitSha, invariantState,
         // per-file snapshots), so the next syncAll should:
         //   - bootstrapIfNeeded → lastSyncCommitSha !== null → bail.
         //   - pullIfNeeded → no remote changes → no-op.

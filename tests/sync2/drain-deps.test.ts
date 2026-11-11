@@ -274,7 +274,6 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
       }),
       hotMeta: {
         getLastSyncCommitSha: () => "anchor1",
-        getLastSyncTreeSha: () => null,
         getHeldPluginUpdates: () => ({}),
         getConflictBranch: () => storedBranch,
         update: async (f) => {
@@ -301,26 +300,23 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
     return { deps, hotUpdates, dir };
   };
 
-  it("hot adapter: name-only view outward, vestigial head:'' inward (§II.7 — the conflict head is never persisted)", async () => {
+  it("hot adapter: the conflict branch travels by NAME only, both ways (§II.7 — its head is never persisted)", async () => {
     const { deps, hotUpdates, dir } = build();
     try {
       expect(deps.hot.getLastSyncCommitSha()).toBe("anchor1");
-      expect(deps.hot.getConflictBranch()).toEqual({ name: "carried" }); // no head leaks out
+      expect(deps.hot.getConflictBranch()).toEqual({ name: "carried" });
 
       await deps.hot.update({
         lastSyncCommitSha: "c9",
-        lastSyncTreeSha: "t9",
         conflictBranchName: "cb-9",
       });
       expect(hotUpdates[0]).toEqual({
         lastSyncCommitSha: "c9",
-        lastSyncTreeSha: "t9",
-        conflictBranch: { name: "cb-9", head: "" },
+        conflictBranch: { name: "cb-9" },
       });
 
       await deps.hot.update({
         lastSyncCommitSha: "c10",
-        lastSyncTreeSha: "t10",
         conflictBranchName: null,
       });
       expect(hotUpdates[1]).toMatchObject({ conflictBranch: null });
