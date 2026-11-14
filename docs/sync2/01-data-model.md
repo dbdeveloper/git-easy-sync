@@ -124,16 +124,16 @@ Commit runs first:
    is what keeps the Commit fast on a large vault. Strictly, the Commit compares a
    file with the newest version of it already waiting in the queue, if there is
    one, and with the baseline otherwise; chapter 3 gives the full rule.)
-2. It copies the file into the **sync store**, a folder of file versions in which
-   each version is a file named by its fingerprint: here `.runtime/sync_store/B`. If
-   a file named **B** is already there, nothing is copied. That happens whenever
-   the same content is already waiting to be sent: an earlier batch in the queue
-   may hold this very version of `ideas.md` (say Ann undid an edit), or another
-   file with identical content (a copied note, a duplicated template). The store
-   keeps each distinct content once, however many files and batches refer to it,
-   which matters on a phone with little free space and costs nothing elsewhere.
-   The bytes written are the same bytes the Commit just fingerprinted, not a second
-   read of the file, so the stored copy matches its name even if Ann keeps typing.
+2. It copies the file into the **sync store**, the engine's folder of file
+   versions, where each copy is named by its content's fingerprint instead of its
+   path. A real fingerprint is 40 hexadecimal characters; say **B** is
+   `76ed7dc3614d1e4f1ca9e965737d2ea21bb9b72b`. Then the copy of `ideas.md` lands in
+   `<configDir>/plugins/<plugin-id>/.runtime/sync_store/76ed7dc3614d1e4f1ca9e965737d2ea21bb9b72b`.
+   If a file with that name is already there, nothing is copied: the same content
+   is already stored, for this file or another one (§1.5.3 explains when that
+   happens, what else the store holds, and when it is cleaned). The bytes written
+   are the bytes the Commit just fingerprinted, not a second read of the file, so
+   the copy matches its name even if Ann keeps typing.
 3. It writes a **batch**: a small directory in the queue whose list says
    "`ideas.md` → **B**, this size, this modification time". The list holds no file
    content.
@@ -364,14 +364,39 @@ file the list holds its path, its fingerprint (empty for a deletion), its size a
 its modification time at the moment of the Commit. The batch also records that
 moment, which later becomes the date of the GitHub commit.
 
-The list holds **no file content**. Content lives in the **sync store**, a folder
-with one file per version, named by its fingerprint. A batch refers to content by
-fingerprint, and the drain reads the bytes from the store.
+The list holds **no file content**. Content lives in the **sync store**:
+`<configDir>/plugins/<plugin-id>/.runtime/sync_store/`.
+
+**What the sync store is.** It is the engine's one place for the bytes of every
+file version a Commit or a drain still needs. It holds three kinds of content:
+
+- **Versions waiting to be sent** — what the Commit recorded and the queue names
+  (step 1 of §1.4).
+- **Versions downloaded from GitHub** — the remote side and the base of a merge,
+  and the result of a merge before it is sent. If a drain is interrupted, the
+  journal still names them, so the next attempt finds them here and does not
+  download them again.
+- **Deleted files** — when the person deletes a file, its last content is kept
+  here, first for the Deleted bin and then for the batch that records the
+  deletion, until that batch has reached GitHub.
+
+Each copy is named by its fingerprint, not by its path: the fingerprint of the
+content of `ideas.md` might be `76ed7dc3614d1e4f1ca9e965737d2ea21bb9b72b`, and the
+copy is `sync_store/76ed7dc3614d1e4f1ca9e965737d2ea21bb9b72b`. The real path is not
+lost: it lives in the records that refer to the copy — the batch list, the drain
+journal, the conflict ledger and the Deleted bin's index each pair a path with a
+fingerprint. A copy that no record names any more is garbage and is removed by the
+**sweep** (see "Goes away" below).
 
 This split has three consequences later chapters rely on:
 
-- **A version is stored once**, however many batches, merges or conflicts refer to
-  it.
+- **A version is stored once**, however many files, batches, merges or conflicts
+  refer to it. Two files with the same content (a copied note, a duplicated
+  template), a file edited and then edited back while an earlier batch still waits,
+  a deleted file whose content another file still has — each costs one copy. Before
+  writing, the store checks whether a file of that name exists, and skips the write
+  if it does. On a phone with little free space this matters; elsewhere it costs
+  nothing.
 - **Content is protected before any list names it.** The Commit stores a version
   first and writes the list after it. In between, nothing names the version, so the
   Commit *pins* it — marks it, in memory, as in use — and a cleanup running at the
@@ -399,11 +424,14 @@ turns on the setting that folds work done offline into one commit
 batch still waiting in the queue.
 
 **Goes away.** A batch is deleted once its commit is confirmed by GitHub. The sync
-store is cleaned at the start and at the end of each drain by the **sweep**, which
-keeps every version still named by a batch, the drain journal, the conflict ledger,
-the Deleted bin (where the plugin keeps recently deleted files for a while, so they
-can be restored), or a Commit in progress, and removes the rest. The sweep decides by
-these references only; it never removes a version for being damaged.
+store is cleaned by the **sweep**, a garbage collection that runs at the start and
+at the end of every drain — not when the plugin starts, and not after a Commit on
+its own; since every Sync ends with a drain, the store is cleaned on every Sync.
+The sweep keeps every version still named by a batch, the drain journal, the
+conflict ledger, the Deleted bin (where the plugin keeps recently deleted files for
+a while, so they can be restored), or a Commit in progress, and removes the rest.
+The sweep decides by these references only; it never removes a version for being
+damaged.
 
 **If lost.** The store holds two kinds of version, and this is why it is called a
 store and not a cache. Versions received from GitHub can be downloaded again.
@@ -413,8 +441,7 @@ content from the vault if the file there still matches, and otherwise skips the
 entry for this round; the next Commit records the file again. If space ever had to
 be freed by force, only downloaded versions could go.
 
-The store's main gain is fewer network requests, not less disk space. Inside one
-drain, a version this device has just sent becomes the remote version for the
+Besides disk space, the store saves network requests. Inside one drain, a version this device has just sent becomes the remote version for the
 following batches, and its bytes are already in the store — nothing has to be
 downloaded. At the end of the drain the store is cleaned (step 2 of §1.4); by then
 no record needs those bytes.
