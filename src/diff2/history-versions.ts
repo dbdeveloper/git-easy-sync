@@ -212,13 +212,17 @@ export async function loadHistoryVersions(
 /** A GitHub version's content (base64), or `deleted` when the file is absent at that commit. */
 export async function fetchRemoteVersionContent(
   client: {
-    getContentsAtRef(args: { path: string; ref: string; retry?: boolean }): Promise<{ content: string } | null>;
+    getContentsAtRef(args: { path: string; ref: string; retry?: boolean }): Promise<{ content: string; sha: string } | null>;
   },
   path: string,
   id: string,
-): Promise<{ deleted: false; content: string } | { deleted: true }> {
+): Promise<{ deleted: false; content: string; sha: string } | { deleted: true }> {
   const contents = await client.getContentsAtRef({ path, ref: id, retry: true });
-  return contents === null ? { deleted: true } : { deleted: false, content: contents.content };
+  // `sha` is GitHub's blob SHA of the version — the History cache checks the
+  // SHA it computes from the bytes against it (TODO 63).
+  return contents === null
+    ? { deleted: true }
+    : { deleted: false, content: contents.content, sha: contents.sha };
 }
 
 /** The "who" column of a History row. */

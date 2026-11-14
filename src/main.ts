@@ -83,7 +83,7 @@ import { logViewerTarget } from "./log-viewer/log-open-target";
 import { crashLogFileNameFor } from "./logger";
 import { settleSelfUpdateBaselines } from "./sync2/self-update-applied";
 import DeletedStore from "./diff2/deleted-store";
-import { historyReferencedShas } from "./diff2/history-cache";
+import { HistoryCache, historyReferencedShas } from "./diff2/history-cache";
 import { Sync2Manager, type DrainStatus } from "./sync2/sync2-manager";
 import { IntervalScheduler } from "./sync2/interval-scheduler";
 import ConflictStoreV2 from "./sync2/conflict-store-v2";
@@ -444,6 +444,8 @@ export default class GitHubSyncPlugin extends Plugin {
   // History's local-versions reader over the queue (meta.json +
   // sync_store).
   batchHistorySource!: BatchHistorySource;
+  // TODO 63 — History's downloaded versions, kept in sync_store.
+  historyCache!: HistoryCache;
   syncStore!: SyncStore;
   githubClient: GithubClient | null = null;
   conflictWatcher!: ConflictWatcher;
@@ -1406,6 +1408,13 @@ export default class GitHubSyncPlugin extends Plugin {
       vault: this.app.vault,
       selfPluginId: manifest.id,
       syncStore,
+    });
+    this.historyCache = new HistoryCache({
+      vault: this.app.vault,
+      selfPluginId: manifest.id,
+      syncStore,
+      computeSha: (b) => this.workerClient.computeGitBlobSHA(b),
+      logger: this.logger,
     });
     // R3b onload recovery: a commit that crashed mid-write left an
     // .attempted-commit claim on its batch dir — without this sweep a
@@ -4665,15 +4674,23 @@ export default class GitHubSyncPlugin extends Plugin {
     if (version.local) {
       return { bytes: await this.batchHistorySource.readFileBytes(version.id, path), deleted: false };
     }
-    const got = await fetchRemoteVersionContent(this.githubClient, path, version.id);
+    // TODO 63: a version already downloaded while this History tab is open
+    // comes from sync_store with NO request; otherwise one request, and the
+    // version is kept for the next open (HistoryCache.versionBytes).
+    const client = this.githubClient;
+    const got = await this.historyCache.versionBytes(path, version.id, async () => {
+      const remote = await fetchRemoteVersionContent(client, path, version.id);
+      if (remote.deleted) return null;
+      // content is base64 (Contents API / Blobs-API fallback) → decode on the cpu-worker.
+      return { bytes: await this.workerClient.decodeBase64(remote.content), sha: remote.sha };
+    });
     if (got.deleted) {
       // The file is ABSENT in this version — open it as an EMPTY side, the way a
       // delete-vs-modify conflict shows a deleted file (owner, 2026-10-08).
       this.markHistoryVersionDeleted(path, version.id);
       return { bytes: new ArrayBuffer(0), deleted: true };
     }
-    // content is base64 (Contents API / Blobs-API fallback) → decode on the cpu-worker.
-    return { bytes: await this.workerClient.decodeBase64(got.content), deleted: false };
+    return { bytes: got.bytes, deleted: false };
   }
 
   // History rows whose commit DELETED the file, found by opening them (a 404) —

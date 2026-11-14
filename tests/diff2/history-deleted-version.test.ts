@@ -24,11 +24,13 @@ describe("a History version whose commit deleted the file", () => {
     expect(await fetchRemoteVersionContent(client, ".gitignore", "ac4d3de")).toEqual({ deleted: true });
   });
 
-  it("the file there → its (base64) content", async () => {
-    const client = { getContentsAtRef: async () => ({ content: "Kg==" }) };
+  it("the file there → its (base64) content and GitHub's blob SHA", async () => {
+    const sha = "e".repeat(40);
+    const client = { getContentsAtRef: async () => ({ content: "Kg==", sha }) };
     expect(await fetchRemoteVersionContent(client, ".gitignore", "9e447a6")).toEqual({
       deleted: false,
       content: "Kg==",
+      sha,
     });
   });
 

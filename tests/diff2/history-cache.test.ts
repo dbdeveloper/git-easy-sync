@@ -4,7 +4,9 @@ import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
-import { historyReferencedShas } from "../../src/diff2/history-cache";
+import { HistoryCache, historyReferencedShas } from "../../src/diff2/history-cache";
+import SyncStore from "../../src/sync2/sync-store";
+import { calculateGitBlobSHA } from "../../src/utils";
 
 // TODO 63 step 2 (owner, 2026-11-14): History keeps the versions it
 // downloads in sync_store, held by `.runtime/history/<tab>.json` — one per
@@ -101,5 +103,154 @@ describe("historyReferencedShas — the History tabs as a sweep source", () => {
     const got = await read();
     expect(got.size).toBe(100_000);
     expect(Date.now() - t0).toBeLessThan(5000);
+  });
+});
+
+// TODO 63 step 3: opening a version. A version known in the tab's json and
+// present in sync_store opens with NO network request.
+describe("HistoryCache.versionBytes — opening a History version", () => {
+  let dir: string;
+  let vault: Vault;
+  let syncStore: SyncStore;
+  let cache: HistoryCache;
+  let downloads: number;
+  const enc = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
+  const dec = (b: ArrayBuffer) => new TextDecoder().decode(b);
+  const storeAbs = () =>
+    path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "sync_store");
+  const make = () =>
+    new HistoryCache({
+      vault: vault as never,
+      selfPluginId: PLUGIN_ID,
+      syncStore,
+      computeSha: calculateGitBlobSHA,
+    });
+  const from = (text: string | null) => async () => {
+    downloads += 1;
+    return text === null ? null : { bytes: enc(text) };
+  };
+  const historySource = () => historyReferencedShas(vault as never, PLUGIN_ID);
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "history-open-test-"));
+    fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
+    vault = new Vault(dir);
+    syncStore = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    cache = make();
+    downloads = 0;
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("first open downloads once, stores the blob and names it in the tab's json", async () => {
+    const got = await cache.versionBytes("a.md", "c1", from("v1"));
+    expect(got.deleted).toBe(false);
+    expect(dec((got as { bytes: ArrayBuffer }).bytes)).toBe("v1");
+    expect(downloads).toBe(1);
+    const sha = await calculateGitBlobSHA(enc("v1"));
+    expect(fs.readdirSync(storeAbs())).toEqual([sha]);
+    expect(await historySource()).toEqual(new Set([sha]));
+  });
+
+  it("🔑 a second open — even after a restart — makes NO network request", async () => {
+    await cache.versionBytes("a.md", "c1", from("v1"));
+    const again = await make().versionBytes("a.md", "c1", from("SHOULD NOT BE ASKED"));
+    expect(downloads).toBe(1);
+    expect(dec((again as { bytes: ArrayBuffer }).bytes)).toBe("v1");
+  });
+
+  it("a version where the file is absent is remembered: no request the second time", async () => {
+    expect(await cache.versionBytes("a.md", "c9", from(null))).toEqual({ deleted: true });
+    expect(await make().versionBytes("a.md", "c9", from("x"))).toEqual({ deleted: true });
+    expect(downloads).toBe(1);
+  });
+
+  it("named in the json but gone from the store → downloaded again", async () => {
+    await cache.versionBytes("a.md", "c1", from("v1"));
+    fs.rmSync(storeAbs(), { recursive: true });
+    const got = await cache.versionBytes("a.md", "c1", from("v1"));
+    expect(downloads).toBe(2);
+    expect(dec((got as { bytes: ArrayBuffer }).bytes)).toBe("v1");
+  });
+
+  it("🔑 the pin is released: once the json is gone, a sweep removes the version", async () => {
+    await cache.versionBytes("a.md", "c1", from("v1"));
+    expect((await syncStore.sweep([historySource])).removed).toBe(0);
+    fs.rmSync(path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "history"), { recursive: true });
+    expect((await syncStore.sweep([historySource])).removed).toBe(1);
+  });
+
+  it("two versions opened at once both end up in the json (writes are queued)", async () => {
+    await Promise.all([
+      cache.versionBytes("a.md", "c1", from("v1")),
+      cache.versionBytes("a.md", "c2", from("v2")),
+    ]);
+    expect((await historySource()).size).toBe(2);
+  });
+
+  it("a SHA that disagrees with GitHub's is not cached, but the version still opens", async () => {
+    const got = await cache.versionBytes("a.md", "c1", async () => {
+      downloads += 1;
+      return { bytes: enc("v1"), sha: "f".repeat(40) };
+    });
+    expect(dec((got as { bytes: ArrayBuffer }).bytes)).toBe("v1");
+    expect(fs.existsSync(storeAbs()) ? fs.readdirSync(storeAbs()) : []).toEqual([]);
+    expect(await historySource()).toEqual(new Set());
+  });
+
+  it("a failure to write the json never fails the open, and the pin is released", async () => {
+    // mock-obsidian builds a NEW adapter object on every `vault.adapter`
+    // read, so pin one patched adapter on the vault for this test.
+    const base = vault.adapter;
+    let failing = true;
+    Object.defineProperty(vault, "adapter", {
+      configurable: true,
+      value: {
+        ...base,
+        writeBinary: async (p: string, data: ArrayBuffer) => {
+          if (failing && p.includes("/history/")) throw new Error("disk full");
+          return base.writeBinary(p, data);
+        },
+      },
+    });
+    const got = await cache.versionBytes("a.md", "c1", from("v1"));
+    expect(got.deleted).toBe(false);
+    expect(await historySource()).toEqual(new Set()); // the json was NOT written
+    failing = false;
+    expect((await syncStore.sweep([historySource])).removed).toBe(1);
+  });
+
+  it("🔑 power lost between storing the blob and naming it: the next sweep removes it, the next open downloads again", async () => {
+    const sha = await calculateGitBlobSHA(enc("v1"));
+    // The state a crash leaves: the blob written, the json not (pins die with the process).
+    await syncStore.retain("history:a.md", sha, async () => enc("v1"));
+    const fresh = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    expect((await fresh.sweep([historySource])).removed).toBe(1);
+    syncStore = fresh;
+    await make().versionBytes("a.md", "c1", from("v1"));
+    expect(downloads).toBe(1);
+  });
+
+  it("🔑 a sweep already past its reference reading does not reap a version stored meanwhile", async () => {
+    // The blob is in the store but referenced by nothing (say the queue
+    // just let it go) — so it is in the sweep's listing as a candidate.
+    const sha = await calculateGitBlobSHA(enc("v1"));
+    fs.mkdirSync(storeAbs(), { recursive: true });
+    fs.writeFileSync(path.join(storeAbs(), sha), "v1");
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let collected = false;
+    const sweep = syncStore.sweep([
+      async () => {
+        const s = await historySource(); // does not name sha yet
+        collected = true;
+        await gate;
+        return s;
+      },
+    ]);
+    while (!collected) await new Promise((r) => setTimeout(r, 1));
+    await cache.versionBytes("a.md", "c1", from("v1")); // retain → json → unpin
+    release();
+    expect((await sweep).removed).toBe(0);
+    expect(fs.existsSync(path.join(storeAbs(), sha))).toBe(true);
   });
 });
