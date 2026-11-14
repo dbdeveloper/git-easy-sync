@@ -4293,7 +4293,7 @@ export default class GitHubSyncPlugin extends Plugin {
   startSyncInterval(): void {
     if (this.syncIntervalId !== null) return;
     // The tick + startup decisions all live in IntervalScheduler so
-    // the three branches (interval-tick, watchdog, startup) can be
+    // its branches (interval tick, startup) can be
     // unit-tested without spinning up a real Obsidian. main.ts only
     // wires the settings predicates, the Sync2Manager ops, and the
     // OS-level setInterval handle.
