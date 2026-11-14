@@ -3,28 +3,26 @@
 // AGPL-3.0 — see LICENSE.
 
 // IntervalScheduler — the timer + startup orchestration that drives
-// background syncs and the watchdog drain. Lives outside main.ts so
-// its three decision branches (interval-enabled, watchdog, startup)
-// can be unit-tested without spinning up a real Obsidian instance.
+// background syncs. Lives outside main.ts so its decision branches
+// (interval tick, startup) can be unit-tested without spinning up a real
+// Obsidian instance.
 //
-// Three modes:
+// Two modes:
 //
-//   1. Interval-enabled (syncStrategy === "interval") + autoCommit ON
-//      Every tick + startup: full sync (commit + pull + push) like a
-//      manual Sync click.
+//   1. Interval-enabled (syncStrategy === "interval")
+//      Every tick: a full sync (commit + drain) like a manual Sync click
+//      when "Sync starts with commit" is ON, a drain only when it is OFF.
 //
-//   2. Interval-enabled + autoCommit OFF
-//      Every tick + startup: drain. drain() does pull + push of any
-//      pending batches in one cycle; with no pending batches it
-//      effectively becomes pull-only. The user's own edits stay
-//      uncommitted (no findChanges/enqueue inside drain).
+//   2. Interval-disabled ("Manually")
+//      NO timer at all — nothing syncs on its own (owner, 2026-11-14).
+//      A 5-min "watchdog" that drained whenever the queue held batches
+//      lived here until then: it pushed AND pulled into the vault in the
+//      background after a "Sync failed" had already told the person that
+//      nothing happened. Removed; the next Sync the person starts
+//      finishes the work.
 //
-//   3. Interval-disabled (syncStrategy !== "interval")
-//      Tick is a 5-min watchdog: only fires drain when the on-disk
-//      queue has pending batches (retries pushes that failed earlier).
-//      Empty queue → no-op, no GitHub poll. Startup behaviour is the
-//      same as #2: the user opted into "sync on startup" so we still
-//      drain to drag pending work + remote changes up to date.
+// The startup pulse ("Sync on startup") is the same decision as an
+// interval tick, whatever the strategy: the person opted into it.
 
 export interface IntervalSchedulerDeps {
   // Settings predicates. Read live so the scheduler picks up settings
@@ -37,7 +35,6 @@ export interface IntervalSchedulerDeps {
   // Sync2Manager ops the scheduler drives. All async; rejections are
   // caught and routed to logError so a single failed tick doesn't
   // tear down the interval.
-  hasPendingBatches: () => Promise<boolean>;
   drain: () => Promise<void>;
   // Why it runs (owner, 2026-10-11): the periodic sync skips files too
   // large for the repo SILENTLY; the startup sync shows the pop-up like a
@@ -65,13 +62,13 @@ export class IntervalScheduler {
     return this.timerId;
   }
 
-  // Wire up the timer. The cadence is intervalMinutes when interval is
-  // enabled; otherwise hardcoded 5 min (watchdog default). Subsequent
-  // start() calls while a timer is already active are no-ops.
+  // Wire up the timer — only for the interval strategy; in manual mode
+  // there is no timer (see the header). Subsequent start() calls while a
+  // timer is already active are no-ops.
   start(): void {
     if (this.timerId !== null) return;
-    const enabled = this.deps.intervalEnabled();
-    const minutes = enabled ? Math.max(1, this.deps.intervalMinutes()) : 5;
+    if (!this.deps.intervalEnabled()) return;
+    const minutes = Math.max(1, this.deps.intervalMinutes());
     const ms = minutes * 60 * 1000;
     this.timerId = this.deps.setInterval(() => {
       void this.tick();
@@ -88,10 +85,8 @@ export class IntervalScheduler {
   // drive it directly without juggling fake timers.
   async tick(): Promise<void> {
     if (!this.deps.isConfigured()) return;
-    if (!this.deps.intervalEnabled()) {
-      await this.watchdogTick();
-      return;
-    }
+    // A timer left over from before a switch to "Manually" must not sync.
+    if (!this.deps.intervalEnabled()) return;
     await this.fullCycle("Interval");
   }
 
@@ -103,16 +98,6 @@ export class IntervalScheduler {
   async runStartup(): Promise<void> {
     if (!this.deps.isConfigured()) return;
     await this.fullCycle("Startup");
-  }
-
-  private async watchdogTick(): Promise<void> {
-    const hasWork = await this.deps.hasPendingBatches();
-    if (!hasWork) return;
-    try {
-      await this.deps.drain();
-    } catch (err) {
-      this.deps.logError("Interval watchdog drain failed", `${err}`);
-    }
   }
 
   private async fullCycle(label: "Interval" | "Startup"): Promise<void> {

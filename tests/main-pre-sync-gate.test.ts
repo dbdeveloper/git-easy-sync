@@ -413,7 +413,7 @@ describe("§8.1.5a the .gitignore gate is a MODAL and blocks unconditionally", (
 
   it("🔑 a BACKGROUND tick never opens a dialog — it skips quietly", async () => {
     // The contract was already written, in PreSyncConflictModal's own
-    // header: "Background drains (interval tick, watchdog, onload
+    // header: "Background drains (interval tick, onload
     // startup) skip the modal — they're not user-driven and a blocking
     // dialog would surprise the user." Nothing enforced it, for either
     // gate, so an interval tick popped a modal at whatever the user

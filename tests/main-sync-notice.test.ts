@@ -715,7 +715,7 @@ describe("sync notice lifecycle (§II.16)", () => {
 
   // Owner, 2026-10-10: with the interval on and commit off, a conflict born
   // in a background drain never reached the ribbon's number. Only sync()
-  // marked the counter after a drain; backgroundDrain() (interval / watchdog
+  // marked the counter after a drain; backgroundDrain() (interval
   // / startup with commit off) did not. The idle transition is the ONE
   // point every drain passes — cancelled ones included.
   it.each([

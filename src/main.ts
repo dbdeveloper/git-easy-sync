@@ -766,11 +766,11 @@ export default class GitHubSyncPlugin extends Plugin {
         void this.conflictAnalyzer?.refresh();
 
         // Delay BOTH the interval scheduler AND the startup sync past the
-        // STARTUP_SYNC_DELAY_MS window — so NO timer (periodic tick, watchdog,
-        // or the one-shot startup pulse) can race Obsidian's startup
+        // STARTUP_SYNC_DELAY_MS window — so NO timer (periodic tick or the
+        // one-shot startup pulse) can race Obsidian's startup
         // config-write storm (SYNC2 §7.7) or a prior instance's drain teardown
-        // (disable+enable reload). The interval start is unconditional (it runs
-        // even with syncOnStartup off — interval cadence / 5-min watchdog);
+        // (disable+enable reload). The scheduler arms a timer only for the
+        // "On Interval" strategy (manual mode has none — owner, 2026-11-14);
         // the startup pulse only fires when opted in + configured. Tracked so
         // onunload can cancel the whole thing if we unload before it fires.
         this.startupSyncTimer = window.setTimeout(() => {
@@ -2659,7 +2659,7 @@ export default class GitHubSyncPlugin extends Plugin {
   //
   // ⚠️ It had no origin at all, so an interval tick popped a MODAL —
   // contradicting the contract written in PreSyncConflictModal's own
-  // header: "Background drains (interval tick, watchdog, onload startup)
+  // header: "Background drains (interval tick, onload startup)
   // skip the modal — they're not user-driven and a blocking dialog would
   // surprise the user." Documented and unenforced, for both this gate and
   // the §24 one it fronts.
@@ -3225,7 +3225,7 @@ export default class GitHubSyncPlugin extends Plugin {
         this.applyRibbonSyncingState(s.state === "running");
         // §II.16 — every drain event repaints the live notice. Also
         // ARMS it for entry points that drain without a commit pass
-        // (interval watchdog, resumeQueue): those never fire
+        // (commit-off interval tick, resumeQueue): those never fire
         // onSyncStarted, and a long drain there is just as silent.
         // ⚠️ ON THE TRANSITION, not on every emit while running.
         //
@@ -3334,7 +3334,7 @@ export default class GitHubSyncPlugin extends Plugin {
   private handleDrainIdle(): void {
     // Re-count the conflicts after EVERY drain (owner, 2026-10-10): only
     // sync() used to, so a conflict born in a background drain (interval /
-    // watchdog / startup with commit off) never reached the ribbon's number.
+    // startup with commit off) never reached the ribbon's number.
     // FIRST, before the early returns below — a cancelled drain may have
     // created conflicts too.
     this.conflictAnalyzer?.invalidate();
@@ -3347,7 +3347,7 @@ export default class GitHubSyncPlugin extends Plugin {
       if (leaf.view instanceof DiffHistoryView) leaf.view.refresh();
     }
     // The cancel confirmation lives HERE, not on the sync summary,
-    // because a background drain (interval tick, watchdog) never
+    // because a background drain (an interval tick) never
     // produces one — cancelling such a drain used to report nothing at
     // all. This fires for every path that can be cancelled.
     // The ENGINE's word decides, not only the Cancel/Keep window's flag:
@@ -4302,7 +4302,6 @@ export default class GitHubSyncPlugin extends Plugin {
       intervalEnabled: () => this.settings.syncStrategy === "interval",
       intervalMinutes: () => this.settings.syncInterval,
       syncStartsWithCommit: () => this.settings.syncStartsWithCommit ?? true,
-      hasPendingBatches: () => this.sync2Manager.hasPendingBatches(),
       // Background drain skips the pre-sync confirmation modal —
       // interval timers and the startup pulse are not user-driven,
       // so a blocking dialog would surprise the user. Detection

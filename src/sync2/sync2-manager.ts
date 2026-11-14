@@ -12,7 +12,7 @@
 //   commitOnly  = the commit pass alone (the [Commit] ribbon path)
 //   commitFile  = one-path commit pass (active-tab command)
 //   syncFile    = commitFile + drain
-//   resumeQueue = drain only (onload pulse, watchdog tick, split mode)
+//   resumeQueue = drain only (onload pulse, commit-off interval tick, split mode)
 //
 // The engine itself is drainOnce (drain.ts) composed by buildDrainDeps
 // (drain-deps.ts) — this class owns only session-scoped state: the
@@ -669,7 +669,7 @@ export class Sync2Manager {
   }
 
   // Drain any pending batches without re-running findChanges — the
-  // onload pulse, the watchdog tick, and split-mode's sync surface.
+  // onload pulse, the commit-off interval tick, and split-mode's sync surface.
   private clearSyncCounts(): void {
     this.sentThisSync.clear();
     this.receivedThisSync.clear();
@@ -715,10 +715,6 @@ export class Sync2Manager {
       this.syncBusy = false;
     }
     return "done";
-  }
-
-  async hasPendingBatches(): Promise<boolean> {
-    return (await this.listQueueIds()).length > 0;
   }
 
   // Queue depth for the ribbon badge's first paint (main.ts seeds it
@@ -1271,8 +1267,8 @@ export class Sync2Manager {
       // escaping the status machine.
       await this.deps.detector.beginScan();
       // EVERY drain checks which repo it is about to talk to — not only
-      // syncAll (2026-10-10): the startup pulse, the watchdog and the
-      // commit-off interval reach the engine through here alone, and
+      // syncAll (2026-10-10): the startup pulse and the commit-off
+      // interval reach the engine through here alone, and
       // with a switched repo they ran repo A's journal, anchor and
       // baselines against repo B. A no-op when the identity is unchanged.
       await this.reconcileRemoteIdentity();

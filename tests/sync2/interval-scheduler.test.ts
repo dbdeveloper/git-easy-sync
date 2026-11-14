@@ -35,32 +35,19 @@ function fakeTimer() {
 // the test rejects() it to simulate a failure.
 function makeOps() {
   const calls: string[] = [];
-  let pending = false;
-  let hasPendingError: Error | null = null;
   let drainError: Error | null = null;
   let fullSyncError: Error | null = null;
   const errors: { label: string; err: string }[] = [];
   return {
     calls,
-    setPending(v: boolean) {
-      pending = v;
-    },
     setDrainError(e: Error | null) {
       drainError = e;
     },
     setFullSyncError(e: Error | null) {
       fullSyncError = e;
     },
-    setHasPendingError(e: Error | null) {
-      hasPendingError = e;
-    },
     errors,
     deps: {
-      hasPendingBatches: async (): Promise<boolean> => {
-        calls.push("hasPendingBatches");
-        if (hasPendingError) throw hasPendingError;
-        return pending;
-      },
       drain: async (): Promise<void> => {
         calls.push("drain");
         if (drainError) throw drainError;
@@ -91,7 +78,6 @@ function makeDeps(
     intervalEnabled: () => cfg.intervalEnabled ?? false,
     intervalMinutes: () => cfg.intervalMinutes ?? 5,
     syncStartsWithCommit: () => cfg.autoCommit ?? false,
-    hasPendingBatches: ops.deps.hasPendingBatches,
     drain: ops.deps.drain,
     fullSync: ops.deps.fullSync,
     logError: ops.deps.logError,
@@ -119,13 +105,18 @@ describe("IntervalScheduler — start/stop", () => {
     expect(timer.intervalOf(id)).toBe(3 * 60 * 1000);
   });
 
-  it("start uses 5-min cadence as watchdog when interval is disabled", () => {
+  // 🔴 Owner, 2026-11-14: in manual mode NOTHING syncs on its own. There
+  // used to be a 5-min "watchdog" timer here that drained (pushed AND
+  // pulled into the vault) whenever the queue held batches — a background
+  // sync the person never asked for, after a "Sync failed" had already
+  // told them nothing happened. It is removed: no timer at all.
+  it("🔴 interval OFF → start registers NO timer (manual mode never syncs on its own)", () => {
     const s = new IntervalScheduler(
       makeDeps(ops, timer, { intervalEnabled: false, intervalMinutes: 1 }),
     );
     s.start();
-    const [id] = timer.activeIds();
-    expect(timer.intervalOf(id)).toBe(5 * 60 * 1000);
+    expect(timer.activeIds()).toEqual([]);
+    expect(s.getTimerId()).toBeNull();
   });
 
   it("intervalMinutes < 1 clamps to 1 min (sanity floor)", () => {
@@ -207,41 +198,19 @@ describe("IntervalScheduler.tick — interval ON + autoCommit OFF", () => {
   });
 });
 
-describe("IntervalScheduler.tick — watchdog mode (interval OFF)", () => {
-  it("no work + interval OFF → no-op (no GitHub poll)", async () => {
+describe("IntervalScheduler.tick — manual mode (interval OFF)", () => {
+  // The scheduler no longer even asks whether the queue holds batches:
+  // a tick in manual mode (a timer left over from before a switch to
+  // "Manually") must start nothing — no drain, no commit.
+  it("🔴 interval OFF → tick does nothing (no drain, no commit)", async () => {
     const ops = makeOps();
-    ops.setPending(false);
     const timer = fakeTimer();
     const s = new IntervalScheduler(
-      makeDeps(ops, timer, { intervalEnabled: false }),
+      makeDeps(ops, timer, { intervalEnabled: false, autoCommit: true }),
     );
     await s.tick();
-    expect(ops.calls).toEqual(["hasPendingBatches"]);
-  });
-
-  it("has pending + interval OFF → drain only", async () => {
-    const ops = makeOps();
-    ops.setPending(true);
-    const timer = fakeTimer();
-    const s = new IntervalScheduler(
-      makeDeps(ops, timer, { intervalEnabled: false }),
-    );
-    await s.tick();
-    expect(ops.calls).toEqual(["hasPendingBatches", "drain"]);
-  });
-
-  it("watchdog drain error is logged with watchdog label", async () => {
-    const ops = makeOps();
-    ops.setPending(true);
-    ops.setDrainError(new Error("422"));
-    const timer = fakeTimer();
-    const s = new IntervalScheduler(
-      makeDeps(ops, timer, { intervalEnabled: false }),
-    );
-    await s.tick();
-    expect(ops.errors).toEqual([
-      { label: "Interval watchdog drain failed", err: "Error: 422" },
-    ]);
+    expect(ops.calls).toEqual([]);
+    expect(ops.errors).toEqual([]);
   });
 });
 
@@ -282,9 +251,8 @@ describe("IntervalScheduler.runStartup", () => {
     expect(ops.calls).toEqual(["drain"]);
   });
 
-  it("startup ignores intervalEnabled (always fullCycle, no watchdog)", async () => {
+  it("startup ignores intervalEnabled (always fullCycle)", async () => {
     const ops = makeOps();
-    ops.setPending(false);
     const timer = fakeTimer();
     const s = new IntervalScheduler(
       makeDeps(ops, timer, {

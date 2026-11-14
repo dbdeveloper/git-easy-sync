@@ -732,7 +732,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     return journal;
   };
 
-  it("🔴 a STANDALONE drain (startup pulse / watchdog / commit-off interval) checks the identity first", async () => {
+  it("🔴 a STANDALONE drain (startup pulse / commit-off interval) checks the identity first", async () => {
     const journal = await switchToRepoB();
     let seen: unknown = "drain not reached";
     deps.drainFn = async () => {
@@ -1971,12 +1971,11 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
   // ── queue surfaces ─────────────────────────────────────────────────
 
-  it("hasPendingBatches/queueDepth read the new-format queue dirs; peekLatestPathSha serves the detector", async () => {
-    expect(await manager.hasPendingBatches()).toBe(false);
+  it("queueDepth reads the new-format queue dirs; peekLatestPathSha serves the detector", async () => {
+    expect(await manager.queueDepth()).toBe(0);
     put("a.md", "content");
     findChangesResult = [modified("a.md")];
     await manager.commitOnly();
-    expect(await manager.hasPendingBatches()).toBe(true);
     expect(await manager.queueDepth()).toBe(1);
     expect(await manager.peekLatestPathSha("a.md")).toBe(
       await calculateGitBlobSHA(
