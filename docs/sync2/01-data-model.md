@@ -124,9 +124,16 @@ Commit runs first:
    is what keeps the Commit fast on a large vault. Strictly, the Commit compares a
    file with the newest version of it already waiting in the queue, if there is
    one, and with the baseline otherwise; chapter 3 gives the full rule.)
-2. It copies the bytes it just read into the **sync store**, under the name **B**.
-   These are the very bytes it fingerprinted, so the file cannot change between the
-   two.
+2. It copies the file into the **sync store**, a folder of file versions in which
+   each version is a file named by its fingerprint: here `.runtime/sync_store/B`. If
+   a file named **B** is already there, nothing is copied. That happens whenever
+   the same content is already waiting to be sent: an earlier batch in the queue
+   may hold this very version of `ideas.md` (say Ann undid an edit), or another
+   file with identical content (a copied note, a duplicated template). The store
+   keeps each distinct content once, however many files and batches refer to it,
+   which matters on a phone with little free space and costs nothing elsewhere.
+   The bytes written are the same bytes the Commit just fingerprinted, not a second
+   read of the file, so the stored copy matches its name even if Ann keeps typing.
 3. It writes a **batch**: a small directory in the queue whose list says
    "`ideas.md` → **B**, this size, this modification time". The list holds no file
    content.
