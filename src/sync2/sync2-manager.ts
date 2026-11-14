@@ -147,6 +147,9 @@ export interface Sync2ManagerDeps {
     referencedShas(): Set<string>;
     pruneBefore(beforeIso: string): Promise<void>;
   };
+  // The versions open History tabs hold in sync_store (TODO 63) — a
+  // sweep source. Optional: absent means "no History cache wired".
+  historyReferencedShas?: () => Promise<Set<string>>;
   // Discovery's remote-path filter (async-capable — gitignore walks).
   isSyncable(path: string): boolean | Promise<boolean>;
   mainBranch(): string;
@@ -1491,6 +1494,7 @@ export class Sync2Manager {
       deletedBinReferencedShas: this.deps.deletedBin
         ? () => this.deps.deletedBin!.referencedShas()
         : undefined,
+      historyReferencedShas: this.deps.historyReferencedShas,
       onProgress: (p) => {
         this.lastProgress = p;
         this.emitDrainStatus({

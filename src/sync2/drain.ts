@@ -347,6 +347,10 @@ export interface DrainDeps {
   gitignoreSeeds?: { matches(path: string, sha: string | null): boolean };
   // Sweep source №5 — the Deleted bin's pending captures (§5.2.1).
   deletedBinReferencedShas?: () => Set<string>;
+  // Sweep source — the versions open History tabs hold in sync_store
+  // through `.runtime/history/<tab>.json` (TODO 63). Injected: the engine
+  // does not read diff2's files itself.
+  historyReferencedShas?: () => Promise<Set<string>>;
   siblingTx: SiblingTx;
   tokenExpired(): Promise<boolean>;
   // S1: cooperative cancellation (Settings [Stop sync], reset O3).
@@ -3190,6 +3194,10 @@ export async function sweepSyncStore(deps: DrainDeps): Promise<void> {
       deps.queueReferencedShas,
       () => deps.journal.collectReferencedShas(),
       () => deps.conflictStore.collectReferencedShas(),
+      // History tabs (TODO 63). Order is free here: a tab writes the SHA
+      // into its json BEFORE it unpins the blob, and an unpin during a
+      // sweep keeps protecting until that sweep ends (SyncStore.retiring).
+      async () => deps.historyReferencedShas?.() ?? new Set<string>(),
     ]);
     if (r.removed > 0) {
       deps.logger?.info("sync_store sweep", r);

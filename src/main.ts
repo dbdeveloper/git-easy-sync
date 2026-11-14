@@ -83,6 +83,7 @@ import { logViewerTarget } from "./log-viewer/log-open-target";
 import { crashLogFileNameFor } from "./logger";
 import { settleSelfUpdateBaselines } from "./sync2/self-update-applied";
 import DeletedStore from "./diff2/deleted-store";
+import { historyReferencedShas } from "./diff2/history-cache";
 import { Sync2Manager, type DrainStatus } from "./sync2/sync2-manager";
 import { IntervalScheduler } from "./sync2/interval-scheduler";
 import ConflictStoreV2 from "./sync2/conflict-store-v2";
@@ -1767,6 +1768,9 @@ export default class GitHubSyncPlugin extends Plugin {
         referencedShas: () => deletedStore.referencedShas(),
         pruneBefore: (iso) => deletedStore.pruneBefore(iso),
       },
+      // TODO 63 — the versions open History tabs hold in sync_store.
+      historyReferencedShas: () =>
+        historyReferencedShas(this.app.vault, manifest.id, this.logger),
       // Obsidian link-aware rename for the pre-sync filename sanitizer.
       renameFile: async (oldPath: string, newPath: string): Promise<void> => {
         const file = this.app.vault.getAbstractFileByPath(oldPath);

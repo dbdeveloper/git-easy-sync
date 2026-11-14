@@ -448,6 +448,8 @@ export interface BuildDrainDepsArgs {
   gitignoreSeeds?: { matches(path: string, sha: string | null): boolean };
   // Sweep source №5 — the Deleted bin's pending captures (§5.2.1).
   deletedBinReferencedShas?: () => Set<string>;
+  // Sweep source — the versions open History tabs hold (TODO 63).
+  historyReferencedShas?: () => Promise<Set<string>>;
   deviceLabel(): string;
   maxAutoMergeFileSize(): number;
   // S1: git identity thunk (settings gitAuthor) — drainOnce stamps
@@ -591,6 +593,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     trashHooks: args.trashHooks,
     gitignoreSeeds: args.gitignoreSeeds,
     deletedBinReferencedShas: args.deletedBinReferencedShas,
+    historyReferencedShas: args.historyReferencedShas,
     vaultFiles: makeVaultFileReader({
       vault: args.vault,
       autoCanonicalize: args.autoCanonicalize,

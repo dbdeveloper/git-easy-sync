@@ -2115,6 +2115,25 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(sweepCalls).toBe(1);
     });
 
+    // Not stubbed: the real store, the real sources, through buildDeps.
+    it("🔑 a real standalone sweep: keeps what the queue and the History tabs name, removes the rest", async () => {
+      put("a.md", "queued content");
+      findChangesResult = [modified("a.md")];
+      await manager.commitOnly(); // the queue now names a.md's blob
+      const queued = await calculateGitBlobSHA(
+        new TextEncoder().encode("queued content").buffer as ArrayBuffer,
+      );
+      const storeAbs = path.join(dir, CONFIG_DIR, "plugins", PLUGIN_ID, ".runtime", "sync_store");
+      const held = "1".repeat(40);
+      const orphan = "2".repeat(40);
+      fs.writeFileSync(path.join(storeAbs, held), "a History version");
+      fs.writeFileSync(path.join(storeAbs, orphan), "nobody's");
+      (deps as { historyReferencedShas?: () => Promise<Set<string>> })
+        .historyReferencedShas = async () => new Set([held]);
+      await manager.sweepStore();
+      expect(fs.readdirSync(storeAbs).sort()).toEqual([queued, held].sort());
+    });
+
     it("a Cancel while the drain waits for the sweep is honoured", async () => {
       gateSweep();
       const s = manager.sweepStore();
