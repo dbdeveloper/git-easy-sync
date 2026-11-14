@@ -79,7 +79,7 @@ read-only-сторони. Тому спільну машинерію опису�
   page?})` навколо `GET /repos/{owner}/{repo}/commits?path={path}&sha={branch}` (R2.3).
 - Для Deleted: `listCommitsForPath` + `compare()` для виявлення `status:"removed"` (R3.6
   п.2).
-- **Кеш (два кеші, §4.4):** metadata (commit-list) → `.runtime/history-cache/<path>/<file>/commits.json`
+- **Кеш (два кеші, §4.4 — ⚠️ вміст версій ЗАМІЩЕНО sync store, див. §4.4):** metadata (commit-list) → `.runtime/history-cache/<path>/<file>/commits.json`
   (щоб не бити GitHub повторно за списком); вміст версій → окремий content-кеш `<commitSha>`
   (лише Disk-режим). Time-filter → `{since}`.
 
@@ -385,6 +385,8 @@ current-file = sibling).
   послідовно fetch→search→**одразу рендерить кожен збіг** замість placeholder-а (§4.3), пошук
   триває далі, знайдений рядок **клікабельний під час пошуку** (клік → `diff2-editor`, фон триває).
 
+**⚠️ ЗАМІЩЕНО (власник, 2026-11-14):** окремого `.runtime/history-cache/` і назв за `<commitSha>` НЕМАЄ. Єдине місце зберігання вмісту файлів — **sync store** (`.runtime/sync_store/<blob SHA>`): версії історії лежать там, названі хешем вмісту, і утримуються, поки відкритий таб History цього файлу (10 перестановок двох версій = 2 файли на диску, не 10). Стан і відкриті питання — `TODO.md` п.63.
+
 **Кеш вмісту версій — Settings-перемикач (disk ↔ frugal), platform-aware дефолт.**
 Нове налаштування у групі **«Diff Editor»**: *History version cache* = `Disk` / `None (re-fetch)`.
 Дефолт **platform-aware** (`Platform.isMobile`): **mobile → None (Frugal)**, **desktop → Disk**.
@@ -640,7 +642,7 @@ TODO: впорядкувани назви типів. Пропоную до вс
 назву view на `diff2-panel-view`, що природніше і зрозуміліше виглядає.
 
 
-**`.runtime/history-cache` прив'язаний до життя вкладки** (§4.4): поки `diff2-history`-таб на екрані — кеш
+**`.runtime/history-cache` прив'язаний до життя вкладки** (§4.4; ⚠️ вміст версій ЗАМІЩЕНО sync store — див. §4.4): поки `diff2-history`-таб на екрані — кеш
 цього файлу **не чистимо**; закриття таба → `rm .runtime/history-cache/<F>/`; onload → повний wipe (сесійний
 backstop). **⚠️ Взаємодія з відновленням (7b-деталь, не 7a):** якщо на reload ми відновлюємо
 `diff2-history`-таб, його кеш або має пережити reload (не потрапити під onload-wipe), або таб
@@ -844,7 +846,7 @@ per-file multi-tab). Push на «пуш».
   worker робить усе»:** fetch = **network-worker** (HTTP тільки там), search = **cpu-worker**,
   оркестрація послідовно з main → **incremental-render** кожного збігу; клік-під-час-пошуку. Unit
   (matcher, streaming-reducer); integration (`getContentsAtRef`@sha); harness.
-- **7b.5 — content-кеш + Settings-toggle.** `.runtime/history-cache/` content-кеш (Disk: монотонний
+- **7b.5 — content-кеш + Settings-toggle** (⚠️ ЗАМІЩЕНО: вміст — у sync store, див. §4.4 і `TODO.md` п.63). `.runtime/history-cache/` content-кеш (Disk: монотонний
   period-bounded; Frugal: discard); Settings «History version cache: Disk/None» platform-aware
   (`Platform.isMobile`); per-file cleanup на close + onload wipe (onload-recovery-патерн); disk-warning.
   Unit (cache monotonic-growth + cleanup policy, mode toggle); manual (mobile=Frugal / desktop=Disk).
