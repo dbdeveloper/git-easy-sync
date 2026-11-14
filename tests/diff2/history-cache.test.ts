@@ -254,3 +254,123 @@ describe("HistoryCache.versionBytes — opening a History version", () => {
     expect(fs.existsSync(path.join(storeAbs(), sha))).toBe(true);
   });
 });
+
+// TODO 63 step 4: the reconcile — the ONE way History's cache is released.
+// Every json whose file has no open History tab is deleted; the sweep that
+// follows removes the blobs nothing names any more.
+describe("HistoryCache.reconcile — dropping the jsons of closed tabs", () => {
+  let dir: string;
+  let vault: Vault;
+  let syncStore: SyncStore;
+  let cache: HistoryCache;
+  const enc = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
+  const historyAbs = () =>
+    path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "history");
+  const names = () => (fs.existsSync(historyAbs()) ? fs.readdirSync(historyAbs()).sort() : []);
+  const nameOf = async (p: string) => path.basename(await cache.jsonPath(p));
+  const open = (p: string, commit: string, text: string) =>
+    cache.versionBytes(p, commit, async () => ({ bytes: enc(text) }));
+  const historySource = () => historyReferencedShas(vault as never, PLUGIN_ID);
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "history-reconcile-test-"));
+    fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
+    vault = new Vault(dir);
+    syncStore = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    cache = new HistoryCache({
+      vault: vault as never,
+      selfPluginId: PLUGIN_ID,
+      syncStore,
+      computeSha: calculateGitBlobSHA,
+    });
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("no folder → nothing to do", async () => {
+    expect(await cache.reconcile(["a.md"], { startup: false })).toBe(0);
+  });
+
+  it("🔑 keeps the jsons of open tabs, deletes the rest; the sweep then frees only the closed tab's versions", async () => {
+    await open("a.md", "c1", "a1");
+    await open("b.md", "c1", "b1");
+    expect(await cache.reconcile(["a.md"], { startup: false })).toBe(1);
+    expect(names()).toEqual([await nameOf("a.md")]);
+    expect((await syncStore.sweep([historySource])).removed).toBe(1);
+    expect(await historySource()).toEqual(new Set([await calculateGitBlobSHA(enc("a1"))]));
+  });
+
+  it("a version still named by another source survives its tab closing", async () => {
+    await open("a.md", "c1", "same");
+    await cache.reconcile([], { startup: false });
+    const sha = await calculateGitBlobSHA(enc("same"));
+    // e.g. the queue still names this content
+    expect((await syncStore.sweep([async () => new Set([sha])])).removed).toBe(0);
+  });
+
+  it("a download that finished after its tab closed leaves a json the next reconcile removes", async () => {
+    await cache.reconcile([], { startup: false }); // the tab closed …
+    await open("a.md", "c1", "late"); // … then its download landed
+    expect(names().length).toBe(1);
+    await cache.reconcile([], { startup: false });
+    expect(names()).toEqual([]);
+    expect((await syncStore.sweep([historySource])).removed).toBe(1);
+  });
+
+  it("staging leftovers: those of closed tabs always go; those of open tabs only at startup", async () => {
+    await open("a.md", "c1", "a1");
+    const a = (await nameOf("a.md")).replace(/\.json$/, "");
+    const b = (await nameOf("b.md")).replace(/\.json$/, "");
+    for (const f of [`${a}.ges-tmp.json`, `${a}.ges-bak.json`, `${b}.ges-tmp.json`]) {
+      fs.writeFileSync(path.join(historyAbs(), f), "{}");
+    }
+    // At a tab close another tab may be mid-write: its staging files stay.
+    await cache.reconcile(["a.md"], { startup: false });
+    expect(names()).toEqual([`${a}.ges-bak.json`, `${a}.ges-tmp.json`, `${a}.json`]);
+    // At startup nothing is mid-write.
+    await cache.reconcile(["a.md"], { startup: true });
+    expect(names()).toEqual([`${a}.json`]);
+  });
+
+  it("🔑 a reconcile never lands inside a write of the same json (they share one queue)", async () => {
+    // Hold the json write at its first disk write (the staging file).
+    const base = vault.adapter;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let writing = false;
+    Object.defineProperty(vault, "adapter", {
+      configurable: true,
+      value: {
+        ...base,
+        writeBinary: async (p: string, data: ArrayBuffer) => {
+          if (p.includes("/history/")) {
+            writing = true;
+            await gate;
+          }
+          return base.writeBinary(p, data);
+        },
+      },
+    });
+    const w = open("a.md", "c1", "a1");
+    while (!writing) await new Promise((r) => setTimeout(r, 1));
+    const r = cache.reconcile([], { startup: false }); // the tab closed meanwhile
+    release();
+    await Promise.all([w, r]);
+    // The write finished whole, THEN the reconcile removed it: no json
+    // brought back, no staging file left behind.
+    expect(names()).toEqual([]);
+  });
+
+  // Owner's sizes: 3-5 tabs normally, 1000 the extreme.
+  it("1000 jsons, 5 tabs open: one pass", async () => {
+    fs.mkdirSync(historyAbs(), { recursive: true });
+    for (let i = 0; i < 1000; i++) {
+      fs.writeFileSync(path.join(historyAbs(), `${i.toString(16).padStart(40, "0")}.json`), "{}");
+    }
+    const openPaths = ["1.md", "2.md", "3.md", "4.md", "5.md"];
+    for (const p of openPaths) await open(p, "c1", p);
+    const t0 = Date.now();
+    expect(await cache.reconcile(openPaths, { startup: true })).toBe(1000);
+    expect(names().length).toBe(5);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  });
+});

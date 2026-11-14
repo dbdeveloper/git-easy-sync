@@ -546,6 +546,9 @@ export default class GitHubSyncPlugin extends Plugin {
   // or in onunload). Delaying the startup sync avoids racing a prior
   // instance's drain teardown across a plugin reload.
   private startupSyncTimer: number | null = null;
+  // TODO 63 — set at the START of a disable, before Obsidian closes our
+  // tabs (see the register() call after the History view's registerView).
+  private unloading = false;
 
   // 2.0.2-beta2: ribbon "syncing" affordance. A drain-status
   // subscription toggles a CSS class on the ribbon icons while a
@@ -781,9 +784,14 @@ export default class GitHubSyncPlugin extends Plugin {
           this.startupSyncTimer = null;
           this.startSyncInterval();
           this.logger.info("Plugin onload: interval scheduler started");
-          if (this.settings.syncOnStartup && this.isConfigured()) {
-            void this.runStartupSync();
-          }
+          // TODO 64 (owner, 2026-11-14): the History tabs that were not
+          // restored release their cache, the sweep runs, and only AFTER it
+          // the startup sync — so the two never overlap.
+          void this.releaseClosedHistoryTabs({ startup: true }).then(() => {
+            if (this.settings.syncOnStartup && this.isConfigured()) {
+              return this.runStartupSync();
+            }
+          });
           // Leftover synthetic conflict copies are cleaned once per start, as
           // a process of its own alongside the startup sync (owner,
           // 2026-10-12) — safe beside a drain: see synthetic-conflicts.ts.
@@ -904,6 +912,16 @@ export default class GitHubSyncPlugin extends Plugin {
         DIFF2_HISTORY_VIEW_TYPE,
         (leaf) => new DiffHistoryView(leaf, this.historyViewDeps()),
       );
+      // TODO 63 — a disable must not release the History cache: Obsidian
+      // closes our History tabs then, and a fast reload brings them back.
+      // Component.unload (app.js 1.14.5) clears `_loaded`, then runs the
+      // register()ed callbacks LAST-FIRST — registerView's own callback is
+      // the one that detaches our leaves — and only then calls onunload().
+      // A flag set in onunload would come too late; this callback,
+      // registered AFTER registerView, runs BEFORE the leaves close.
+      this.register(() => {
+        this.unloading = true;
+      });
       this.addCommand({
         id: "open-diff-edit",
         name: "Open Diff-Edit",
@@ -4509,7 +4527,45 @@ export default class GitHubSyncPlugin extends Plugin {
       openHistoryVersion: (path, version, toRight) =>
         this.openHistoryVersion(path, version, toRight),
       isVersionDeleted: (path, id) => this.deletedHistoryVersions.has(`${path}\0${id}`),
+      onClosed: (leaf) => void this.releaseClosedHistoryTabs({ startup: false, except: leaf }),
     };
+  }
+
+  // TODO 63 — the files of the open History tabs, from each leaf's SERIALIZED
+  // state (a background leaf is a deferred stub with no view — the same rule
+  // as sweepHistoryDeletedOrphans). `except`: the tab closing right now,
+  // which may still be listed while it closes.
+  private openHistoryTabPaths(except?: WorkspaceLeaf): string[] {
+    const out: string[] = [];
+    for (const l of this.app.workspace.getLeavesOfType(DIFF2_HISTORY_VIEW_TYPE)) {
+      if (l === except) continue;
+      const p = (l.getViewState()?.state as { path?: unknown } | undefined)?.path;
+      if (typeof p === "string") out.push(p);
+    }
+    return out;
+  }
+
+  // TODO 63/64 — release the History cache of files with no History tab,
+  // then the standalone sweep (which a running drain cancels — the drain
+  // sweeps by itself). On a tab close the sweep runs only when a json went;
+  // at startup always: it also clears what a crash left in sync_store.
+  // Never during a disable (see `unloading`). Never throws.
+  private async releaseClosedHistoryTabs(opts: {
+    startup: boolean;
+    except?: WorkspaceLeaf;
+  }): Promise<void> {
+    if (this.unloading) return;
+    try {
+      const removed = this.historyCache
+        ? await this.historyCache.reconcile(this.openHistoryTabPaths(opts.except), {
+            startup: opts.startup,
+          })
+        : 0;
+      if (removed > 0) this.logger.info("History cache: released closed tabs", { removed });
+      if (opts.startup || removed > 0) await this.sync2Manager?.sweepStore();
+    } catch (err) {
+      this.logger.warn("History cache: release failed", { err: `${err}` });
+    }
   }
 
   // 7a.2 — open (or reveal) the per-file diff2-history tab for `path`. Command-level

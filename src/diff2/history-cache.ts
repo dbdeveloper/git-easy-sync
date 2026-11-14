@@ -105,11 +105,14 @@ export interface HistoryCacheDeps {
 
 // One per plugin instance. Holds NO copy of any json in memory (a RESET
 // wipes `.runtime/` under open tabs): every lookup reads the file. What it
-// does hold is a write queue per file, so two writers of one tab's json
-// (two versions opened at once; later, the list refresh) never lose each
-// other's entry.
+// does hold is ONE queue for every change to the folder — writes and the
+// reconcile's deletions alike — so two writers of one tab's json (two
+// versions opened at once; later, the list refresh) never lose each
+// other's entry, and a deletion can never land between a write's read and
+// its rename (which would bring the json back). Writes are one per
+// downloaded version, so a single queue costs nothing.
 export class HistoryCache {
-  private readonly writes = new Map<string, Promise<void>>();
+  private tail: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: HistoryCacheDeps) {}
 
@@ -206,28 +209,63 @@ export class HistoryCache {
     }
   }
 
-  // Set one version's blob in the tab's json — queued per file.
-  private record(filePath: string, commit: string, blob: "absent" | string): Promise<void> {
-    const prev = this.writes.get(filePath) ?? Promise.resolve();
-    const next = prev
-      .catch(() => {})
-      .then(async () => {
-        const tab = (await this.readTab(filePath)) ?? { path: filePath, versions: [] };
-        const entry = tab.versions.find((v) => v.commit === commit);
-        if (entry) entry.blob = blob;
-        else tab.versions.push({ commit, blob });
-        await this.ensureDir();
-        await atomicWriteFile(
-          this.deps.vault,
-          await this.jsonPath(filePath),
-          new TextEncoder().encode(JSON.stringify(tab)).buffer as ArrayBuffer,
-        );
-      });
-    this.writes.set(filePath, next);
-    void next.finally(() => {
-      if (this.writes.get(filePath) === next) this.writes.delete(filePath);
-    }).catch(() => {});
+  // Run `job` after every change queued before it (see the class note).
+  private queued<T>(job: () => Promise<T>): Promise<T> {
+    const next = this.tail.catch(() => {}).then(job);
+    this.tail = next;
     return next;
+  }
+
+  // Set one version's blob in the tab's json.
+  private record(filePath: string, commit: string, blob: "absent" | string): Promise<void> {
+    return this.queued(async () => {
+      const tab = (await this.readTab(filePath)) ?? { path: filePath, versions: [] };
+      const entry = tab.versions.find((v) => v.commit === commit);
+      if (entry) entry.blob = blob;
+      else tab.versions.push({ commit, blob });
+      await this.ensureDir();
+      await atomicWriteFile(
+        this.deps.vault,
+        await this.jsonPath(filePath),
+        new TextEncoder().encode(JSON.stringify(tab)).buffer as ArrayBuffer,
+      );
+    });
+  }
+
+  /**
+   * The reconcile (TODO 63 step 4) — the ONE way the cache is released:
+   * delete every file in the folder whose History tab is not open. The
+   * caller runs the standalone sweep afterwards; the versions themselves
+   * are never deleted here.
+   *
+   * `openPaths` — the files of the open History tabs. Staging leftovers of
+   * atomicWriteFile (`<name>.ges-tmp.json`, `<name>.ges-bak.json`) go with
+   * their tab; for an OPEN tab they go only at `startup`, when nothing can
+   * be mid-write — at a tab close, another tab's write may be using them.
+   *
+   * Returns how many files were deleted.
+   */
+  reconcile(openPaths: Iterable<string>, opts: { startup: boolean }): Promise<number> {
+    const paths = [...openPaths];
+    return this.queued(async () => {
+      const dir = historyDir(this.deps.vault, this.deps.selfPluginId);
+      if (!(await this.deps.vault.adapter.exists(dir))) return 0;
+      const open = new Set<string>();
+      for (const p of paths) {
+        const j = await this.jsonPath(p);
+        open.add(j.slice(j.lastIndexOf("/") + 1, -".json".length));
+      }
+      let removed = 0;
+      for (const file of (await this.deps.vault.adapter.list(dir)).files) {
+        const base = file.slice(file.lastIndexOf("/") + 1);
+        const name = base.split(".")[0];
+        const isJson = base === `${name}.json`;
+        if (open.has(name) && (isJson || !opts.startup)) continue;
+        await this.deps.vault.adapter.remove(file);
+        removed += 1;
+      }
+      return removed;
+    });
   }
 
   private async ensureDir(): Promise<void> {

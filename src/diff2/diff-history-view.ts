@@ -62,6 +62,9 @@ export interface DiffHistoryViewDeps {
   // A version found, on opening, to be a DELETION of the file (a 404) — the row
   // reads "deleted in this version" from then on (owner, 2026-10-08).
   isVersionDeleted?: (path: string, id: string) => boolean;
+  // TODO 63 — this tab closed: main.ts releases the History cache of every
+  // file that no longer has a tab (the reconcile) and runs the sweep.
+  onClosed?: (leaf: WorkspaceLeaf) => void;
 }
 
 interface HistoryViewState {
@@ -203,6 +206,10 @@ export class DiffHistoryView extends ItemView {
     const title = this.containerEl.querySelector(".view-header-title");
     if (title) title.textContent = this.getDisplayText();
     void this.render();
+  }
+
+  async onClose(): Promise<void> {
+    this.deps.onClosed?.(this.leaf);
   }
 
   async onOpen(): Promise<void> {

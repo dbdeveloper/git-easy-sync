@@ -260,6 +260,17 @@ Use it, and note which runs you did.
       stored: editing on for Conflicts/Other on desktop, off everywhere on the phone; Auto-focus on; Word. A
       Deleted version always opens read-only, without auto-focus, highlighting words. *(Field 2026-10-31, A + phone.)*
 - [x] **History tab title** reads *History of <path>* in the tab AND inside it. *(Field 2026-10-31.)*
+- [ ] **History keeps the versions it downloaded** (TODO 63). With *Logging* on:
+      - open a GitHub version of a note, close the editor, open the SAME version again → it opens at once and
+        the log shows NO second `contents/<path>@<commit>` request; the same after an Obsidian restart with the
+        History tab restored;
+      - **disable + enable** the plugin with the History tab open → the tab comes back and the version still
+        opens without a request (a disable must not release the cache);
+      - close the History tab → the log shows *History cache: released closed tabs* and a *sync_store sweep*;
+        `<configDir>/plugins/git-easy-sync/.runtime/history/` no longer has that tab's json;
+      - quit Obsidian with a History tab open, close that tab's file … reopen Obsidian WITHOUT the tab (close it
+        from the restored layout before 5 s pass, or drop it from `workspace.json`) → ~5 s after start the
+        json goes and a sweep runs BEFORE the startup sync.
 
 ## 5b. Managed `.gitignore` — the dot-space rules (🖥️📱🌐 · DOT-FILES)
 
