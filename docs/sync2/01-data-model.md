@@ -425,11 +425,15 @@ batch still waiting in the queue.
 
 **Goes away.** A batch is deleted once its commit is confirmed by GitHub. The sync
 store is cleaned by the **sweep**, a garbage collection that runs at the start and
-at the end of every drain — not when the plugin starts, and not after a Commit on
-its own; since every Sync ends with a drain, the store is cleaned on every Sync.
+at the end of every drain, when the plugin starts, and when a History tab closes —
+not after a Commit on its own; since every Sync ends with a drain, the store is
+cleaned on every Sync. A sweep outside a drain never runs beside one: if a drain is
+running, that sweep is skipped (the drain sweeps by itself), and a drain that starts
+while it runs waits for it.
 The sweep keeps every version still named by a batch, the drain journal, the
 conflict ledger, the Deleted bin (where the plugin keeps recently deleted files for
-a while, so they can be restored), or a Commit in progress, and removes the rest.
+a while, so they can be restored), an open History tab, or a Commit in progress,
+and removes the rest.
 The sweep decides by these references only; it never removes a version for being
 damaged.
 

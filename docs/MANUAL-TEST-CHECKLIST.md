@@ -264,13 +264,19 @@ Use it, and note which runs you did.
       - open a GitHub version of a note, close the editor, open the SAME version again → it opens at once and
         the log shows NO second `contents/<path>@<commit>` request; the same after an Obsidian restart with the
         History tab restored;
+      - 🔑 open a version, press **Sync** (with something to send, so the drain really runs and sweeps), open the
+        same version again → still NO request. This is the main threat (the drain's own sweeps) and the ONLY
+        check of the `historyReferencedShas` wiring in main.ts — no unit test covers that line;
       - **disable + enable** the plugin with the History tab open → the tab comes back and the version still
         opens without a request (a disable must not release the cache);
       - close the History tab → the log shows *History cache: released closed tabs* and a *sync_store sweep*;
         `<configDir>/plugins/git-easy-sync/.runtime/history/` no longer has that tab's json;
-      - quit Obsidian with a History tab open, close that tab's file … reopen Obsidian WITHOUT the tab (close it
-        from the restored layout before 5 s pass, or drop it from `workspace.json`) → ~5 s after start the
-        json goes and a sweep runs BEFORE the startup sync.
+      - **a tab that did not come back:** open a History tab and one version in it, quit Obsidian; remove the
+        History leaf from `<configDir>/workspace.json` (or close the restored tab within the first 5 s);
+        start Obsidian → ~5 s after start the log shows *History cache: released closed tabs*, then a
+        *sync_store sweep*, and only after that the startup sync (if *Sync on startup* is on);
+      - **unverified:** drag a History tab into another window (desktop) → check whether its json in
+        `.runtime/history/` survived; if not, the next open of a version costs one request (no data lost).
 
 ## 5b. Managed `.gitignore` — the dot-space rules (🖥️📱🌐 · DOT-FILES)
 
