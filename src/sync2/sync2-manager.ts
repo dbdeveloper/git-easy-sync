@@ -37,7 +37,7 @@
 
 import type { CancelSignal } from "../cancel-signal";
 import { type Vault } from "obsidian";
-import { drainOnce, DrainResult, DrainProgress } from "./drain";
+import { drainOnce, DrainResult, DrainProgress, sweepSyncStore } from "./drain";
 import {
   buildDrainDeps,
   BuildDrainDepsArgs,
@@ -284,6 +284,9 @@ export class Sync2Manager {
   // §II.19 — a commit-pass replay of the progress log in flight; the
   // drain waits for it, so no drain appends while a replay deletes.
   private progressReplay: Promise<void> | null = null;
+  // The standalone sync_store sweep in flight (TODO 63, owner
+  // 2026-11-14) — see sweepStore().
+  private standaloneSweep: Promise<void> | null = null;
   private abortRequested = false;
 
   // R3a — commit is a SINGLETON with a coalescing bell (SYNC2-FIX §6):
@@ -1220,6 +1223,40 @@ export class Sync2Manager {
     });
   }
 
+  // ── the standalone sweep (TODO 63, owner 2026-11-14) ───────────────
+  //
+  // The garbage collection of sync_store OUTSIDE a drain: at plugin start
+  // and when a History tab closes (History holds its downloaded versions
+  // in the store through `.runtime/history/<tab>.json`; closing a tab
+  // only deletes that json, and the sweep removes what nothing refers to
+  // any more).
+  //
+  // ⚠️ It never runs beside a drain. The drain writes blobs into the
+  // store WITHOUT pins (saveBlobToSyncStore), so a sweep in parallel
+  // could take a listing that includes a blob the drain has just written
+  // but not yet recorded anywhere, and reap it. The owner's rule:
+  //   - a drain is running → this sweep is CANCELLED, not queued: the
+  //     drain sweeps at its own start and end anyway;
+  //   - this sweep is running → a drain WAITS for it (drain() below).
+  // The check and the flag are set with no await between them, so the
+  // two cannot both pass. Concurrent requests share the sweep in flight.
+  // It does NOT count as "busy" for Sync: a Sync's commit part retains
+  // its blobs under pins, which the sweep never removes.
+  sweepStore(): Promise<void> {
+    if (this.running) {
+      this.deps.logger.info("sync_store sweep skipped: a drain is running");
+      return Promise.resolve();
+    }
+    if (this.standaloneSweep !== null) return this.standaloneSweep;
+    const run = async (): Promise<void> => {
+      await sweepSyncStore(this.buildDeps());
+    };
+    this.standaloneSweep = run().finally(() => {
+      this.standaloneSweep = null;
+    });
+    return this.standaloneSweep;
+  }
+
   // ── drain (the engine call) ────────────────────────────────────────
 
   private async drain(): Promise<void> {
@@ -1277,6 +1314,12 @@ export class Sync2Manager {
       // by the cancelDrain test), and a failure to read the opt-in set
       // should surface through the drain's own error path rather than
       // escaping the status machine.
+      //
+      // A standalone sweep in flight finishes first (sweepStore): the
+      // drain writes blobs without pins. `running` is already set, so no
+      // new sweep can start meanwhile; a Cancel pressed during the wait
+      // sets abortRequested, which drainOnce checks before any repo access.
+      if (this.standaloneSweep !== null) await this.standaloneSweep.catch(() => {});
       await this.deps.detector.beginScan();
       // EVERY drain checks which repo it is about to talk to — not only
       // syncAll (2026-10-10): the startup pulse and the commit-off

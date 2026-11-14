@@ -2012,4 +2012,126 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     );
     expect(await manager.peekLatestPathSha("other.md")).toBeNull();
   });
+
+  // ── the standalone sweep (TODO 63 step 1, owner 2026-11-14) ─────────
+  // The drain writes sync_store blobs WITHOUT pins, so a sweep beside a
+  // running drain could reap a blob the drain has just written. The
+  // owner's rule: a drain running → a standalone sweep is CANCELLED (not
+  // queued — the drain sweeps at its own start and end anyway); a
+  // standalone sweep running → the drain WAITS for it.
+  describe("standalone sweep: never beside a drain", () => {
+    const until = async (cond: () => boolean) => {
+      while (!cond()) await new Promise((r) => setTimeout(r, 1));
+    };
+    // Gate SyncStore.sweep; count its calls.
+    let sweepCalls: number;
+    let releaseSweep: () => void;
+    const gateSweep = (opts: { throws?: boolean } = {}) => {
+      sweepCalls = 0;
+      const gate = new Promise<void>((r) => (releaseSweep = r));
+      const store = deps.syncStore as unknown as { sweep: () => Promise<unknown> };
+      store.sweep = async () => {
+        sweepCalls += 1;
+        await gate;
+        if (opts.throws) throw new Error("disk went away");
+        return { removed: 0, kept: 0 };
+      };
+    };
+
+    it("runs one sweep over the sync store", async () => {
+      gateSweep();
+      const p = manager.sweepStore();
+      releaseSweep();
+      await p;
+      expect(sweepCalls).toBe(1);
+    });
+
+    it("🔑 a sweep requested while a drain runs does NOT run", async () => {
+      let release!: () => void;
+      drainGate = new Promise<void>((r) => (release = r));
+      const d = manager.resumeQueue();
+      await until(() => drainCalls === 1);
+      gateSweep();
+      releaseSweep();
+      await manager.sweepStore();
+      expect(sweepCalls).toBe(0);
+      release();
+      await d;
+    });
+
+    it("🔑 a drain requested during a sweep does not reach the engine until the sweep ends", async () => {
+      gateSweep();
+      const s = manager.sweepStore();
+      await until(() => sweepCalls === 1);
+      const d = manager.resumeQueue();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(drainCalls).toBe(0);
+      releaseSweep();
+      await s;
+      await d;
+      expect(drainCalls).toBe(1);
+    });
+
+    it("a second drain request during that wait collapses into the first", async () => {
+      gateSweep();
+      const s = manager.sweepStore();
+      await until(() => sweepCalls === 1);
+      const d1 = manager.resumeQueue();
+      const d2 = manager.resumeQueue();
+      releaseSweep();
+      await Promise.all([s, d1, d2]);
+      expect(drainCalls).toBe(1);
+    });
+
+    it("concurrent sweep requests share ONE sweep", async () => {
+      gateSweep();
+      const a = manager.sweepStore();
+      const b = manager.sweepStore();
+      releaseSweep();
+      await Promise.all([a, b]);
+      expect(sweepCalls).toBe(1);
+    });
+
+    it("a sweep does not make the plugin look busy to Sync", async () => {
+      gateSweep();
+      const s = manager.sweepStore();
+      await until(() => sweepCalls === 1);
+      expect(manager.isSyncBusy()).toBe(false);
+      releaseSweep();
+      await s;
+    });
+
+    it("a sweep that fails leaves no stuck flag: the next drain runs, the next sweep runs", async () => {
+      gateSweep({ throws: true });
+      const s = manager.sweepStore();
+      releaseSweep();
+      await s; // hygiene: the failure is logged, never thrown
+      await manager.resumeQueue();
+      expect(drainCalls).toBe(1);
+      gateSweep();
+      const s2 = manager.sweepStore();
+      releaseSweep();
+      await s2;
+      expect(sweepCalls).toBe(1);
+    });
+
+    it("a Cancel while the drain waits for the sweep is honoured", async () => {
+      gateSweep();
+      const s = manager.sweepStore();
+      await until(() => sweepCalls === 1);
+      let cancelSeen: boolean | null = null;
+      deps.drainFn = async (dd) => {
+        drainCalls += 1;
+        cancelSeen = dd.cancelRequested?.() ?? null;
+        return okResult({ status: "cancelled" });
+      };
+      const d = manager.resumeQueue();
+      await new Promise((r) => setTimeout(r, 5));
+      manager.cancelDrain();
+      releaseSweep();
+      await Promise.all([s, d]);
+      expect(cancelSeen).toBe(true);
+      expect(manager.wasLastDrainCancelled()).toBe(true);
+    });
+  });
 });
