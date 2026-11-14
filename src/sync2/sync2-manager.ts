@@ -1390,7 +1390,11 @@ export class Sync2Manager {
         case "network-error":
           throw new NetworkError("Sync failed: network error");
         case "too-many-concurrent-pushes":
-          throw new Error(
+          // A NetworkError (owner, 2026-11-14): GitHub not taking our
+          // pushes is, to the person, the network — the pop-up says
+          // "Sync failed: network error". This message is the detail
+          // Settings → GitHub sync status shows.
+          throw new NetworkError(
             "Sync deferred: very intensive pushes from other devices (or a transient GitHub glitch). Try again in a moment.",
           );
         case "conflict-push-failed":

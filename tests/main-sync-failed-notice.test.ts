@@ -42,10 +42,19 @@ describe("syncFailedNoticeText — two texts only (owner, 2026-11-14)", () => {
     );
   });
 
+  // GitHub refusing our pushes five times in a row reaches the plugin as a
+  // NetworkError (Sync2Manager) — to the person it is the network.
+  it("a busy remote (the manager's 'Sync deferred') → \"Sync failed: network error\"", () => {
+    expect(
+      syncFailedNoticeText(
+        new NetworkError("Sync deferred: very intensive pushes from other devices (or a transient GitHub glitch). Try again in a moment."),
+      ),
+    ).toBe("Sync failed: network error");
+  });
+
   it.each([
     ["a full disk", new Error("ENOSPC: no space left on device, write")],
     ["the engine's conflict-branch anomaly", new Error("Sync failed: the conflict-branch push kept failing (anomaly — the branch is device-owned)")],
-    ["a busy remote", new Error("Sync deferred: very intensive pushes from other devices (or a transient GitHub glitch). Try again in a moment.")],
     ["a thrown non-Error", "boom"],
   ])("anything else (%s) → \"Sync failed - see Settings\"", (_label, err) => {
     expect(syncFailedNoticeText(err)).toBe("Sync failed - see Settings");

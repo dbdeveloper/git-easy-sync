@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError } from "../../src/errors";
+import { AuthError, NetworkError } from "../../src/errors";
 import manifest from "../../manifest.json";
 
 // THE SWITCH shell (Phase 5.5 step 4): the manager is a thin
@@ -1967,12 +1967,20 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(manager.getDrainStatus().state).toBe("idle");
   });
 
-  it("too-many-concurrent-pushes surfaces as a thrown Error (main shows the Notice)", async () => {
+  // Owner, 2026-11-14: GitHub not taking our pushes IS a network error to
+  // the person — the pop-up says "Sync failed: network error"; the full
+  // "Sync deferred: …" sentence is what Settings shows (the message).
+  it("too-many-concurrent-pushes surfaces as a NetworkError carrying the full reason", async () => {
     drainResult = {
       ...okResult(),
       status: "too-many-concurrent-pushes" as DrainOutcome,
     };
-    await expect(manager.resumeQueue()).rejects.toThrow(/intensive/i);
+    const err = await manager.resumeQueue().then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(NetworkError);
+    expect((err as Error).message).toMatch(/^Sync deferred: .*intensive/i);
   });
 
   it("cancelDrain flips status to 'cancelling' while running and is a no-op when idle", async () => {
