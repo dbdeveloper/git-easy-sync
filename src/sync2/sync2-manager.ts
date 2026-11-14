@@ -332,6 +332,12 @@ export class Sync2Manager {
   // this the closing summary would cheerfully announce "Sync done" over
   // a sync the user just stopped.
   private lastDrainWasCancelled = false;
+  // Did the last drain FAIL (it threw)? The idle transition is emitted in
+  // the drain's finally, BEFORE the error reaches the caller, so the UI's
+  // drain-idle handler asks this to not say "Sync done" over a failure
+  // (owner, 2026-11-14). Pessimistic: set at the start, cleared only by an
+  // "ok" or a cancel — any throw on the way leaves it set.
+  private lastDrainFailed = false;
 
   private drainStatus: DrainStatus = {
     state: "idle",
@@ -762,6 +768,11 @@ export class Sync2Manager {
   // directly and never touched that flag (owner, 2026-10-11).
   wasLastDrainCancelled(): boolean {
     return this.lastDrainWasCancelled;
+  }
+
+  // Did the last drain fail? See `lastDrainFailed`.
+  wasLastDrainFailed(): boolean {
+    return this.lastDrainFailed;
   }
 
   // RESET-PLUGIN O3: reset cancels a running drain and polls this.
@@ -1217,6 +1228,7 @@ export class Sync2Manager {
     this.abortRequested = false;
     this.deps.cancelSignal?.reset();
     this.lastDrainWasCancelled = false;
+    this.lastDrainFailed = true;
     // DOT-FILES §3.1.2 / owner 2026-09-20: the managed .gitignore
     // files return to canonical before EVERY operation, not just
     // before a commit. Until now enforce() ran only on the commit
@@ -1340,6 +1352,7 @@ export class Sync2Manager {
 
       switch (r.status) {
         case "ok": {
+          this.lastDrainFailed = false;
           this.emitDrainStatus({ lastError: null });
           // §5.2.1 retention (owner, 2026-09-21): a fully successful
           // drain drops every bin record that predates it — the
@@ -1363,6 +1376,7 @@ export class Sync2Manager {
         case "cancelled": {
           this.deps.logger.info("Sync2 drain cancelled by user");
           this.lastDrainWasCancelled = true;
+          this.lastDrainFailed = false;
           return;
         }
         case "token-expired": {

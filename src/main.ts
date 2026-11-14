@@ -107,6 +107,7 @@ import {
 import {
   progressNoticeText,
   syncSummaryText,
+  syncFailedNoticeText,
   syncStartedNoticeText,
   renderNoticeState,
   nextNoticeDeadline,
@@ -2061,7 +2062,7 @@ export default class GitHubSyncPlugin extends Plugin {
         if (background) new Notice("Sync skipped: token expired", SYNC_SKIPPED_NOTICE_MS);
         else this.showTokenExpiredModal();
       } else {
-        new Notice(`Error syncing. ${err}`);
+        new Notice(syncFailedNoticeText(err));
       }
     } finally {
       this.tooLargeQuiet = false;
@@ -2075,9 +2076,9 @@ export default class GitHubSyncPlugin extends Plugin {
   }
 
   // Background drain — entry point for the interval timer when
-  // syncStartsWithCommit is off. Errors are swallowed + logged because
-  // network blips during a background tick are common and shouldn't
-  // surface a toast.
+  // syncStartsWithCommit is off. A failure is logged, recorded for
+  // Settings and shown as "Sync failed: …" (owner, 2026-11-14 — it used to
+  // be swallowed).
   async backgroundDrain(): Promise<void> {
     if (!this.isConfigured()) return;
     // §35 — automatic path: a latched token short-circuits silently (a brief
@@ -2092,10 +2093,15 @@ export default class GitHubSyncPlugin extends Plugin {
       void this.logger.error("Interval drain failed", `${err}`);
       this.sync2Manager.recordDrainError(err);
       this.tokenExpiredFlag?.note(err); // §35: AuthError → latch the marker
-      // §35: automatic — never open the modal. Surface the token case as a brief
-      // Notice; non-auth errors stay silent (background network blips are common).
+      // §35: automatic — never open the modal. The token case is a brief
+      // "Sync skipped" Notice. Every other failure says "Sync failed: …" like
+      // a Sync the person started (owner, 2026-11-14): this drain spun the
+      // Sync icon in front of them, so a failure that stays silent — or,
+      // as it did, ends in "Sync done" — is a lie.
       if (err instanceof AuthError) {
         new Notice("Sync skipped: token expired", SYNC_SKIPPED_NOTICE_MS);
+      } else {
+        new Notice(syncFailedNoticeText(err));
       }
     }
   }
@@ -2121,11 +2127,13 @@ export default class GitHubSyncPlugin extends Plugin {
     } catch (err) {
       // Log BEFORE the Notice — see sync() rationale above.
       this.logger.error("syncFile click failed", { path, err: describeError(err) });
+      // "Sync failed - see Settings" must find the reason there.
+      this.sync2Manager.recordDrainError(err);
       this.tokenExpiredFlag?.note(err); // §35: AuthError → latch the marker
       if (err instanceof AuthError) {
         this.showTokenExpiredModal(); // §35: user → modal, suppress the raw toast
       } else {
-        new Notice(`Error syncing. ${err}`);
+        new Notice(syncFailedNoticeText(err));
       }
     }
     // See invalidate rationale in sync() above.
@@ -3359,6 +3367,15 @@ export default class GitHubSyncPlugin extends Plugin {
       return;
     }
     if (this.inFullSync) return; // the summary will settle it
+    // A FAILED background drain says nothing here: its caller shows
+    // "Sync failed: …" once the error arrives (owner, 2026-11-14). Its
+    // slot goes empty — never "Sync done" over a failure. A commit
+    // section running alongside is left as it is.
+    if (this.sync2Manager?.wasLastDrainFailed?.()) {
+      this.disarmSyncProgress();
+      this.setDrainSection({ state: "none" });
+      return;
+    }
     // ⚠️ SETTLE, never clear: a standalone commit may be running
     // alongside and owns its own slot, so clearing the box would erase
     // a phase that is still working. The box closes by itself once

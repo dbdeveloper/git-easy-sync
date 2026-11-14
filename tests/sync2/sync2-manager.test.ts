@@ -770,6 +770,26 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(manager.wasLastDrainCancelled()).toBe(false);
   });
 
+  // Owner, 2026-11-14: a failed drain must not end in "Sync done". The
+  // idle transition fires before the error reaches the caller, so the UI
+  // asks THIS. Set by a failed outcome AND by a throw before any outcome.
+  it("wasLastDrainFailed: true after a failed or throwing drain, false after an ordinary or a cancelled one", async () => {
+    deps.drainFn = async () => okResult({ status: "network-error" as DrainOutcome });
+    await expect(manager.resumeQueue()).rejects.toThrow();
+    expect(manager.wasLastDrainFailed()).toBe(true);
+    deps.drainFn = async () => okResult();
+    await manager.resumeQueue();
+    expect(manager.wasLastDrainFailed()).toBe(false);
+    deps.drainFn = async () => {
+      throw new Error("an unexpected throw inside the engine");
+    };
+    await expect(manager.resumeQueue()).rejects.toThrow();
+    expect(manager.wasLastDrainFailed()).toBe(true);
+    deps.drainFn = async () => okResult({ status: "cancelled" });
+    await manager.resumeQueue();
+    expect(manager.wasLastDrainFailed()).toBe(false);
+  });
+
   it("cancelDrain fires the shared cancel signal; the next drain starts with it re-armed", async () => {
     const signal = new CancelSignal();
     signal.cancel(); // left over from an earlier cancelled sync

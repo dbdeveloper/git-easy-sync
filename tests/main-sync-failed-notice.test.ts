@@ -1,0 +1,120 @@
+// @vitest-environment happy-dom
+//
+// "Sync failed: …" — the ONE pop-up a person gets when a Sync they started
+// fails (owner, 2026-11-14). Short: just the engine's own reason, no
+// "Error syncing." in front and no error-class prefix ("Error: …").
+//
+// The method under test is the plugin's real sync(); the instance comes
+// from Object.create(prototype) (no onload graph — see
+// project-main-ts-unit-testable) with only the fields sync() reads.
+
+import { beforeEach, describe, expect, it } from "vitest";
+import GitHubSyncPlugin from "../src/main";
+import { NetworkError } from "../src/errors";
+import { syncFailedNoticeText } from "../src/sync-progress-model";
+import { recordedNotices, clearRecordedNotices } from "../mock-obsidian";
+import { EMPTY_NOTICE_STATE } from "../src/sync-progress-model";
+
+function makePlugin(failure: unknown, startsWithCommit = true) {
+  const p = Object.create(GitHubSyncPlugin.prototype) as any;
+  p.settings = { syncStartsWithCommit: startsWithCommit };
+  p.isConfigured = () => true;
+  p.gateOnTokenExpired = () => false;
+  p.confirmPendingConflictsBeforeSync = async () => true;
+  p.learnGitIdentityOnce = async () => {};
+  p.cleanupMigratedGitignoresOnRemote = async () => {};
+  p.logger = { info() {}, warn() {}, error() {} };
+  p.conflictAnalyzer = null;
+  p.tokenExpiredFlag = null;
+  p.sync2Manager = {
+    isSyncBusy: () => false,
+    recordDrainError: () => {},
+    syncAll: async () => { throw failure; },
+    resumeQueue: async () => { throw failure; },
+  };
+  return p;
+}
+
+describe("syncFailedNoticeText — two texts only (owner, 2026-11-14)", () => {
+  it("a network failure → \"Sync failed: network error\"", () => {
+    expect(syncFailedNoticeText(new NetworkError("Sync failed: network error"))).toBe(
+      "Sync failed: network error",
+    );
+  });
+
+  it.each([
+    ["a full disk", new Error("ENOSPC: no space left on device, write")],
+    ["the engine's conflict-branch anomaly", new Error("Sync failed: the conflict-branch push kept failing (anomaly — the branch is device-owned)")],
+    ["a busy remote", new Error("Sync deferred: very intensive pushes from other devices (or a transient GitHub glitch). Try again in a moment.")],
+    ["a thrown non-Error", "boom"],
+  ])("anything else (%s) → \"Sync failed - see Settings\"", (_label, err) => {
+    expect(syncFailedNoticeText(err)).toBe("Sync failed - see Settings");
+  });
+});
+
+describe("a failed Sync shows ONE short pop-up", () => {
+  beforeEach(() => clearRecordedNotices());
+
+  for (const startsWithCommit of [true, false]) {
+    it(`🔴 network failure (Sync starts with commit = ${startsWithCommit}) → "Sync failed: network error"`, async () => {
+      const p = makePlugin(new NetworkError("Sync failed: network error"), startsWithCommit);
+      await p.sync();
+      expect(recordedNotices.map((n) => n.message)).toEqual(["Sync failed: network error"]);
+    });
+  }
+});
+
+// A background drain (interval ON, "Sync starts with commit" OFF) spins the
+// Sync icon and ends in the shared notice like any drain. When it FAILS it
+// must say so (owner, 2026-11-14) — it used to swallow the error and, since
+// the idle transition fires before the throw arrives, even said "Sync done".
+describe("a failed BACKGROUND drain (interval tick, commit off)", () => {
+  beforeEach(() => clearRecordedNotices());
+
+  function makeBackgroundPlugin(failure: unknown) {
+    const p = Object.create(GitHubSyncPlugin.prototype) as any;
+    p.app = { vault: { getFiles: () => [] }, workspace: { getLeavesOfType: () => [] } };
+    p.settings = {};
+    p.isConfigured = () => true;
+    p.gateOnTokenExpired = () => false;
+    p.logger = { info() {}, warn() {}, error() {} };
+    p.conflictAnalyzer = null;
+    p.tokenExpiredFlag = null;
+    p.inFullSync = false;
+    p.syncCancelRequested = false;
+    p.syncProgressActive = false;
+    p.syncProgressTimer = null;
+    p.syncNotice = null;
+    p.syncNoticeHideTimer = null;
+    p.noticeState = EMPTY_NOTICE_STATE;
+    p.noticeDeadlineTimer = null;
+    p.lastDrainState = null;
+    p.applyRibbonSyncingState = () => {};
+    p.closeVanishedCopyEditors = async () => {};
+    p.closeCancelSyncModal = () => {};
+    p.commitStats = undefined;
+    p.commitCounterOn = false;
+    p.sync2Manager = {
+      getDrainStatus: () => ({ progress: null }),
+      wasLastDrainCancelled: () => false,
+      wasLastDrainFailed: () => true,
+      recordDrainError: () => {},
+      // The real order: the drain's finally emits idle, THEN the error
+      // reaches the caller.
+      resumeQueue: async () => {
+        p.handleDrainStatus({ state: "running" });
+        p.handleDrainStatus({ state: "idle" });
+        throw failure;
+      },
+    };
+    return p;
+  }
+
+  it("🔴 network failure → \"Sync failed: network error\", and never \"Sync done\"", async () => {
+    const p = makeBackgroundPlugin(new NetworkError("Sync failed: network error"));
+    await p.backgroundDrain();
+    const messages = recordedNotices.map((n) => n.message);
+    expect(messages).toContain("Sync failed: network error");
+    expect(messages.some((m) => String(m).includes("Sync done"))).toBe(false);
+  });
+});

@@ -18,6 +18,8 @@
 // counted too. "Uploading 19 of 19" for one file actually sent read as
 // a lie; "Pushing" names a network operation, not a transfer of data.
 
+import { NetworkError } from "./errors";
+
 export interface SyncProgressNumbers {
   pullDone: number;
   pullTotal: number;
@@ -27,6 +29,19 @@ export interface SyncProgressNumbers {
 }
 
 const HEADER = "Syncing with GitHub";
+
+// The pop-up of a Sync that failed (owner, 2026-11-14): very short, two
+// texts only. It used to read "Error syncing. NetworkError: Sync failed:
+// network error" — or a raw engine sentence for anything else. A network
+// failure is the one cause a person can act on at a glance (wait for a
+// connection, press Sync again); every other cause points to the full
+// text, which the caller records in Settings → GitHub sync status
+// (recordDrainError) and in the log.
+export function syncFailedNoticeText(err: unknown): string {
+  return err instanceof NetworkError
+    ? "Sync failed: network error"
+    : "Sync failed - see Settings";
+}
 
 // The instant acknowledgement (owner, 2026-10-03). Shown the moment a
 // click is accepted, BEFORE anything is known — no counters exist yet
