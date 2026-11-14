@@ -1920,11 +1920,10 @@ export default class GitHubSyncPlugin extends Plugin {
     // silent. Auto-draining on enable — even for the pending-batches
     // case — surprised users with a "Sync done" toast right after
     // toggling the plugin off and on. Orphaned push-queue batches
-    // from a previous failed session still get retried, just later:
-    //   • Manual click → syncAll → drain picks them up.
-    //   • Watchdog tick (5 min, fires only when queue is non-empty)
-    //     → backgroundDrain → drain picks them up.
-    // Neither path startles the user on enable.
+    // from a previous failed session are finished by the next sync the
+    // person starts (a click, the interval, or "Sync on startup") —
+    // never by anything of ours in manual mode (owner, 2026-11-14: the
+    // 5-min watchdog that drained them in the background is removed).
 
     // diff2 TrashWatcher — monkey-patches vault.delete/trash so
     // user-driven UI deletes route through the bin's capture.
