@@ -79,9 +79,8 @@ read-only-сторони. Тому спільну машинерію опису�
   page?})` навколо `GET /repos/{owner}/{repo}/commits?path={path}&sha={branch}` (R2.3).
 - Для Deleted: `listCommitsForPath` + `compare()` для виявлення `status:"removed"` (R3.6
   п.2).
-- **Кеш (два кеші, §4.4 — ⚠️ ЗАМІЩЕНО: вміст версій — sync store, список — `.runtime/history/<таб>.json`, див. §4.4):** metadata (commit-list) → `.runtime/history-cache/<path>/<file>/commits.json`
-  (щоб не бити GitHub повторно за списком); вміст версій → окремий content-кеш `<commitSha>`
-  (лише Disk-режим). Time-filter → `{since}`.
+- **Кеш (§4.4):** вміст версій — у **sync store**; список версій файлу — у `.runtime/history/<таб>.json`
+  (щоб не бити GitHub повторно за списком).
 
 ---
 
@@ -348,7 +347,7 @@ current-file = sibling).
 - **`GithubClient.listCommitsForPath(path, branch, {since?, perPage?, page?})`** — обгортка
   навколо `GET /repos/{owner}/{repo}/commits?path=&sha=` (R2.3). Є в коді (`src/github/client.ts`).
   `since` ← період-фільтр; `page`/`perPage` — History читає ВЕСЬ список сторінками по 100 (TODO 63
-  крок 5, див. «ЗАМІЩЕНО» нижче), не infinite-scroll.
+  крок 5, див. «Список версій» нижче), не infinite-scroll.
 - Байти конкретної версії — через `getContentsAtRef` (вже є; Blobs-API fallback >1MB, SYNC2
   §7.6) за commit-SHA.
 - **Коміт, що ВИДАЛИВ файл** (польовий звіт власника 2026-10-08: кожен другий рядок History
@@ -386,9 +385,9 @@ current-file = sibling).
   послідовно fetch→search→**одразу рендерить кожен збіг** замість placeholder-а (§4.3), пошук
   триває далі, знайдений рядок **клікабельний під час пошуку** (клік → `diff2-editor`, фон триває).
 
-**⚠️ ЗАМІЩЕНО (власник, 2026-11-14):** окремого `.runtime/history-cache/` і назв за `<commitSha>` НЕМАЄ. Єдине місце зберігання вмісту файлів — **sync store** (`.runtime/sync_store/<blob SHA>`): версії історії лежать там, названі хешем вмісту, і утримуються, поки відкритий таб History цього файлу (10 перестановок двох версій = 2 файли на диску, не 10). Утримує їх `.runtime/history/<таб>.json` (список комітів + blob SHA версій) — джерело посилань для sweep, переживає перезапуск разом із відновленим табом; закриття таба або невідновлений таб при старті → json видаляється, вміст прибирає sweep. Перемикача `Disk`/`None` немає — усюди однаково. Деталі — `TODO.md` п.63.
+**Зберігання вмісту версій (власник, 2026-11-14).** Єдине місце зберігання вмісту файлів — **sync store** (`.runtime/sync_store/<blob SHA>`): версії історії лежать там, названі хешем вмісту, і утримуються, поки відкритий таб History цього файлу (10 перестановок двох версій = 2 файли на диску, не 10). Утримує їх `.runtime/history/<таб>.json` (список комітів + blob SHA версій) — джерело посилань для sweep, переживає перезапуск разом із відновленим табом; закриття таба або невідновлений таб при старті → json видаляється, вміст прибирає sweep. Налаштування для цього немає — на всіх пристроях однаково. Деталі — `TODO.md` п.63.
 
-**Список версій — теж у цьому json (власник, 2026-11-14; ЗАМІЩУЄ `commits.json` нижче).** Раніше History читала
+**Список версій — теж у цьому json (власник, 2026-11-14).** Раніше History читала
 одну сторінку GitHub за замовчуванням — 30 найновіших комітів, старіші версії були недосяжні. Тепер
 (`src/diff2/history-list.ts`, `HistoryList` — один на таб):
 - **відкриття або відновлення таба й Ctrl/Cmd+R у списку** — увесь список, `per_page=100`, сторінка за сторінкою:
@@ -417,60 +416,6 @@ current-file = sibling).
 зверху зупиняється на першому відомому коміті. Коміт, що з'явився в списку НИЖЧЕ від нього (злиття гілок на
 боці GitHub приносить коміти зі старішою датою), не побачить ні оновлення після Sync, ні наступне — лише
 Ctrl/Cmd+R або повторне відкриття таба. Плагін сам таких злиттів не робить; це не дефект.
-
-**Кеш вмісту версій — Settings-перемикач (disk ↔ frugal), platform-aware дефолт.**
-Нове налаштування у групі **«Diff Editor»**: *History version cache* = `Disk` / `None (re-fetch)`.
-Дефолт **platform-aware** (`Platform.isMobile`): **mobile → None (Frugal)**, **desktop → Disk**.
-**Формула (для settings-tooltip):** *Disk — більше диску, менше трафіку; None — менше диску, більше
-трафіку (повторні завантаження).* Перший пошук коштує **однаково** в обох (обидва мусять завантажити
-всі версії — серверного пошуку нема); різниця — на **повторах**: кліки по версії + кожен новий пошук.
-Обидва режими ділять **той самий** послідовний streaming/skeleton-пайплайн; різниця — **лише доля
-байтів після пошуку**:
-- **Disk:** завантажений вміст → на диск у `.runtime/history-cache/` (**сесійний** кеш, layout нижче).
-  Далі пошук — **локальний** (без мережі). Кеш **росте монотонно в межах сесії**: **звуження**
-  періоду (місяць→тиждень) записів **НЕ видаляє**; **розширення** (тиждень→місяць) при пошуку
-  **до-вантажує лише брак** (версії, яких ще нема в кеші). Клік по знайденому → читаємо **з диска**
-  (без fetch). **Клік БЕЗ пошуку теж кешує** (metadata-only показ, `commits.json`): перший клік по
-  рядку → fetch версії → **запис у `.runtime/history-cache/<F>/<commitSha>` ПЕРЕД відкриттям у diff-editor** →
-  повторний клік по тій самій версії → **з диска** (без fetch). Клікнуті версії **накопичуються на
-  диску** доти, доки відкритий таб `<F> history` (cleanup нижче). Тобто content-кеш наповнюють ОБИДВА
-  джерела — і пошук, і поодинокі кліки. **Cleanup:** вихід із History-таба для файлу F → видаляємо **лише**
-  `.runtime/history-cache/<F>/`; onload плагіна (рестарт/крах) → `.runtime/history-cache/` **повністю** (backstop;
-  сесійний, ніколи не переживає рестарт — як trash-recovery / atomic-write onload-sweep-и).
-- **Frugal / None:** fetch→search→**одразу забуваємо байти** (на диск не пишемо); у списку — лише
-  рядок (метадані). Клік → **ре-fetch** тієї версії. **Нуль диска**, більше мережі. НЕ in-memory
-  (на mobile 30×2 МБ у RAM = OOM-kill Capacitor-WebView).
-
-**Layout кешу (два кеші під одним per-file каталогом).** Каталог **`.runtime/history-cache/`** у
-`.obsidian/plugins/<id>/`, ВЖЕ **gitignored** (весь вміст плагін-папки — `SELF_PLUGIN_GITIGNORE`,
-`gitignore-invariants.ts:80-85`; окремої правки НЕ треба). Структура **дзеркалить vault-шлях**,
-**ім'я файлу = каталог**; усередині — **два кеші** цього файлу:
-```
-.runtime/history-cache/
-  Folder1/
-    note.md/              ← ім'я файлу = каталог (per-file, self-contained)
-      commits.json        ← METADATA-кеш: commit-list файлу (потрібен завжди, і без фрази)
-      <commitSha1>        ← CONTENT-кеш: байти версії (лише Disk-режим; Frugal їх не пише)
-      <commitSha2>
-```
-- **METADATA-кеш `commits.json`** — легкий (список `{sha,date,message}`); дає list без повторних
-  GitHub-викликів (це і був нечіткий «кеш у `.diff2`»). Потрібен у будь-якому режимі показу.
-- **CONTENT-кеш `<commitSha>`** — важкий (байти версій, raw; тип/EOL за розширенням каталогу-файлу);
-  пишеться **лише в Disk-режимі**; Frugal їх не матеріалізує.
-
-Self-documenting (та сама `vault/`-дзеркальність, що `.runtime/trash/<id>/vault/<path>` — лише ключ = сам
-vault-шлях, бо History per-file, не per-bundle; проміжний `vault/` зайвий, кеш тримає ЛИШЕ версії).
-Колізій нема (окреме дерево; `commits.json` + 40-hex-SHA-імена не конфліктують). **Cleanup спільний
-per-file** (див. Disk-bullet вище): закриття таба F → `rm .runtime/history-cache/<F-path>/<F-name>/` (метадані
-+ content разом); onload → весь `.runtime/history-cache/`.
-
-**⚠️ Диск під навантаженням.** `diff2-history` — **per-file** (1 таб на файл, §4.2); користувач
-може тримати відкритими **десятки** таких табів паралельно — **кожен для ІНШОГО файлу** (двох на той
-самий файл не буде — 1/file). У Disk-режимі кожен **накопичує свій** `.runtime/history-cache/<F>/` → сумарний
-диск може вирости **суттєво** (десятки файлів × вміст їхніх версій). Тому **наголошувати користувачу**
-(tooltip/Notice), що одночасний пошук по історії багатьох (тим паче важких) файлів відчутно збільшує
-використаний диск — саме тут доречний Frugal-режим. (Кожен таб чистить свій `<F>/` при закритті;
-повне очищення — onload.)
 
 **Текстовий фільтр = reuse §2.2.17.** Модель запиту = `SearchQuery {search, caseSensitive, regexp,
 wholeWord}` (та сама, що вже у проєкті для in-editor Ctrl+F, `@codemirror/search`); тумблери UI =
@@ -673,11 +618,10 @@ TODO: впорядкувани назви типів. Пропоную до вс
 назву view на `diff2-panel-view`, що природніше і зрозуміліше виглядає.
 
 
-**`.runtime/history-cache` прив'язаний до життя вкладки** (§4.4; ⚠️ вміст версій ЗАМІЩЕНО sync store — див. §4.4): поки `diff2-history`-таб на екрані — кеш
-цього файлу **не чистимо**; закриття таба → `rm .runtime/history-cache/<F>/`; onload → повний wipe (сесійний
-backstop). **⚠️ Взаємодія з відновленням (7b-деталь, не 7a):** якщо на reload ми відновлюємо
-`diff2-history`-таб, його кеш або має пережити reload (не потрапити під onload-wipe), або таб
-**пере-fetch-ить** (прийнятно на reload — рідко). Точну політику вирішимо в 7b, коли буде кеш.
+**Кеш таба прив'язаний до його життя** (§4.4): поки `diff2-history`-таб на екрані, його json
+`.runtime/history/<таб>.json` утримує відкриті версії в sync store. Закриття таба → json видаляється, вміст прибирає
+sweep. Таб, відновлений після перезапуску, зберігає свій json і одразу показує збережений список; таб, що не
+відновився, втрачає json при старті.
 
 **Для 7a — усе просте:** editor носить `{origin,base,sibling,version}`, panel — `{tab}`, history —
 `{path}`. Фільтр/пошук/скрол/selected-row — 7b, і вони просто **дописуються** в той самий стан, коли
@@ -870,17 +814,15 @@ per-file multi-tab). Push на «пуш».
   (`No matches found` / `No history in the selected period` / `No history for this file`). Harness
   (render); unit (empty-state selector).
 - **7b.3 — infinite-scroll + refresh-on-top + metadata-кеш.** `page/perPage` пагінація; scroll-bottom
-  → next page; scroll-top-at-start → refresh; `commits.json` metadata-кеш (§4.4). Unit (paginator,
-  cache read/write/refresh); harness.
+  → next page; scroll-top-at-start → refresh. ✅ Зроблено інакше (TODO 63 крок 5, §4.4): увесь список сторінками
+  по 100 при відкритті й Ctrl/Cmd+R, лише верх після Sync; список зберігається в json таба.
 - **7b.4 — phrase-search (streaming).** NEW cpu-worker task `phrase-search` (`worker/types.ts` +
   `cpu-worker.ts` + fallback `worker-client.ts`); `SearchQuery`-matcher (reuse §2.2.17). ⚠️ **НЕ «один
   worker робить усе»:** fetch = **network-worker** (HTTP тільки там), search = **cpu-worker**,
   оркестрація послідовно з main → **incremental-render** кожного збігу; клік-під-час-пошуку. Unit
   (matcher, streaming-reducer); integration (`getContentsAtRef`@sha); harness.
-- **7b.5 — content-кеш + Settings-toggle** (⚠️ ЗАМІЩЕНО: вміст — у sync store, див. §4.4 і `TODO.md` п.63). `.runtime/history-cache/` content-кеш (Disk: монотонний
-  period-bounded; Frugal: discard); Settings «History version cache: Disk/None» platform-aware
-  (`Platform.isMobile`); per-file cleanup на close + onload wipe (onload-recovery-патерн); disk-warning.
-  Unit (cache monotonic-growth + cleanup policy, mode toggle); manual (mobile=Frugal / desktop=Disk).
+- **7b.5 — кеш вмісту версій.** ✅ Зроблено інакше (TODO 63, §4.4): версії — у sync store, поки відкритий таб;
+  перемикача в Settings немає.
 
 #### Свідомі відкладання (не в 7a)
 - `finalizeUnchangedSide(writableSide, emptyPolicy)` факторинг — коли ляже **Deleted** (§7.3 Deleted
