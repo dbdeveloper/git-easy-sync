@@ -2784,6 +2784,18 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       }
     }
 
+    // The configDir newest-edit rule needs the remote commit's time here
+    // too (owner, 2026-11-15): the live file can carry a settings change
+    // no Commit recorded (Sync without commit, an edit during the
+    // drain). Without the fill the time stayed unknown and the remote
+    // always won — a newer local change was silently overwritten. Same
+    // gate and same fill as the batch loop: asked only when the verdict
+    // depends on it.
+    if (needsObsidianMtimeTiebreak(tracked, local, deps.vault.configDir, deps.selfPluginId)) {
+      const abort = await fillRemoteMtime(path, tracked);
+      if (abort !== null) return abort;
+    }
+
     let verdict: Diff3Result;
     try {
       verdict = await _diff3(diff3Deps, tracked, local, headHash);

@@ -1514,6 +1514,49 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     );
   });
 
+  // The same tiebreak in the VAULT-STEP (owner, 2026-11-15). There the
+  // local side is the live vault file — a settings change no Commit has
+  // recorded yet (Sync without commit, or an edit made during the drain).
+  // The Vault-step had no fill: the remote time stayed unknown, and
+  // "newest wins" became "the repository always wins" — a newer local
+  // settings change was silently overwritten.
+  const vaultStepTiebreak = async (localMtime: number) => {
+    const OBS = ".obsidian/app.json";
+    baseCommit = await world.commitFiles({ [OBS]: "base\n" });
+    baselines.set(OBS, {
+      baselineSha: await sha("base\n"),
+      mtime: 50,
+      size: enc("base\n").byteLength,
+    });
+    world.committedAt += 5000;
+    await world.commitFiles({ [OBS]: "REMOTE\n" });
+    // No batch: the vault change was never committed.
+    vaultFiles.files.set(OBS, { content: "LOCAL\n", mtime: localMtime });
+    const infoCalls: string[] = [];
+    const client = world.makeClient();
+    const origInfo = client.getCommitInfoForPath.bind(client);
+    client.getCommitInfoForPath = async (p, ref) => {
+      infoCalls.push(p);
+      return origInfo(p, ref);
+    };
+    const r = await drainOnce(makeDeps({ client }));
+    return { r, infoCalls, content: vaultFiles.files.get(OBS)!.content };
+  };
+
+  it("🔑 Vault-step: an UNCOMMITTED settings change newer than the remote commit is kept", async () => {
+    const { r, infoCalls, content } = await vaultStepTiebreak(1_700_000_900_000);
+    expect(r.status).toBe("ok");
+    expect(infoCalls).toEqual([".obsidian/app.json"]); // the date was asked for, once
+    expect(content).toBe("LOCAL\n");
+  });
+
+  it("Vault-step: an uncommitted settings change OLDER than the remote commit loses to it", async () => {
+    const { r, infoCalls, content } = await vaultStepTiebreak(1_700_000_001_000);
+    expect(r.status).toBe("ok");
+    expect(infoCalls).toEqual([".obsidian/app.json"]);
+    expect(content).toBe("REMOTE\n");
+  });
+
   it("A1 п.24 (cost): a one-sided .obsidian change pays NOTHING — the fill is gated on the tiebreak, not on the folder", async () => {
     // The lazy fill must not become "fetch a commit for every
     // .obsidian file": enabling `Sync config` puts dozens of them in a

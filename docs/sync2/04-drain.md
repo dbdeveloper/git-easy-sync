@@ -233,7 +233,9 @@ would only be noise. These files **never** produce a conflict copy:
 - if both sides changed it, the **newer edit** wins. "Newer" compares the time of
   the local edit — the file's modification time as the Commit recorded it, or, in
   phase 5, as the vault reports it — with the time of the remote commit (the date
-  the other device's Commit recorded, §4.7). When either time is unknown, the remote
+  the other device's Commit recorded, §4.7). Discovery does not report that date, so
+  the drain asks GitHub for it — one request, made only when the decision depends on
+  it, in phase 3 and in phase 5 alike. When either time is still unknown, the remote
   wins.
 
 This is the only place in the engine where times decide anything (chapter 1,
@@ -996,35 +998,31 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 1–4 and 6–7 were
-read in the code; items 5 and 8 are suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Items 1–3 and 5–6 were
+read in the code; items 4 and 7 are suspected from reading and not yet reproduced by
 a test.
 
-1. **No remote time in phase 5.** In phase 3 the drain fetches a remote commit's time
-   before the configDir newest-edit rule needs it; in phase 5 it does not. A settings
-   file changed both in the vault during the drain and on GitHub is therefore always
-   decided for GitHub there.
-2. **A dropped connection is not a "network error".** The engine's network retry and
+1. **A dropped connection is not a "network error".** The engine's network retry and
    the "network error" result react to one error type, which the transport layer
    never produces: a lost connection arrives as a plain error. The client's own
    retries (six attempts) still run, but after them the drain ends with an unexpected
    error ("Sync failed - see Settings"), the mark for Settings is not written, and the
    five network retries never happen. The only "network error" the person sees today
    is the five-refusals stop of §4.8, which is not a network problem.
-3. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
+2. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
    other than Cancel ends the drain with an unexpected error: a network or token
    failure does not become its result, and a missing version ends the whole drain
    instead of skipping the file (phase 5 handles both as §4.11 describes).
-4. **A 403 for GitHub's request limit** is treated as an expired token.
-5. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
+3. **A 403 for GitHub's request limit** is treated as an expired token.
+4. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
    across a 422 restart (§4.8). A conflict decided in the refused attempt therefore
    survives the restart, its file is treated as already in conflict, and its local
    version is not sent to the conflict branch in the redone batch.
-6. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
+5. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
    as received in the sync summary.
-7. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+6. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-8. **A force push whose old commit GitHub still has.** Discovery switches to the full
+7. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
