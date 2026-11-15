@@ -1196,8 +1196,13 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   // the batch. Cleared implicitly by the head rolling.
   let treeFetchAttemptedForHead: string | null = null;
   // Run-scoped ambient conflicts (§III): null = not loaded yet; an
-  // EMPTY state is a distinct legal value. Survives 422 restarts —
-  // fresh in-memory STEP1 records must not vanish on a restart scan.
+  // EMPTY state is a distinct legal value. Re-read from DISK on every
+  // 422 restart, like the journal (owner, 2026-11-15): what completed
+  // batches recorded is saved at each batch end, so the only thing the
+  // in-memory copy adds is the REFUSED attempt's own records — a
+  // conflict born there whose local version never reached the conflict
+  // branch (that push comes after the refused main push). Carrying them
+  // over made the redone batch treat the file as already sent.
   let conflicts: ConflictsState | null = null;
 
   while (true) {
@@ -1216,7 +1221,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           computeSha: deps.computeSha,
           logger: deps.logger,
         },
-        conflicts,
+        null, // from disk — the batch is a transaction for conflicts too
       );
 
       if (await deps.tokenExpired()) return result("token-expired");

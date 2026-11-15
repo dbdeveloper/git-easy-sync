@@ -12,6 +12,7 @@ import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import SiblingTx, {
   SIBLING_TX_MARKER,
 } from "../../src/sync2/sibling-tx";
+import { ValidationError } from "../../src/errors";
 import { drainOnce, DrainDeps } from "../../src/sync2/drain";
 import { cleanSyntheticConflicts } from "../../src/sync2/synthetic-conflicts";
 import { mergeBlobsWithMainThreadDiff3 } from "../../src/sync2/diff3";
@@ -2336,6 +2337,67 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     expect(r2.status).toBe("ok");
     expect(r2.finalizedMergeSha).not.toBeNull(); // retried and landed
     expect(world.branchHeads.has(branch)).toBe(false);
+  });
+
+  // Owner, 2026-11-15 (chapter-4 gap): a 422 restart re-reads the drain
+  // journal from disk, but the conflict ledger was carried over from
+  // MEMORY. A conflict born in the REFUSED attempt therefore survived the
+  // restart: its file went down the "already in conflict" path, saw its
+  // local version as already sent, and never pushed it to the conflict
+  // branch — whose commit had not happened, since the conflict push comes
+  // after the main push that was refused. The ledger is now re-read from
+  // disk too: the batch is a transaction for conflicts as well.
+  describe("a conflict born in an attempt GitHub refused (422)", () => {
+    let pushes = 0;
+    const refuseFirstPush = (otherDevice: Record<string, string>) => {
+      const d = deps();
+      const orig = d.client.pushCommitFromTree.bind(d.client);
+      let refused = false;
+      d.client.pushCommitFromTree = async (args) => {
+        pushes += 1;
+        if (!refused) {
+          refused = true;
+          await world.commitFiles(otherDevice); // another device got there first
+          throw new ValidationError("422: main moved");
+        }
+        return orig(args);
+      };
+      return d;
+    };
+
+    it("🔑 still a conflict after the restart → its local version IS on the conflict branch", async () => {
+      await setup();
+      await world.commitFiles({ [NOTE2]: REMOTE_B });
+      // A second, ordinary file, so the batch has a commit on main to refuse.
+      await stage({ [NOTE2]: LOCAL_B, "mine.md": "mine\n" });
+      vaultFiles.files.set(NOTE2, { content: LOCAL_B, mtime: 100 });
+      vaultFiles.files.set("mine.md", { content: "mine\n", mtime: 100 });
+      pushes = 0;
+      const r = await drainOnce(refuseFirstPush({ "other.md": "phone\n" }));
+      expect(pushes).toBe(2); // refused once, then accepted
+      expect(r.status).toBe("ok");
+      const branches = [...world.branchHeads.entries()];
+      expect(branches).toHaveLength(1);
+      const tip = world.filesAt(branches[0][1]);
+      expect(dec(tip.get(NOTE2)!.bytes)).toBe(LOCAL_B);
+    });
+
+    it("🔑 the newer remote makes it mergeable → no conflict at all after the restart", async () => {
+      await setup();
+      await world.commitFiles({ [NOTE2]: REMOTE_B });
+      // A second, ordinary file, so the batch has a commit on main to refuse.
+      await stage({ [NOTE2]: LOCAL_B, "mine.md": "mine\n" });
+      vaultFiles.files.set(NOTE2, { content: LOCAL_B, mtime: 100 });
+      vaultFiles.files.set("mine.md", { content: "mine\n", mtime: 100 });
+      // The other device takes its edit back while this drain pushes.
+      pushes = 0;
+      const r = await drainOnce(refuseFirstPush({ [NOTE2]: V0b }));
+      expect(pushes).toBe(2); // refused once, then accepted
+      expect(r.status).toBe("ok");
+      expect(dec(world.headFiles().get(NOTE2)!.bytes)).toBe(LOCAL_B);
+      expect((await conflictStore.load()).entries.has(NOTE2)).toBe(false);
+      expect(world.branchHeads.size).toBe(0);
+    });
   });
 
   // Owner, 2026-11-15: FINALIZE used to read the head of main AGAIN and

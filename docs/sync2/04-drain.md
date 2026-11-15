@@ -578,8 +578,10 @@ If another device pushes while this drain is running, the next update of `main` 
 refused with 422 (§4.2). The drain then treats the batch it was sending like a batch that was interrupted by a
 crash, and starts it again from scratch:
 
-1. it reloads the drain journal from disk, discarding everything it had worked out
-   in memory for the refused batch;
+1. it reloads the drain journal and the conflict ledger from disk, discarding
+   everything it had worked out in memory for the refused batch — including a
+   conflict born in it, whose local version never reached the conflict branch
+   (that push comes after the main push that was refused);
 2. it reads the head again;
 3. it runs discovery again, from the anchor — the last *completed* drain — to the
    new head, so the other device's changes are added to the tracked files;
@@ -1031,19 +1033,15 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 2 and 3 were
-read in the code; items 1 and 4 are suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Items 1 and 2 were
+read in the code; item 3 is suspected from reading and not yet reproduced by
 a test.
 
-1. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
-   across a 422 restart (§4.8). A conflict decided in the refused attempt therefore
-   survives the restart, its file is treated as already in conflict, and its local
-   version is not sent to the conflict branch in the redone batch.
-2. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
+1. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
    as received in the sync summary.
-3. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+2. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-4. **A force push whose old commit GitHub still has.** Discovery switches to the full
+3. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
