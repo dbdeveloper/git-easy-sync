@@ -958,7 +958,7 @@
         якщо щось видалено; при старті — звірка зі знищенням проміжних файлів, sweep завжди, потім startup sync;
         під час вимкнення — нічого: прапорець через `register()` після `registerView`, бо Obsidian
         (app.js 1.14.5, `Component.unload`) закриває наші таби в колбеках `register()` ДО `onunload`);
-        крок 5 — див. коміт «the whole list of versions» (`src/diff2/history-list.ts`, `HistoryList`: один
+        крок 5 — `197fe60` (`src/diff2/history-list.ts`, `HistoryList`: один
         завантажувач на таб, завантаження по черзі; Ctrl/Cmd+R у списку History; `HistoryCache.readList` /
         `writeList`).
       - **Рішення кроку 5 (advisor, 2026-11-15):**

@@ -367,8 +367,9 @@ moment, which later becomes the date of the GitHub commit.
 The list holds **no file content**. Content lives in the **sync store**:
 `<configDir>/plugins/<plugin-id>/.runtime/sync_store/`.
 
-**What the sync store is.** It is the engine's one place for the bytes of every
-file version a Commit or a drain still needs. It holds four kinds of content:
+**What the sync store is.** It is the plugin's one place for the bytes of every
+file version that a Commit, a drain, the Deleted bin or an open History tab still
+needs. It holds four kinds of content:
 
 - **Versions waiting to be sent** — what the Commit recorded and the queue names
   (step 1 of §1.4).
@@ -420,7 +421,9 @@ and the drain (which takes batches from the front, and adds to the store the
 versions it downloads and the results of its merges). The two do not lock
 each other out. Two small marker files in each batch directory, `.attempted-commit`
 and `.attempted`, tell them which batches each may touch, and the only lock is per
-version, in memory, around storing and removing it (chapter 3).
+version, in memory, around storing and removing it (chapter 3). Outside the engine,
+the Deleted bin and the History view also store versions; both pin a version until
+their own record names it, as the Commit does.
 
 **Batches are not merged by default.** Each Commit with changes makes its own
 batches, and each batch becomes its own commit on GitHub (§0.4). Only if the person
