@@ -611,8 +611,9 @@ accepted — it could also mean that someone really rewrote the branch.
 
 **At most five refusals in a row.** On a repository where other devices push
 constantly, a restart could be refused again and again. After five consecutive
-refusals (any accepted push resets the count) the drain stops — Settings shows
-"Sync deferred: very intensive pushes" — and it saves **nothing** at that point.
+refusals (any accepted push resets the count) the drain stops — the person is told
+that other devices kept syncing at the same time and to try again in a minute
+(§4.12) — and it saves **nothing** at that point.
 That is deliberate. At the moment of the fifth refusal the in-memory records describe
 a batch that was decided but never accepted: by the rolling base (§4.4), each of its
 files has base and remote equal to the local version. Saved, that record would make
@@ -817,33 +818,48 @@ A drain ends with one of these results:
 | ok | Everything done. | The sync summary ("Sync done — N sent, M received"). |
 | cancelled | The person pressed Cancel. | Nothing alarming; the next sync continues. |
 | network error | A request got no answer, after retries. | "Sync failed: network error"; the sync icon turns red until a sync gets through. |
-| token expired | GitHub refused the token (401 or 403). | A message to renew the token. |
-| too many pushes | Five refusals in a row (§4.8). | Settings: "Sync deferred: very intensive pushes". |
+| token expired | GitHub refused the token (401, or a 403 that is not the request limit). | A message to renew the token; the sync icon is red. |
+| rate limited | GitHub's request limit is used up (a 429, or a 403 whose headers say so). | "Sync failed: GitHub request limit. Try again after 11:15"; the sync icon turns red. |
+| too many pushes | Five refusals in a row (§4.8). | "Sync failed: other devices are syncing. Try again in a minute"; the sync icon turns red. |
 | conflict push failed | The conflict branch could not be updated three times (§4.9). | "Sync failed - see Settings". |
 
 Every other error ends the drain with that error and "Sync failed - see Settings" —
 for example, a repository too large for the file list (§4.5). Nothing is half-saved:
 the next drain starts again from the last completed batch.
 
-These are the intended results. §4.14.4 lists where the code does not yet produce
-them: in particular, a 403 caused by GitHub's request limit is reported as an expired
-token.
+These are the intended results; §4.14.4 lists where the code does not yet produce
+them.
 
-**A sync without a network.** A request that got no HTTP answer at all — the
-connection dropped, the name did not resolve, the request timed out — is recognized
-in one place, where the GitHub client hands the request to the network: whatever the
-platform reported ("Failed to fetch" on a desktop or Android, "Load failed" on an
-iPhone), it becomes a *network error* there. When a drain ends that way, the plugin
-records the time in a small file, `.runtime/.sync_network_error`. While the file is
-there, the sync icon is red; hovering it shows "Sync failed: no network (10:31).
-Click to try again", and Settings shows the date and time. A click is an ordinary
-Sync. The first request of a later sync that gets an answer removes the file, and when
-that sync ends the icon is normal again. Because it is a file, the red icon and the
-Settings line survive a restart. An expired token outranks it: its own red icon and
-message come first, since no network helps until the token is replaced.
+**When a sync cannot reach GitHub.** Three of these results mean the same to the
+person — nothing is wrong with the vault or the settings; wait, then sync again —
+and the plugin treats them alike:
+
+- **No network.** A request that got no HTTP answer at all — the connection dropped,
+  the name did not resolve, the request timed out — is recognized in one place,
+  where the GitHub client hands the request to the network: whatever the platform
+  reported ("Failed to fetch" on a desktop or Android, "Load failed" on an iPhone),
+  it becomes a *network error* there.
+- **Other devices kept syncing at the same time** — the five refusals of §4.8.
+- **GitHub's request limit is used up.** GitHub says so with a 429, or with a 403
+  whose headers report the limit spent (`x-ratelimit-remaining: 0`, `retry-after`);
+  the same headers say when to try again. The client recognizes this for every
+  request, before anything reads the status, so a spent limit is never mistaken for
+  an expired token, and it is not retried — retrying cannot succeed before the reset.
+
+When a drain ends for one of these reasons, the plugin records the reason and the time
+(and, for the limit, when it resets) in a small file, `.runtime/.sync_network_error`.
+While the file is there, the sync icon is red, and hovering it says why and what to
+do: "Sync failed: no network (10:31). Click to try again", "… other devices kept
+syncing at the same time (10:31). Try again in a minute", or "… GitHub's request limit
+is used up (10:31). Try again after 11:15". Settings shows the same with the date. A
+click is an ordinary Sync. The first request of a later sync that gets an answer
+removes the file, and when that sync ends the icon is normal again. Because it is a
+file, the red icon and the Settings line survive a restart. An expired token
+outranks all three: its own red icon and message come first, since nothing helps
+until the token is replaced.
 
 **Retries.** One layer retries, and it has a limit (I6). The GitHub client repeats
-a request that got no answer or a temporary one — 429, 5xx, 409 on a write, and 422 on
+a request that got no answer or a temporary one — 5xx, 409 on a write, and 422 on
 anything except moving a branch — up to six attempts, waiting 1, 2, 4, 8 and 16
 seconds, about half a minute in all. The drain does not retry a network error a
 second time: a second layer on top of the first would multiply the wait without a
@@ -1010,8 +1026,8 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 1–2 and 4–5 were
-read in the code; items 3 and 6 are suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Items 1 and 3–4 were
+read in the code; items 2 and 5 are suspected from reading and not yet reproduced by
 a test.
 
 1. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
@@ -1020,16 +1036,15 @@ a test.
    but a token failure does not mark the token as expired, and a missing version ends
    the whole drain instead of skipping the file (phase 5 handles both as §4.11
    describes).
-2. **A 403 for GitHub's request limit** is treated as an expired token.
-3. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
+2. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
    across a 422 restart (§4.8). A conflict decided in the refused attempt therefore
    survives the restart, its file is treated as already in conflict, and its local
    version is not sent to the conflict branch in the redone batch.
-4. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
+3. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
    as received in the sync summary.
-5. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+4. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-6. **A force push whose old commit GitHub still has.** Discovery switches to the full
+5. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
