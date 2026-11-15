@@ -177,7 +177,9 @@ Some explanations:
   side — for example, GitHub did not report a change to the file. That side is then
   given no version, and the rule reads it as "unchanged since the base". A deletion
   is always given explicitly. Rows 6 and 7 apply in both cases: "remote equals the
-  base" covers a remote with no version as well.
+  base" covers a remote with no version as well — and so does "local equals the
+  base", which happens when the plugin normalized a file the drain itself had written
+  and the next Commit recorded exactly the agreed version again.
 - **Rows 6 and 7 return the other side byte for byte.** They never pass it through
   the merge, even though the merge of an unchanged side would give "the same" text.
   The merge rebuilds line endings, and the same text with different line endings has
@@ -194,11 +196,11 @@ Some explanations:
   Choosing a winner by date would silently discard the other version. In practice the
   cost is small: on a first sync almost every file is identical on both sides and
   ends at row 1.
-- **Rows 3 and 4 without a base.** A side "deleted" a file it never had a base for
-  when, for example, another device deleted a file this device has never synced:
-  GitHub reports the deletion, and this device has no baseline for it. Row 3 means
-  one side has the file and the other knows nothing; row 4 means one side has it and
-  the other reports it deleted. Both keep the file.
+- **Rows 3 and 4 without a base.** Row 3 means one side has the file and the other
+  knows nothing of it — a new file on one device. Row 4 means one side has it and the
+  other reports it deleted: for example, this device created a note, while another
+  device created and then deleted a note with the same name before syncing. Both
+  rows keep the side that has the file.
 - **Row 10** reads the setting *Max size of auto-merged files* (2048 KB by default;
   0 turns merging off for every file). A merge of large text can take a long time on
   a phone; above the limit, two-sided changes become conflicts. The size of the
@@ -217,7 +219,8 @@ Some explanations:
 
 ### Obsidian's settings folder (configDir)
 
-Files inside configDir follow a different rule, because Obsidian writes them by
+Files inside configDir — whatever folder Obsidian is set to use, not literally
+`.obsidian` — follow a different rule, because Obsidian writes them by
 itself — a window moved, a plugin toggled — and a conflict copy of `workspace.json`
 would only be noise. These files **never** produce a conflict copy:
 
@@ -362,7 +365,9 @@ list, which GitHub answers with 404; the drain recognizes it and treats it as
 "no files", not as an error.
 
 Discovery works only with files that are synchronized at all (chapter 2); changes to
-other paths in the repository are ignored.
+other paths in the repository are ignored. Which files those are is fixed when the
+drain starts and does not change while it runs, even if the person changes the
+setting meanwhile.
 
 ### Adding the answers to the tracked files
 
@@ -451,6 +456,10 @@ two sources, whichever is cheaper:
   the check is meant to avoid. If the `ETag` does not look like a fingerprint, the
   drain falls back to the ordinary `GET`; an integration test checks that the two
   agree.
+
+When GitHub moved and the batch is large, a drain can therefore make both a
+comparison and a full-list read. That is accepted: discovery runs before the drain
+knows the size of the batch, and the two answer different questions.
 
 If the full list is cut short (a very large vault), the drain does not use it —
 "not listed" would read as "deleted" — and checks file by file instead.
@@ -545,8 +554,14 @@ If GitHub refuses with 422, §4.8 applies.
 - **Entries left out of a batch.** A few entries are left out while the rest of the
   batch is sent: a file of 40 MB or more, an entry whose content is gone from both
   the sync store and the vault, and a plugin file whose update is held back
-  (chapter 7). The batch then leaves the queue; the next Commit records the file
-  again if it is still different.
+  (chapter 7). The batch then leaves the queue without them; whether such a file is
+  sent later depends on the reason (chapters 3 and 7).
+- **Deleting a file GitHub does not have.** A deletion is added to the file list only
+  if the head has a file list to remove it from. In an empty repository a batch that
+  only deletes files makes no commit and does not create the branch. A deletion of a
+  path GitHub has already removed is caught earlier by row 1 of §4.3 (both sides
+  deleted), so the drain does not send GitHub a removal of a path that is not there
+  — GitHub refuses such a tree.
 - **A file GitHub refuses as too large.** GitHub refuses a single upload of about
   40 MiB or more (chapter 8). The Commit never records such files (§0.8), but if one
   reaches the drain, that one file is left out and the rest of the batch is sent. The
@@ -623,8 +638,14 @@ every file of a batch is in conflict, `main` gets no commit at all — the batch
 file list did not change). The conflict branch is created the first time it is
 needed. If that push fails three times, the drain stops without saving: the batch
 stays in the queue, and the next drain redoes it. Its files that already reached
-`main` then find GitHub already holding them (row 1), so `main` gets no second
-commit, and only the conflict-branch push is repeated. The tracked record of the file is marked "in conflict", and from then
+`main` are then found on GitHub — a file that was merged is merged again and gives
+the version already there — so `main` gets no second commit, and only the
+conflict-branch push is repeated.
+
+The conflict-branch commit is built more simply than a commit on `main`: each file
+is uploaded separately and listed in one tree, with no text inside the tree and no
+partial trees (§4.7). Conflicts are few and rarely large, so the savings of §4.7 are
+not worth a second copy of that machinery. The tracked record of the file is marked "in conflict", and from then
 on the drain does not decide it with the rules of §4.3 any more; it follows the
 conflict rules of chapter 5 until the person resolves it.
 
@@ -654,10 +675,9 @@ worse, succeed and bring an old draft back over the version the person finally c
 Putting `main` first among the parents keeps the "main line" of the history — what
 `git log --first-parent` shows — free of the drafts.
 
-Finalize runs **after** all batches, not after each one: it needs a fresh read of
-`main` and several requests of its own, and between batches a conflict may still be
-born (§4.9), which would make the merge premature. It runs **before** phase 5 so that
-the anchor written at the end is the merge commit.
+Finalize runs once, **after** all batches, not after each one: a merge commit moves
+`main` under the batch that is pushed next, and between batches a new conflict may
+still be born (§4.9), which would make the merge premature.
 
 Finalize is safe to repeat. Before merging, the drain checks whether the branch's tip
 is already part of `main`'s history (a previous drain merged it and was interrupted
@@ -708,9 +728,11 @@ A few cases are handled on the way:
 - **"Same" means the same after normalization.** The person can ask the plugin to
   normalize text files it writes (for example, to one line-ending style). The vault
   then holds a normalized copy of a remote version whose fingerprint on GitHub is
-  different. Wherever the drain asks whether the vault already holds the remote
-  version, it accepts both the exact version and its normalized form; otherwise a
-  file the drain itself wrote would look like a local edit, and then like a conflict.
+  different. Wherever the drain asks whether a local version is the remote one —
+  when it checks for a version an interrupted drain wrote (§4.5), when a batch file
+  has no base (phase 3), and in this phase — it accepts both the exact version and
+  its normalized form; otherwise a file the drain itself wrote would look like a
+  local edit, and then like a conflict.
 - **Names this device cannot use.** A file name that is legal on a desktop may be
   illegal on a phone. Such a file is written under a cleaned-up name (and, if that
   name is taken, the first free name with " (2)", " (3)" …). The baseline still
@@ -769,7 +791,9 @@ Step 2 must come before step 4: after the journal is deleted, the ledger is the 
 record of which files are in conflict.
 
 A baseline written here records the file's size but writes its modification time
-as zero (chapter 1, §1.4, step 3, explains why). When the baseline's version did not
+as zero. A time read now could already belong to an edit the person made after
+the write, and would hide that edit from every later Commit; a commit date could
+coincide with a real file time by chance; zero can do neither (chapter 1, §1.7.2). When the baseline's version did not
 change — the file was only sent, or a redone drain settles it again — the time and
 size already recorded are kept, so the next Commit does not have to read those files
 again.
@@ -897,6 +921,12 @@ for crash safety alone: an interruption in the middle of sending leaves a plan
 computed against a head that no longer holds, half of it applied. Deciding each batch
 when it is reached has no such state.
 
+**Why files are processed one at a time.** Processing several files of a batch in
+parallel would need a limit on how many run at once and a way to share a download
+two files need. Sequential processing removes both problems and keeps one file in
+memory, which is what a phone can afford; between batches parallelism is impossible
+anyway (§4.2).
+
 **Why a 422 restarts the batch instead of retrying the push.** Retrying the same
 commit on the new head would send a decision made against the old head. A restart
 redoes the decision, and it reuses the code that handles a real crash, so there is
@@ -952,7 +982,9 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed.
+their effect, until they are fixed or the text is changed. Items 1–5 and 7–8 were
+read in the code; items 6 and 9 are suspected from reading and not yet reproduced by
+a test.
 
 1. **The anchor after finalize.** Finalize reads the head of `main` again (§4.10) but
    does not ask what changed up to it. The anchor written at the end is that head (or
