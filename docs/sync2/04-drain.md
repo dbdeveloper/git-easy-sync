@@ -816,7 +816,7 @@ A drain ends with one of these results:
 |---|---|---|
 | ok | Everything done. | The sync summary ("Sync done — N sent, M received"). |
 | cancelled | The person pressed Cancel. | Nothing alarming; the next sync continues. |
-| network error | The network failed, after retries. | "Sync failed: network error". |
+| network error | A request got no answer, after retries. | "Sync failed: network error"; the sync icon turns red until a sync gets through. |
 | token expired | GitHub refused the token (401 or 403). | A message to renew the token. |
 | too many pushes | Five refusals in a row (§4.8). | Settings: "Sync deferred: very intensive pushes". |
 | conflict push failed | The conflict branch could not be updated three times (§4.9). | "Sync failed - see Settings". |
@@ -826,18 +826,30 @@ for example, a repository too large for the file list (§4.5). Nothing is half-s
 the next drain starts again from the last completed batch.
 
 These are the intended results. §4.14.4 lists where the code does not yet produce
-them: in particular, a dropped connection does not reach the "network error" row
-today, and a 403 caused by GitHub's request limit is reported as an expired token.
+them: in particular, a 403 caused by GitHub's request limit is reported as an expired
+token.
 
-**Retries.** Two layers retry, and each has a limit (I6). The GitHub client repeats
-a request that fails with a dropped connection or a temporary answer — 429, 5xx, 409
-on a write, and 422 on anything except moving a branch — up to six attempts, waiting
-1, 2, 4, 8 and 16 seconds. Around it, the drain's own network retry is meant to
-repeat a request that failed with a network error up to five times (1, 2, 4 and 8
-seconds), and after the last attempt to leave a mark on disk that Settings shows. A
-refusal to move `main` (422) is never retried by either: it is handled by the restart
-of §4.8. When the limits are used up, the drain stops and leaves its records for the
-next attempt.
+**A sync without a network.** A request that got no HTTP answer at all — the
+connection dropped, the name did not resolve, the request timed out — is recognized
+in one place, where the GitHub client hands the request to the network: whatever the
+platform reported ("Failed to fetch" on a desktop or Android, "Load failed" on an
+iPhone), it becomes a *network error* there. When a drain ends that way, the plugin
+records the time in a small file, `.runtime/.sync_network_error`. While the file is
+there, the sync icon is red; hovering it shows "Sync failed: no network (10:31).
+Click to try again", and Settings shows the date and time. A click is an ordinary
+Sync. The first request of a later sync that gets an answer removes the file, and when
+that sync ends the icon is normal again. Because it is a file, the red icon and the
+Settings line survive a restart. An expired token outranks it: its own red icon and
+message come first, since no network helps until the token is replaced.
+
+**Retries.** One layer retries, and it has a limit (I6). The GitHub client repeats
+a request that got no answer or a temporary one — 429, 5xx, 409 on a write, and 422 on
+anything except moving a branch — up to six attempts, waiting 1, 2, 4, 8 and 16
+seconds, about half a minute in all. The drain does not retry a network error a
+second time: a second layer on top of the first would multiply the wait without a
+network to minutes before the person heard anything. A refusal to move `main` (422)
+is not retried by the client either: it is handled by the restart of §4.8. When the
+attempts are used up, the drain stops and leaves its records for the next attempt.
 
 **Cancel.** The drain checks for Cancel before each batch, before each file of a
 batch, before sending a batch, before finalize, and before each file of the vault
@@ -857,7 +869,7 @@ is safe.
 | **I3** — synchronization settles | Skipped files are asked about again (§4.5); a deferred finalize is retried by the next drain (§4.10). |
 | **I4** — a batch is all-or-nothing for the drain | The drain takes whole batches from the queue (chapter 3) and makes one commit per batch. |
 | **I5** — the bookkeeping stays consistent | Records are saved in a fixed order after each batch (§4.7) and at the end (§4.11); a stop after five refusals saves nothing (§4.8); a skipped file leaves the tracked files (§4.11). |
-| **I6** — nothing retries forever | Six client attempts per request, five network retries, five refusals, three conflict-branch attempts (§4.12). |
+| **I6** — nothing retries forever | Six client attempts per request, five refusals, three conflict-branch attempts (§4.12). |
 | **I7** — a crash after any batch is harmless | Nothing is decided before it is reached (§4.4); the vault is touched last (§4.2); chapter 6. |
 
 ---
@@ -889,7 +901,7 @@ device.
 | Finalize | `drain.ts`, after the batch loop; `createMergeCommit`, `updateMainRef` |
 | Vault phase | `drain.ts`, the loop over `state.trackedFiles`; writes through `VaultFileReader` (`src/sync2/vault-file-reader.ts`) |
 | Wrap-up | end of `drainOnce`; baseline stats `vault-step-progress.ts` (`keepProvenStats`) |
-| Network retries | `NetworkRetry` in `src/sync2/retry-network.ts` (5 attempts, 1 s doubling) |
+| Network failures | classified in `GithubClient.timed` (`asTransportError`, `src/github/client.ts`); retried by the client's `retryUntil` (`src/utils.ts`); the drain's boundary `NetworkRetry` (`src/sync2/retry-network.ts`) only returns the error and clears the mark; the mark is written by `Sync2Manager.drain` and read by `main.ts` (`refreshNetworkErrorUI`) |
 
 Commit messages are built in `src/sync2/commit-message.ts`: `Sync at …` for a batch,
 `Conflict at …` for the conflict branch, `Merge conflict-branch at …` for finalize,
@@ -998,31 +1010,26 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 1–3 and 5–6 were
-read in the code; items 4 and 7 are suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Items 1–2 and 4–5 were
+read in the code; items 3 and 6 are suspected from reading and not yet reproduced by
 a test.
 
-1. **A dropped connection is not a "network error".** The engine's network retry and
-   the "network error" result react to one error type, which the transport layer
-   never produces: a lost connection arrives as a plain error. The client's own
-   retries (six attempts) still run, but after them the drain ends with an unexpected
-   error ("Sync failed - see Settings"), the mark for Settings is not written, and the
-   five network retries never happen. The only "network error" the person sees today
-   is the five-refusals stop of §4.8, which is not a network problem.
-2. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
-   other than Cancel ends the drain with an unexpected error: a network or token
-   failure does not become its result, and a missing version ends the whole drain
-   instead of skipping the file (phase 5 handles both as §4.11 describes).
-3. **A 403 for GitHub's request limit** is treated as an expired token.
-4. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
+1. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
+   other than Cancel leaves the drain as an exception, not as a result. A network
+   failure still reaches the person correctly (the pop-up and the red icon of §4.12),
+   but a token failure does not mark the token as expired, and a missing version ends
+   the whole drain instead of skipping the file (phase 5 handles both as §4.11
+   describes).
+2. **A 403 for GitHub's request limit** is treated as an expired token.
+3. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
    across a 422 restart (§4.8). A conflict decided in the refused attempt therefore
    survives the restart, its file is treated as already in conflict, and its local
    version is not sent to the conflict branch in the redone batch.
-5. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
+4. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
    as received in the sync summary.
-6. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+5. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-7. **A force push whose old commit GitHub still has.** Discovery switches to the full
+6. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
