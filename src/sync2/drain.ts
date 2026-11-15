@@ -2232,11 +2232,15 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   // costs nothing: the next drain finds the same branch and merges it.
   if (deps.cancelRequested?.()) return result("cancelled");
   if (state.conflictBranchName !== null && conflicts!.entries.size === 0) {
-    {
-      const r = await deps.retry.run(() => deps.client.getGuardedHead());
-      if (r.error !== null) return statusFromError(r.error, result);
-      headHash = r.result; // fresh, not the last batch-push value
-    }
+    // The merge sits on the head this drain KNOWS (the last push, or the
+    // head read at the restart block) — never on a fresh read (owner,
+    // 2026-11-15). A fresh read took any commit another device pushed
+    // meanwhile as "seen": the merge sat on it, the epilogue made the
+    // merge the anchor, and the next drain's compare never named that
+    // commit's files. Merging on the known head instead, a moved main
+    // refuses the ref move (422) and the merge DEFERS below; the anchor
+    // stays at the known head, and the next drain pulls the other
+    // device's commit before it finalizes.
     const ch = await deps.retry.run(() =>
       deps.client.getBranchHeadSha(state.conflictBranchName!),
     );

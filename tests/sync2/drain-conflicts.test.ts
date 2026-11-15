@@ -2342,6 +2342,47 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     expect(world.branchHeads.has(branch)).toBe(false);
   });
 
+  // Owner, 2026-11-15: FINALIZE used to read the head of main AGAIN and
+  // merge on top of whatever it found. A commit another device pushed
+  // right after this drain's last push was then taken as "seen": the
+  // merge sat on it, the anchor became the merge, and the next drain's
+  // compare (anchor..head) never named its files — this device kept the
+  // old version for good. FINALIZE merges on the head the drain KNOWS;
+  // if main moved, the ref move is refused (422) and FINALIZE defers, so
+  // the anchor stays at the known head and the next drain pulls the
+  // other device's commit first.
+  it("🔑 a commit pushed by another device just before FINALIZE is not skipped by the anchor", async () => {
+    await setup();
+    const branch = await birthConflict();
+    const rec = (await conflictStore.load()).entries.get(NOTE2)!;
+    fs.rmSync(path.join(dir, buildSiblingFilePath(NOTE2, rec.siblings[0].timeLabel!, "other-device")));
+    await stage({ [NOTE2]: "RESOLVED\ntwo\nthree\n" });
+    vaultFiles.files.set(NOTE2, { content: "RESOLVED\ntwo\nthree\n", mtime: 300 });
+    baseCommit = world.head;
+
+    const OTHER = "todo.md";
+    const PHONE = "the phone's edit\n";
+    const d = deps();
+    const origPush = d.client.pushCommitFromTree.bind(d.client);
+    let otherCommit: string | null = null;
+    d.client.pushCommitFromTree = async (args) => {
+      const r = await origPush(args);
+      // The other device pushes the moment this drain's batch landed.
+      if (otherCommit === null) otherCommit = await world.commitFiles({ [OTHER]: PHONE });
+      return r;
+    };
+    const r1 = await drainOnce(d);
+    expect(r1.status).toBe("ok");
+    expect(otherCommit).not.toBeNull();
+
+    // The next drain starts from the anchor this one wrote.
+    baseCommit = hotUpdates[hotUpdates.length - 1].lastSyncCommitSha ?? null;
+    const r2 = await drainOnce(deps());
+    expect(r2.status).toBe("ok");
+    expect(vaultFiles.files.get(OTHER)?.content).toBe(PHONE); // the phone's commit reached this vault
+    expect(world.branchHeads.has(branch)).toBe(false); // and the branch was merged in the end
+  });
+
   // + J.2: this IS restoreTrackedFilesFromDiskOrCreateNewOne's
   // no-journal-but-conflicts-non-empty branch — conflictBranchName
   // must come from the hot fallback, never back as null.

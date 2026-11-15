@@ -679,6 +679,13 @@ Finalize runs once, **after** all batches, not after each one: a merge commit mo
 `main` under the batch that is pushed next, and between batches a new conflict may
 still be born (§4.9), which would make the merge premature.
 
+The merge commit is placed on top of the head the drain already knows — its last
+push, or the head it read at the start — not on a head read again at that moment. A
+commit another device pushed in between would otherwise sit under the merge commit
+and, through the anchor (§4.11), be taken as received without its files ever
+reaching this vault. If `main` has moved, GitHub refuses the merge commit, and the
+merge waits for the next drain, which first receives the other device's commit.
+
 Finalize is safe to repeat. Before merging, the drain checks whether the branch's tip
 is already part of `main`'s history (a previous drain merged it and was interrupted
 before deleting the name); if so, it only deletes the name. If the branch is already
@@ -780,9 +787,10 @@ order:
    own code are no longer tracked, so their baselines do not change.) The progress
    log is then emptied.
 2. **The conflict ledger** is checked against the vault and saved.
-3. **The anchor** becomes the head the drain ended on — the last commit it pushed,
-   or the merge commit of finalize — together with the name of the conflict branch,
-   if one is still open.
+3. **The anchor** becomes the head the drain ended on — the last commit it pushed or,
+   if it pushed nothing, the head it read at the start, or the merge commit of
+   finalize — together with the name of the conflict branch, if one is still open.
+   The anchor is never a commit whose changes the drain has not received.
 4. **The drain journal** is deleted. Its absence tells the next drain that this one
    finished.
 5. **The sync store** is cleaned: versions that nothing names any more are removed.
@@ -951,6 +959,12 @@ file list one folder at a time would avoid the 7 MB limit, at the cost of a requ
 per folder. The plugin is built for vaults of up to about 20 000 files; beyond that it
 stops with a clear message rather than syncing part of the vault.
 
+**Why finalize does not read the head again.** A fresh read would let the merge
+commit sit on top of whatever another device had just pushed, and the anchor would
+then claim that commit as received. Using the known head costs nothing when no one
+else pushed, and when someone did, GitHub's refusal turns the case into the
+ordinary deferred merge.
+
 **Why `HEAD` requests for the layer-2 check.** The documented way to get a file's
 fingerprint at a commit (`GET /contents`) also returns the content (up to 1 MB,
 base64-encoded, a third larger than the file), so the check would download the
@@ -982,40 +996,35 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 1–5 and 7–8 were
-read in the code; items 6 and 9 are suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Items 1–4 and 6–7 were
+read in the code; items 5 and 8 are suspected from reading and not yet reproduced by
 a test.
 
-1. **The anchor after finalize.** Finalize reads the head of `main` again (§4.10) but
-   does not ask what changed up to it. The anchor written at the end is that head (or
-   the merge commit on top of it). A commit another device pushed between this
-   drain's last push and that read is therefore never reported by a later comparison:
-   its files reach this device only when one of them is edited here (layer 2, §4.6).
-2. **No remote time in phase 5.** In phase 3 the drain fetches a remote commit's time
+1. **No remote time in phase 5.** In phase 3 the drain fetches a remote commit's time
    before the configDir newest-edit rule needs it; in phase 5 it does not. A settings
    file changed both in the vault during the drain and on GitHub is therefore always
    decided for GitHub there.
-3. **A dropped connection is not a "network error".** The engine's network retry and
+2. **A dropped connection is not a "network error".** The engine's network retry and
    the "network error" result react to one error type, which the transport layer
    never produces: a lost connection arrives as a plain error. The client's own
    retries (six attempts) still run, but after them the drain ends with an unexpected
    error ("Sync failed - see Settings"), the mark for Settings is not written, and the
    five network retries never happen. The only "network error" the person sees today
    is the five-refusals stop of §4.8, which is not a network problem.
-4. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
+3. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
    other than Cancel ends the drain with an unexpected error: a network or token
    failure does not become its result, and a missing version ends the whole drain
    instead of skipping the file (phase 5 handles both as §4.11 describes).
-5. **A 403 for GitHub's request limit** is treated as an expired token.
-6. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
+4. **A 403 for GitHub's request limit** is treated as an expired token.
+5. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
    across a 422 restart (§4.8). A conflict decided in the refused attempt therefore
    survives the restart, its file is treated as already in conflict, and its local
    version is not sent to the conflict branch in the redone batch.
-7. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
+6. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
    as received in the sync summary.
-8. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+7. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-9. **A force push whose old commit GitHub still has.** Discovery switches to the full
+8. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
