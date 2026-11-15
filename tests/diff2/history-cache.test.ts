@@ -475,12 +475,20 @@ describe("HistoryCache.readList / writeList — the saved list of versions", () 
   // that must cost about 10× — the carry-over is a map, not a search per row.
   it("scale: a list of 500 and of 5 000 versions — linear", async () => {
     const rows = (n: number) => Array.from({ length: n }, (_, i) => row(`c${i}`, i));
+    // The best of three tries: a busy machine (the full suite runs files in
+    // parallel) only ever ADDS time to a try, while a quadratic cost is in
+    // every one of them. One try failed once at the 12× bound under a load
+    // average of 70 (2026-11-15).
     const time = async (n: number) => {
       const r = rows(n);
       await cache.writeList(`n${n}.md`, r, open);
-      const t0 = performance.now();
-      for (let k = 0; k < 5; k++) await cache.writeList(`n${n}.md`, r, open);
-      return performance.now() - t0;
+      let best = Infinity;
+      for (let t = 0; t < 3; t++) {
+        const t0 = performance.now();
+        for (let k = 0; k < 5; k++) await cache.writeList(`n${n}.md`, r, open);
+        best = Math.min(best, performance.now() - t0);
+      }
+      return best;
     };
     await time(500);
     const small = await time(500);
