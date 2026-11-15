@@ -368,7 +368,7 @@ The list holds **no file content**. Content lives in the **sync store**:
 `<configDir>/plugins/<plugin-id>/.runtime/sync_store/`.
 
 **What the sync store is.** It is the engine's one place for the bytes of every
-file version a Commit or a drain still needs. It holds three kinds of content:
+file version a Commit or a drain still needs. It holds four kinds of content:
 
 - **Versions waiting to be sent** — what the Commit recorded and the queue names
   (step 1 of §1.4).
@@ -379,13 +379,18 @@ file version a Commit or a drain still needs. It holds three kinds of content:
 - **Deleted files** — when the person deletes a file, its last content is kept
   here, first for the Deleted bin and then for the batch that records the
   deletion, until that batch has reached GitHub.
+- **Versions opened in History** — a GitHub version of a file that the person opened
+  in the plugin's History view. It stays while that file's History tab is open, so
+  opening it again needs no download — also after a restart that brings the tab
+  back. The tab's list of versions names it (§1.5.7). Not part of the engine; the
+  engine only keeps what the list names.
 
 Each copy is named by its fingerprint, not by its path: the fingerprint of the
 content of `ideas.md` might be `76ed7dc3614d1e4f1ca9e965737d2ea21bb9b72b`, and the
 copy is `sync_store/76ed7dc3614d1e4f1ca9e965737d2ea21bb9b72b`. The real path is not
 lost: it lives in the records that refer to the copy — the batch list, the drain
-journal, the conflict ledger and the Deleted bin's index each pair a path with a
-fingerprint. A copy that no record names any more is garbage and is removed by the
+journal, the conflict ledger, the Deleted bin's index and the History tabs' lists
+each pair a path with a fingerprint. A copy that no record names any more is garbage and is removed by the
 **sweep** (see "Goes away" below).
 
 This split has three consequences later chapters rely on:
@@ -600,6 +605,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `commit-stats.json` | Timings from which the Commit estimates how long it will take, to decide whether to show a progress notice (chapter 9). It can never affect data. |
 | `push-queue/<batch>/uploaded-blobs.json` | Contents of a batch already uploaded to GitHub, so a retried send continues instead of uploading again (chapter 4). |
 | `push-queue-staging/` | Where a new batch is assembled before it is moved into the queue in one step (chapter 3). |
+| `history/<tab>.json` | One per open History tab (not part of the engine), named by a fingerprint of the file's path: the file's whole list of GitHub versions, and for each version opened in it, its fingerprint in the sync store or "the file is absent there". The sweep keeps the versions it names. A restored tab shows the list at once. Deleted when the tab closes, and at start for a tab that did not come back; the sweep then removes the versions nothing else names. |
 | `deleted.json`, `diff2-autosave/` | The state of the plugin's conflict editor and of its **Deleted bin**, which keeps recently deleted files for a while so they can be restored. Not part of the engine; the sweep keeps the versions the bin still needs. |
 | `../.reset-in-progress`, `../.gitignore-migration-in-progress` | Markers that must survive **Reset** — a command in the settings that returns the plugin to a clean state and deletes `.runtime/` entirely — so they live one folder up. |
 
