@@ -62,11 +62,11 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
   });
 
   it("the mark: written with message and time, read back the same", async () => {
-    await writeNetworkErrorMark(vault as never, PLUGIN_ID, "socket died", 1_234_567);
+    await writeNetworkErrorMark(vault as never, PLUGIN_ID, { kind: "network", message: "socket died", at: 1_234_567, retryAt: null });
     const mark = JSON.parse(fs.readFileSync(markAbs(), "utf8"));
-    expect(mark).toEqual({ message: "socket died", at: 1_234_567 });
+    expect(mark).toEqual({ kind: "network", message: "socket died", at: 1_234_567, retryAt: null });
     expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(true);
-    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ message: "socket died", at: 1_234_567 });
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ kind: "network", message: "socket died", at: 1_234_567, retryAt: null });
   });
 
   it("E.7: TOKEN_EXPIRED / 422 are NOT retried — immediate return, no sleep, no mark", async () => {
@@ -113,7 +113,7 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
   });
 
   it("a failed call leaves an existing mark; the next run's first success clears it", async () => {
-    await writeNetworkErrorMark(vault as never, PLUGIN_ID, "down", 1);
+    await writeNetworkErrorMark(vault as never, PLUGIN_ID, { kind: "network", message: "down", at: 1, retryAt: null });
     await makeRetry().run(async () => {
       throw new NetworkError("still down");
     });

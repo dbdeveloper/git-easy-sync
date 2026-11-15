@@ -63,8 +63,8 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, NetworkError } from "../errors";
-import { writeNetworkErrorMark } from "./retry-network";
+import { AuthError, NetworkError, PushesRacingError, RateLimitError } from "../errors";
+import { writeNetworkErrorMark, type SyncFailureKind } from "./retry-network";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, replayProgress } from "./vault-step-progress";
@@ -787,9 +787,18 @@ export class Sync2Manager {
     return this.running;
   }
 
-  private async markNetworkFailure(message: string): Promise<void> {
+  private async markNetworkFailure(
+    kind: SyncFailureKind,
+    message: string,
+    retryAt: number | null = null,
+  ): Promise<void> {
     try {
-      await writeNetworkErrorMark(this.deps.vault, this.deps.selfPluginId, message, Date.now());
+      await writeNetworkErrorMark(this.deps.vault, this.deps.selfPluginId, {
+        kind,
+        message,
+        at: Date.now(),
+        retryAt,
+      });
     } catch (err) {
       // The mark is a hint for the person; failing to write it must not
       // change how the sync ends.
@@ -1350,17 +1359,25 @@ export class Sync2Manager {
       } catch (err) {
         // A network failure that left the drain as an exception rather
         // than a status is still a sync that ended without a network.
-        if (err instanceof NetworkError) await this.markNetworkFailure(err.message);
+        if (err instanceof NetworkError) await this.markNetworkFailure("network", err.message);
+        else if (err instanceof RateLimitError) {
+          await this.markNetworkFailure("rate-limit", err.message, err.retryAt);
+        }
         throw err;
       } finally {
         this.gitkeepsBeingRemoved.clear();
       }
       // The ONE place the `.sync_network_error` mark is written (owner,
-      // 2026-11-15): whichever drain request failed, the sync icon turns
-      // red and Settings says why; the next run's first successful
-      // request removes it (NetworkRetry).
+      // 2026-11-15): whatever kept this sync from GitHub — no network,
+      // other devices syncing at the same time, GitHub's request limit —
+      // the sync icon turns red and Settings says why; the next run's
+      // first successful request removes it (NetworkRetry).
       if (r.status === "network-error") {
-        await this.markNetworkFailure(r.networkErrorMessage ?? "network error");
+        await this.markNetworkFailure("network", r.networkErrorMessage ?? "network error");
+      } else if (r.status === "too-many-concurrent-pushes") {
+        await this.markNetworkFailure("busy", "other devices kept syncing at the same time");
+      } else if (r.status === "rate-limited") {
+        await this.markNetworkFailure("rate-limit", "GitHub request limit", r.rateLimitRetryAt ?? null);
       }
 
       // Vault-step outcome → UI signals (independent of status: the
@@ -1459,12 +1476,18 @@ export class Sync2Manager {
         case "network-error":
           throw new NetworkError("Sync failed: network error");
         case "too-many-concurrent-pushes":
-          // A NetworkError (owner, 2026-11-14): GitHub not taking our
-          // pushes is, to the person, the network — the pop-up says
-          // "Sync failed: network error". This message is the detail
-          // Settings → GitHub sync status shows.
-          throw new NetworkError(
-            "Sync deferred: very intensive pushes from other devices (or a transient GitHub glitch). Try again in a moment.",
+          // Its own error and its own words (owner, 2026-11-15): not the
+          // network — other devices kept syncing at the same time, so the
+          // person is told to wait a minute. Before, it read as a network
+          // error (2026-11-14).
+          throw new PushesRacingError(
+            "Sync deferred: other devices kept syncing at the same time. Try again in a minute.",
+          );
+        case "rate-limited":
+          throw new RateLimitError(
+            "Sync deferred: GitHub's request limit is used up. Try again later.",
+            undefined,
+            { retryAt: r.rateLimitRetryAt ?? null },
           );
         case "conflict-push-failed":
           throw new Error(

@@ -37,7 +37,7 @@ interface Handle {
   syncRibbonIcon: unknown;
   tokenExpiredFlag: unknown;
   currentQueueDepth: number;
-  networkErrorAt: number | null;
+  syncFailure: unknown;
   networkErrorRepaint: (() => void) | null;
   refreshNetworkErrorUI(): Promise<void>;
 }
@@ -57,7 +57,7 @@ function makePlugin(files: Map<string, string>, expired = false) {
   p.syncRibbonIcon = icon;
   p.tokenExpiredFlag = { isExpiredCached: () => expired };
   p.currentQueueDepth = 0;
-  p.networkErrorAt = null;
+  p.syncFailure = null;
   p.networkErrorRepaint = null;
   return { p, icon };
 }
@@ -66,30 +66,30 @@ const at = new Date(2026, 10, 15, 10, 31).getTime();
 
 describe("the sync icon after a sync without a network", () => {
   it("🔑 a mark on disk → the icon is red and the tooltip says why and when; Settings is told to repaint", async () => {
-    const files = new Map([[MARK, JSON.stringify({ message: "Failed to fetch", at })]]);
+    const files = new Map([[MARK, JSON.stringify({ kind: "network", message: "Failed to fetch", at, retryAt: null })]]);
     const { p, icon } = makePlugin(files);
     let repaints = 0;
     p.networkErrorRepaint = () => repaints++;
     await p.refreshNetworkErrorUI();
     expect(icon.classes.has(RED)).toBe(true);
     expect(icon.attrs.get("aria-label")).toBe("Sync failed: no network (10:31). Click to try again");
-    expect(p.networkErrorAt).toBe(at);
+    expect(p.syncFailure).toEqual({ kind: "network", at, retryAt: null });
     expect(repaints).toBe(1);
   });
 
   it("🔑 the mark is gone (a sync got through) → the icon is normal again", async () => {
-    const files = new Map([[MARK, JSON.stringify({ message: "Failed to fetch", at })]]);
+    const files = new Map([[MARK, JSON.stringify({ kind: "network", message: "Failed to fetch", at, retryAt: null })]]);
     const { p, icon } = makePlugin(files);
     await p.refreshNetworkErrorUI();
     files.delete(MARK);
     await p.refreshNetworkErrorUI();
     expect(icon.classes.has(RED)).toBe(false);
     expect(icon.attrs.get("aria-label")).toBe("Sync with GitHub");
-    expect(p.networkErrorAt).toBeNull();
+    expect(p.syncFailure).toBeNull();
   });
 
   it("an expired token outranks it: token red, token tooltip", async () => {
-    const files = new Map([[MARK, JSON.stringify({ message: "Failed to fetch", at })]]);
+    const files = new Map([[MARK, JSON.stringify({ kind: "network", message: "Failed to fetch", at, retryAt: null })]]);
     const { p, icon } = makePlugin(files, true);
     await p.refreshNetworkErrorUI();
     expect(icon.classes.has(TOKEN_RED)).toBe(true);

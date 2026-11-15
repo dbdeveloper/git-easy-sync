@@ -184,31 +184,50 @@ describe("ribbon tooltips — §8 sync / §9 diff", () => {
   });
 });
 
-// Owner, 2026-11-15: a sync that ended without a network turns the sync
+// Owner, 2026-11-15: a sync that could not reach GitHub turns the sync
 // icon red; hovering explains why and when, clicking tries again. The
 // same reason is in Settings → GitHub sync status, also after a restart.
-describe("the sync icon's tooltip and the Settings line for a network failure", () => {
+describe("the sync icon's tooltip and the Settings line when a sync could not reach GitHub", () => {
   const at = new Date(2026, 10, 15, 10, 31, 7).getTime(); // local time
+  const reset = new Date(2026, 10, 15, 11, 15).getTime();
+  const tip = (failure: Parameters<typeof syncRibbonTooltip>[0]["failure"], tokenExpired = false) =>
+    syncRibbonTooltip({ tokenExpired, failure, queueDepth: 3 });
 
-  it("🔑 network failure → reason, local time, what a click does", () => {
-    expect(syncRibbonTooltip({ tokenExpired: false, networkErrorAt: at, queueDepth: 3 })).toBe(
-      "Sync failed: no network (10:31). Click to try again",
+  it("🔑 no network → reason, local time, what a click does", () => {
+    expect(tip({ kind: "network", at, retryAt: null })).toBe("Sync failed: no network (10:31). Click to try again");
+  });
+  it("🔑 other devices syncing → wait a minute", () => {
+    expect(tip({ kind: "busy", at, retryAt: null })).toBe(
+      "Sync failed: other devices kept syncing at the same time (10:31). Try again in a minute",
     );
   });
-
-  it("an expired token outranks it — without a new token the network cannot help", () => {
-    expect(syncRibbonTooltip({ tokenExpired: true, networkErrorAt: at, queueDepth: 0 })).toBe("Token expired");
-  });
-
-  it("neither → the ordinary tooltip with the commit count", () => {
-    expect(syncRibbonTooltip({ tokenExpired: false, networkErrorAt: null, queueDepth: 2 })).toBe(
-      syncTooltip(2),
+  it("🔑 GitHub's request limit → when it resets, or 'later'", () => {
+    expect(tip({ kind: "rate-limit", at, retryAt: reset })).toBe(
+      "Sync failed: GitHub's request limit is used up (10:31). Try again after 11:15",
+    );
+    expect(tip({ kind: "rate-limit", at, retryAt: null })).toBe(
+      "Sync failed: GitHub's request limit is used up (10:31). Try again later",
     );
   });
+  it("an expired token outranks all of them", () => {
+    expect(tip({ kind: "network", at, retryAt: null }, true)).toBe("Token expired");
+  });
+  it("nothing wrong → the ordinary tooltip with the commit count", () => {
+    expect(tip(null)).toBe(syncTooltip(3));
+  });
 
-  it("🔑 the Settings line: full local date and time, and when it goes away", () => {
-    expect(networkErrorCardText(at)).toBe(
+  it("🔑 the Settings line for each reason", () => {
+    expect(networkErrorCardText({ kind: "network", at, retryAt: null })).toBe(
       "Last sync failed: no network (2026-11-15 10:31). It clears with the next successful sync.",
+    );
+    expect(networkErrorCardText({ kind: "busy", at, retryAt: null })).toBe(
+      "Last sync failed: other devices kept syncing at the same time (2026-11-15 10:31). It clears with the next successful sync.",
+    );
+    expect(networkErrorCardText({ kind: "rate-limit", at, retryAt: reset })).toBe(
+      "Last sync failed: GitHub's request limit was used up (2026-11-15 10:31). It resets at 11:15.",
+    );
+    expect(networkErrorCardText({ kind: "rate-limit", at, retryAt: null })).toBe(
+      "Last sync failed: GitHub's request limit was used up (2026-11-15 10:31). Try again later.",
     );
   });
 });

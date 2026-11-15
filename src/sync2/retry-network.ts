@@ -61,10 +61,17 @@ export interface NetworkRetryDeps {
   cancelSignal?: CancelSignal;
 }
 
-// What the mark says: the failure's message and when it happened.
+// What the mark says (owner, 2026-11-15): why the last sync could not
+// reach GitHub — no network, other devices kept syncing at the same time
+// (five refusals in a row), or GitHub's request limit — when it happened,
+// and for the limit when GitHub said to try again (epoch ms, null when it
+// did not say).
+export type SyncFailureKind = "network" | "busy" | "rate-limit";
 export interface NetworkErrorMark {
+  kind: SyncFailureKind;
   message: string;
   at: number;
+  retryAt: number | null;
 }
 
 // The mark as it is on disk, or null when there is none (or it cannot be
@@ -78,7 +85,10 @@ export async function readNetworkErrorMark(
     if (!(await vault.adapter.exists(p))) return null;
     const raw = JSON.parse(await vault.adapter.read(p)) as Partial<NetworkErrorMark>;
     if (typeof raw.message !== "string" || typeof raw.at !== "number") return null;
-    return { message: raw.message, at: raw.at };
+    const kind: SyncFailureKind =
+      raw.kind === "busy" || raw.kind === "rate-limit" ? raw.kind : "network";
+    const retryAt = typeof raw.retryAt === "number" ? raw.retryAt : null;
+    return { kind, message: raw.message, at: raw.at, retryAt };
   } catch {
     return null;
   }
@@ -125,15 +135,14 @@ export default class NetworkRetry {
   }
 }
 
-// Record that a sync ended without a network (owner, 2026-11-15): the
-// mark behind the red sync icon and the Settings line. Written by the
-// manager when a drain ends with a network failure; removed by the next
-// run's first successful request (NetworkRetry).
+// Record why the last sync could not reach GitHub (owner, 2026-11-15):
+// the mark behind the red sync icon and the Settings line. Written by the
+// manager when a drain ends that way; removed by the next run's first
+// successful request (NetworkRetry).
 export async function writeNetworkErrorMark(
   vault: Vault,
   selfPluginId: string,
-  message: string,
-  at: number,
+  mark: NetworkErrorMark,
 ): Promise<void> {
   const p = networkErrorMarkPath(vault, selfPluginId);
   const dir = p.slice(0, p.lastIndexOf("/"));
@@ -144,5 +153,5 @@ export async function writeNetworkErrorMark(
       await vault.adapter.mkdir(acc);
     }
   }
-  await vault.adapter.write(p, JSON.stringify({ message, at }));
+  await vault.adapter.write(p, JSON.stringify(mark));
 }

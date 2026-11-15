@@ -10,7 +10,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import GitHubSyncPlugin from "../src/main";
-import { NetworkError } from "../src/errors";
+import { NetworkError, PushesRacingError, RateLimitError } from "../src/errors";
 import { syncFailedNoticeText } from "../src/sync-progress-model";
 import { recordedNotices, clearRecordedNotices } from "../mock-obsidian";
 import { EMPTY_NOTICE_STATE } from "../src/sync-progress-model";
@@ -42,14 +42,21 @@ describe("syncFailedNoticeText — two texts only (owner, 2026-11-14)", () => {
     );
   });
 
-  // GitHub refusing our pushes five times in a row reaches the plugin as a
-  // NetworkError (Sync2Manager) — to the person it is the network.
-  it("a busy remote (the manager's 'Sync deferred') → \"Sync failed: network error\"", () => {
-    expect(
-      syncFailedNoticeText(
-        new NetworkError("Sync deferred: very intensive pushes from other devices (or a transient GitHub glitch). Try again in a moment."),
-      ),
-    ).toBe("Sync failed: network error");
+  // Owner, 2026-11-15: the two other "try later" causes get their own words.
+  it("other devices syncing at the same time → wait a minute", () => {
+    expect(syncFailedNoticeText(new PushesRacingError("x"))).toBe(
+      "Sync failed: other devices are syncing. Try again in a minute",
+    );
+  });
+
+  it("GitHub's request limit → when to try again, or 'later'", () => {
+    const at = new Date(2026, 10, 15, 11, 15).getTime();
+    expect(syncFailedNoticeText(new RateLimitError("x", undefined, { retryAt: at }))).toBe(
+      "Sync failed: GitHub request limit. Try again after 11:15",
+    );
+    expect(syncFailedNoticeText(new RateLimitError("x"))).toBe(
+      "Sync failed: GitHub request limit. Try again later",
+    );
   });
 
   it.each([

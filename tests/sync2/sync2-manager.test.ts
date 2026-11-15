@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, NetworkError } from "../../src/errors";
+import { AuthError, NetworkError, PushesRacingError, RateLimitError } from "../../src/errors";
 import { readNetworkErrorMark } from "../../src/sync2/retry-network";
 import manifest from "../../manifest.json";
 
@@ -470,12 +470,35 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
   // `.sync_network_error` mark (red sync icon + Settings line). The
   // manager writes it, for a network-error status AND for a NetworkError
   // that left the drain as an exception.
-  it("🔑 a drain that ends with network-error writes the network mark; the pop-up error is a NetworkError", async () => {
+  it("🔑 a drain that ends with network-error writes the mark (kind network); the pop-up error is a NetworkError", async () => {
     deps.drainFn = async () => okResult({ status: "network-error", networkErrorMessage: "Load failed" });
     const err = await manager.resumeQueue().catch((e) => e);
     expect(err).toBeInstanceOf(NetworkError);
     const mark = await readNetworkErrorMark(vault as never, PLUGIN_ID);
+    expect(mark?.kind).toBe("network");
     expect(mark?.message).toBe("Load failed");
+  });
+
+  it("🔑 five refusals → mark kind busy; the error is a PushesRacingError", async () => {
+    deps.drainFn = async () => okResult({ status: "too-many-concurrent-pushes" });
+    const err = await manager.resumeQueue().catch((e) => e);
+    expect(err).toBeInstanceOf(PushesRacingError);
+    expect((await readNetworkErrorMark(vault as never, PLUGIN_ID))?.kind).toBe("busy");
+  });
+
+  it("🔑 GitHub's request limit → mark kind rate-limit with the retry time; the error is a RateLimitError, NOT token-expired", async () => {
+    let tokenLatched = false;
+    deps.onTokenExpired = () => {
+      tokenLatched = true;
+    };
+    deps.drainFn = async () => okResult({ status: "rate-limited", rateLimitRetryAt: 1_800_000_000_000 });
+    const err = await manager.resumeQueue().catch((e) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAt).toBe(1_800_000_000_000);
+    const mark = await readNetworkErrorMark(vault as never, PLUGIN_ID);
+    expect(mark?.kind).toBe("rate-limit");
+    expect(mark?.retryAt).toBe(1_800_000_000_000);
+    expect(tokenLatched).toBe(false);
   });
 
   it("a NetworkError thrown out of the drain writes the mark too", async () => {
@@ -1994,10 +2017,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(manager.getDrainStatus().state).toBe("idle");
   });
 
-  // Owner, 2026-11-14: GitHub not taking our pushes IS a network error to
-  // the person — the pop-up says "Sync failed: network error"; the full
-  // "Sync deferred: …" sentence is what Settings shows (the message).
-  it("too-many-concurrent-pushes surfaces as a NetworkError carrying the full reason", async () => {
+  // Owner, 2026-11-15 (replaces 2026-11-14's "it is the network"): other
+  // devices syncing at the same time has its own words — wait a minute.
+  it("too-many-concurrent-pushes surfaces as a PushesRacingError carrying the reason", async () => {
     drainResult = {
       ...okResult(),
       status: "too-many-concurrent-pushes" as DrainOutcome,
@@ -2006,8 +2028,8 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       () => null,
       (e: unknown) => e,
     );
-    expect(err).toBeInstanceOf(NetworkError);
-    expect((err as Error).message).toMatch(/^Sync deferred: .*intensive/i);
+    expect(err).toBeInstanceOf(PushesRacingError);
+    expect((err as Error).message).toMatch(/^Sync deferred: other devices kept syncing/i);
   });
 
   it("cancelDrain flips status to 'cancelling' while running and is a no-op when idle", async () => {

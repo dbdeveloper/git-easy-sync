@@ -196,6 +196,11 @@ export class RateLimitError extends GithubAPIError {
   }
 }
 
+// Other devices kept moving main while this one tried to push: the
+// drain gave up after five refusals in a row (owner, 2026-11-15). Not a
+// network failure and not a fault — "try again in a minute".
+export class PushesRacingError extends SyncError {}
+
 // ── platform-level ────────────────────────────────────────────────
 
 // Failure from the host platform's filesystem / WebView, not from

@@ -25,7 +25,7 @@ import {
   DiscoveryResult,
   DELETED_SHA_HASH,
 } from "../../src/sync2/discovery";
-import { NetworkError, ValidationError } from "../../src/errors";
+import { NetworkError, RateLimitError, ValidationError } from "../../src/errors";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { setMockApiVersion } from "../../mock-obsidian";
 import {
@@ -2309,6 +2309,21 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     );
     expect(r.status).toBe("network-error");
     expect(r.networkErrorMessage).toBe("Load failed");
+    expect(batches[0].removed).toBe(false);
+  });
+
+  it("GitHub's request limit on the head read → rate-limited with the retry time, never token-expired", async () => {
+    // Owner, 2026-11-15: a spent limit is "wait, then sync again", not a
+    // token problem; the batch stays for that later sync.
+    await setupAligned();
+    await stageBatch({ "note.md": "C1\n" });
+    const client = world.makeClient();
+    client.getGuardedHead = async () => {
+      throw new RateLimitError("limit", undefined, { status: 403, retryAt: 1_800_000_000_000 });
+    };
+    const r = await drainOnce(makeDeps({ client }));
+    expect(r.status).toBe("rate-limited");
+    expect(r.rateLimitRetryAt).toBe(1_800_000_000_000);
     expect(batches[0].removed).toBe(false);
   });
 

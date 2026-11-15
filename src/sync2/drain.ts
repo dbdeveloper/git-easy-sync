@@ -83,7 +83,7 @@ import {
   readSiblingFileFromVault,
   saveConflictSiblingFile,
 } from "./conflict-siblings";
-import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError } from "../errors";
+import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError, RateLimitError } from "../errors";
 import NetworkRetry from "./retry-network";
 import SyncStore from "./sync-store";
 import {
@@ -424,7 +424,10 @@ export type DrainStatus =
   | "too-many-concurrent-pushes"
   // 3 straight 422s on the DEVICE-OWNED conflict branch — "абсолютно
   // неможливо", so when it happens it is a real anomaly to surface.
-  | "conflict-push-failed";
+  | "conflict-push-failed"
+  // GitHub's request limit is used up (owner, 2026-11-15): wait, then
+  // sync again — see rateLimitRetryAt.
+  | "rate-limited";
 
 export interface DrainResult {
   status: DrainStatus;
@@ -484,6 +487,9 @@ export interface DrainResult {
   // Set when status === "network-error": what the failed request said.
   // The manager writes it into the `.sync_network_error` mark.
   networkErrorMessage?: string;
+  // Set when status === "rate-limited": when GitHub said to try again
+  // (epoch ms), null when it did not say.
+  rateLimitRetryAt?: number | null;
 }
 
 const ERROR_422_CAP = 5;
@@ -3362,6 +3368,11 @@ function statusFromError(
     // the status + the 401/403 class (§35 invalid-vs-scope).
     const r = result("token-expired");
     r.authErrorStatus = error.status === 403 ? 403 : 401;
+    return r;
+  }
+  if (error instanceof RateLimitError) {
+    const r = result("rate-limited");
+    r.rateLimitRetryAt = error.retryAt;
     return r;
   }
   if (error instanceof NetworkError) {

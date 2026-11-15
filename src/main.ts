@@ -106,6 +106,7 @@ import {
   type MenuActionKey,
 } from "./status-bar-model";
 import { readNetworkErrorMark } from "./sync2/retry-network";
+import type { SyncFailure } from "./status-bar-model";
 import {
   progressNoticeText,
   syncSummaryText,
@@ -495,11 +496,12 @@ export default class GitHubSyncPlugin extends Plugin {
   // UI elements that come and go with toggle settings.
   statusBarItem: HTMLElement | null = null;
   syncRibbonIcon: HTMLElement | null = null;
-  // When the last sync ended without a network: the time in the
-  // `.sync_network_error` mark, null when there is none (owner,
-  // 2026-11-15). Turns the sync icon red and is shown in Settings; read
-  // from disk at start and after every drain, so it survives a restart.
-  networkErrorAt: number | null = null;
+  // Why the last sync could not reach GitHub (no network, other devices
+  // syncing, GitHub's request limit) — the `.sync_network_error` mark,
+  // null when there is none (owner, 2026-11-15). Turns the sync icon red
+  // and is shown in Settings; read from disk at start and after every
+  // drain, so it survives a restart.
+  syncFailure: SyncFailure | null = null;
   // Settings → GitHub sync status repaints itself when the mark changes.
   networkErrorRepaint: (() => void) | null = null;
   // E2 (TODO §6): the conflict count is folded into the single "GitHub"
@@ -3003,13 +3005,13 @@ export default class GitHubSyncPlugin extends Plugin {
     icon.toggleClass("git-easy-sync-ribbon-token-expired", expired);
     icon.toggleClass(
       "git-easy-sync-ribbon-network-error",
-      !expired && this.networkErrorAt !== null,
+      !expired && this.syncFailure !== null,
     );
     setTooltip(
       icon,
       syncRibbonTooltip({
         tokenExpired: expired,
-        networkErrorAt: this.networkErrorAt,
+        failure: this.syncFailure,
         queueDepth: this.currentQueueDepth,
       }),
     );
@@ -3019,7 +3021,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // it: the sync icon and, if open, the Settings card.
   async refreshNetworkErrorUI(): Promise<void> {
     const mark = await readNetworkErrorMark(this.app.vault, manifest.id);
-    this.networkErrorAt = mark?.at ?? null;
+    this.syncFailure = mark === null ? null : { kind: mark.kind, at: mark.at, retryAt: mark.retryAt };
     this.refreshSyncRibbonTokenExpired();
     this.networkErrorRepaint?.();
   }
@@ -3048,7 +3050,7 @@ export default class GitHubSyncPlugin extends Plugin {
         this.syncRibbonIcon,
         syncRibbonTooltip({
           tokenExpired: expired,
-          networkErrorAt: this.networkErrorAt,
+          failure: this.syncFailure,
           queueDepth: depth,
         }),
       );

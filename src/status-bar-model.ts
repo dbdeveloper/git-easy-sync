@@ -167,7 +167,7 @@ export function syncTooltip(queueDepth: number): string {
 }
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
-const localHm = (ms: number): string => {
+export const localHm = (ms: number): string => {
   const d = new Date(ms);
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
 };
@@ -176,28 +176,53 @@ const localYmd = (ms: number): string => {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 };
 
+// Why the last sync could not reach GitHub — the `.sync_network_error`
+// mark (src/sync2/retry-network.ts), null when there is none.
+export interface SyncFailure {
+  kind: "network" | "busy" | "rate-limit";
+  at: number;
+  retryAt: number | null;
+}
+
 // The sync ribbon icon's tooltip (owner, 2026-11-15). While the icon is
 // red it says why: an expired token first (nothing helps until a new one
-// is set), then a sync that ended without a network — with the time it
-// happened and what a click does. Otherwise the ordinary tooltip.
-// `networkErrorAt` is the time in the `.sync_network_error` mark, null
-// when there is no mark.
+// is set), then why the last sync could not reach GitHub, when, and what
+// to do. Otherwise the ordinary tooltip.
 export function syncRibbonTooltip(s: {
   tokenExpired: boolean;
-  networkErrorAt: number | null;
+  failure: SyncFailure | null;
   queueDepth: number;
 }): string {
   if (s.tokenExpired) return "Token expired";
-  if (s.networkErrorAt !== null) {
-    return `Sync failed: no network (${localHm(s.networkErrorAt)}). Click to try again`;
+  const f = s.failure;
+  if (f === null) return syncTooltip(s.queueDepth);
+  const when = localHm(f.at);
+  switch (f.kind) {
+    case "network":
+      return `Sync failed: no network (${when}). Click to try again`;
+    case "busy":
+      return `Sync failed: other devices kept syncing at the same time (${when}). Try again in a minute`;
+    case "rate-limit":
+      return `Sync failed: GitHub's request limit is used up (${when}). Try again ${
+        f.retryAt !== null ? `after ${localHm(f.retryAt)}` : "later"
+      }`;
   }
-  return syncTooltip(s.queueDepth);
 }
 
 // Settings → GitHub sync status, while the mark is there and nothing newer
 // is known in memory — also after a restart (owner, 2026-11-11/15).
-export function networkErrorCardText(at: number): string {
-  return `Last sync failed: no network (${localYmd(at)} ${localHm(at)}). It clears with the next successful sync.`;
+export function networkErrorCardText(f: SyncFailure): string {
+  const when = `${localYmd(f.at)} ${localHm(f.at)}`;
+  switch (f.kind) {
+    case "network":
+      return `Last sync failed: no network (${when}). It clears with the next successful sync.`;
+    case "busy":
+      return `Last sync failed: other devices kept syncing at the same time (${when}). It clears with the next successful sync.`;
+    case "rate-limit":
+      return `Last sync failed: GitHub's request limit was used up (${when}). ${
+        f.retryAt !== null ? `It resets at ${localHm(f.retryAt)}.` : "Try again later."
+      }`;
+  }
 }
 
 // §9 — the diff ribbon tooltip surfaces the open-conflict count, reusing the §7

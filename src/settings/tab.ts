@@ -1233,10 +1233,10 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
         errorLine.setText(
           `⚠ Last error (${ago}s ago): ${status.lastError.message}`,
         );
-      } else if (this.plugin.networkErrorAt !== null) {
-        // The last sync ended without a network, and nothing newer is in
+      } else if (this.plugin.syncFailure !== null) {
+        // The last sync could not reach GitHub, and nothing newer is in
         // memory — after a restart above all (owner, 2026-11-11/15).
-        errorLine.setText(`⚠ ${networkErrorCardText(this.plugin.networkErrorAt)}`);
+        errorLine.setText(`⚠ ${networkErrorCardText(this.plugin.syncFailure)}`);
       } else {
         errorLine.setText("");
       }
