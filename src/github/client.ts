@@ -64,7 +64,7 @@ export type BlobFile = {
 // base GithubAPIError for codes outside the mapped set. Existing
 // catch sites that duck-type on `err.status` keep working
 // unchanged; new catch sites use `err instanceof NotFoundError` etc.
-import { BlobTooLargeError, makeGithubAPIError, NetworkError, SyncError } from "src/errors";
+import { BlobTooLargeError, makeGithubAPIError, NetworkError, RateLimitError, SyncError } from "src/errors";
 import type WorkerClient from "src/worker/worker-client";
 
 // The ONE place a failed request is classified (owner, 2026-11-15). A
@@ -129,6 +129,29 @@ export function httpLogLevel(status: number, headers?: Record<string, string>): 
   }
   if (status === 401 || status >= 500) return "error";
   return "warn";
+}
+
+// GitHub's request limit, read from the answer (owner, 2026-11-15). A 429
+// is always the limit; a 403 is the limit only when its headers say so
+// (x-ratelimit-remaining: 0, or a retry-after) — otherwise it is the
+// token's problem. Returns null when it is not the limit, else when GitHub
+// says to try again (epoch ms; null when it did not say).
+export function rateLimitRetryAt(
+  status: number,
+  headers: Record<string, string> | undefined,
+  nowMs: number,
+): { retryAt: number | null } | null {
+  if (status !== 403 && status !== 429) return null;
+  const h = (name: string) =>
+    Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === name)?.[1];
+  const retryAfter = Number(h("retry-after"));
+  const spent = h("x-ratelimit-remaining") === "0";
+  const resetS = Number(h("x-ratelimit-reset"));
+  if (h("retry-after") !== undefined && Number.isFinite(retryAfter)) {
+    return { retryAt: nowMs + retryAfter * 1000 };
+  }
+  if (spent) return { retryAt: Number.isFinite(resetS) && resetS > 0 ? resetS * 1000 : null };
+  return status === 429 ? { retryAt: null } : null;
 }
 
 // GitHub's 422 for a blob over its ceiling (measured 40 MiB, 2026-10-11).
@@ -236,6 +259,7 @@ export default class GithubClient {
         answers.includes(wr.status) ? "info" : httpLogLevel(wr.status, wr.headers),
         `HTTP ${method} ${label} duration=${dt}ms status=${wr.status} reqKB=${(reqBytes / 1024).toFixed(1)} respKB=${(wr.text.length / 1024).toFixed(1)}`,
       );
+      this.throwIfRateLimited(wr.status, wr.headers, method, label);
       // Shape the worker response to match requestUrl's
       // RequestUrlResponse — the rest of GithubClient reads
       // status / json / text without caring whether it came
@@ -262,7 +286,29 @@ export default class GithubClient {
       answers.includes(res.status) ? "info" : httpLogLevel(res.status, res.headers),
       `HTTP ${method} ${label} duration=${dt}ms status=${res.status} reqKB=${(reqBytes / 1024).toFixed(1)} respKB=${(respBytes / 1024).toFixed(1)}`,
     );
+    this.throwIfRateLimited(res.status, res.headers, method, label);
     return res;
+  }
+
+  // The limit is told apart HERE, for every request, before any caller
+  // reads the status (owner, 2026-11-15): as a 403 it would become an
+  // AuthError and latch "token expired"; as a 429 the retry loop would
+  // hammer GitHub for half a minute with no chance of success. A
+  // RateLimitError is not retried (retryUntil retries only network errors
+  // and retriable statuses of answers it gets back).
+  private throwIfRateLimited(
+    status: number,
+    headers: Record<string, string> | undefined,
+    method: string,
+    label: string,
+  ): void {
+    const limit = rateLimitRetryAt(status, headers, Date.now());
+    if (limit === null) return;
+    throw new RateLimitError(
+      `GitHub request limit reached (${method} ${label}, status ${status})`,
+      undefined,
+      { status: status as 403 | 429, retryAt: limit.retryAt },
+    );
   }
 
   private logHttp(level: HttpLogLevel, line: string): void {

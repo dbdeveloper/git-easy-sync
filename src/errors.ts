@@ -178,9 +178,18 @@ export class AuthError extends GithubAPIError {
 // backoff. The retryUntil predicate already handles 429 via
 // isRetriableStatus; the typed class just gives catch sites a way
 // to identify it for UI feedback ("waiting for rate-limit reset…").
+// GitHub's limit is used up (owner, 2026-11-15): a 429, or a 403 whose
+// headers say the limit is spent — NOT a token problem. `retryAt` is when
+// GitHub says to try again (epoch ms), null when it did not say.
 export class RateLimitError extends GithubAPIError {
-  constructor(message: string, body?: unknown, opts?: { cause?: unknown }) {
-    super(message, 429, body, opts);
+  readonly retryAt: number | null;
+  constructor(
+    message: string,
+    body?: unknown,
+    opts?: { cause?: unknown; status?: 403 | 429; retryAt?: number | null },
+  ) {
+    super(message, opts?.status ?? 429, body, opts);
+    this.retryAt = opts?.retryAt ?? null;
   }
   get retriable(): boolean {
     return true;

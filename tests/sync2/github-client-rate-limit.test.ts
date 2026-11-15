@@ -1,0 +1,97 @@
+// Authored and tested by Claude Code under the attentive guidance of
+// Vladyslav Kozlovskyy <dbdevelop@gmail.com>, 2026.
+// AGPL-3.0 — see LICENSE.
+
+// Owner, 2026-11-15: when GitHub's request limit is used up, the person
+// must hear "wait, try later" — not "your token expired". GitHub answers a
+// used-up limit with 403 (or 429) and says so in its headers:
+// x-ratelimit-remaining: 0 with x-ratelimit-reset (epoch seconds), or
+// retry-after (seconds). The client used to turn every 403 into an
+// AuthError, which latched "token expired". Now it recognises the limit
+// at its boundary, as a RateLimitError carrying when to try again, and
+// does not hammer GitHub with retries that cannot succeed.
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import * as crypto from "crypto";
+import GithubClient from "../../src/github/client";
+import Logger from "../../src/logger";
+import { DEFAULT_SETTINGS } from "../../src/settings/settings";
+import { AuthError, RateLimitError } from "../../src/errors";
+import { Vault, installRequestFaultInjector, type FakeResponse } from "../../mock-obsidian";
+
+function makeClient() {
+  const root = path.join(os.tmpdir(), `rate-${crypto.randomBytes(4).toString("hex")}`);
+  fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+  const vault = new Vault(root);
+  const settings = { ...DEFAULT_SETTINGS, githubToken: "t", githubOwner: "o", githubRepo: "r", githubBranch: "main" };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const logger = new Logger(vault as any, "git-easy-sync", false);
+  for (const level of ["info", "warn", "error"] as const) {
+    vi.spyOn(logger, level).mockImplementation(async () => {});
+  }
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const client = new GithubClient(settings, logger as any);
+  return { client, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+}
+
+describe("GithubClient — GitHub's request limit is not an expired token", () => {
+  let cleanup = () => {};
+  let calls = 0;
+  const answer = (r: FakeResponse) => {
+    calls = 0;
+    installRequestFaultInjector({
+      intercept: () => {
+        calls++;
+        return r;
+      },
+    });
+  };
+  afterEach(() => {
+    installRequestFaultInjector(null);
+    cleanup();
+  });
+
+  it("🔑 403 + x-ratelimit-remaining: 0 → RateLimitError with the reset time; asked ONCE (no pointless retries)", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    answer({ status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1800000000" }, body: "{}" });
+    const err = await f.client.getBranchHeadSha({ retry: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect(err).not.toBeInstanceOf(AuthError);
+    expect((err as RateLimitError).retryAt).toBe(1_800_000_000_000);
+    expect(calls).toBe(1);
+  });
+
+  it("🔑 429 + retry-after → RateLimitError, retry time = now + the seconds", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    const before = Date.now();
+    answer({ status: 429, headers: { "Retry-After": "60" }, body: "{}" });
+    const err = await f.client.getBranchHeadSha({ retry: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    const at = (err as RateLimitError).retryAt!;
+    expect(at).toBeGreaterThanOrEqual(before + 60_000);
+    expect(at).toBeLessThanOrEqual(Date.now() + 60_000);
+    expect(calls).toBe(1);
+  });
+
+  it("429 with no hint → RateLimitError, retry time unknown", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    answer({ status: 429, body: "{}" });
+    const err = await f.client.getBranchHeadSha({ retry: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAt).toBeNull();
+  });
+
+  it("a plain 403 (no limit headers) is still the token's problem", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    answer({ status: 403, headers: { "x-ratelimit-remaining": "4999" }, body: "{}" });
+    const err = await f.client.getBranchHeadSha({ retry: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(AuthError);
+  });
+});
