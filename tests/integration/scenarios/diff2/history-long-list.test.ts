@@ -8,7 +8,7 @@ import {
   requireEnv,
   uniqueBranchName,
 } from "../../helpers";
-import { createSync2Client, Sync2TestClient } from "../sync2/helpers";
+import { createSync2Client, intSyncMode, Sync2TestClient } from "../sync2/helpers";
 import { HistoryList } from "../../../../src/diff2/history-list";
 import { HistoryCache } from "../../../../src/diff2/history-cache";
 import type { HistoryCommitSource } from "../../../../src/diff2/history-versions";
@@ -32,12 +32,16 @@ import manifest from "../../../../manifest.json";
 // previous PUT's blob SHA is the next one's `sha`), strictly one after
 // another, paced under GitHub's limit for content-creating requests
 // (80 a minute). ~252 commits ≈ 5 minutes.
+//
+// Skipped in the split run (owner, 2026-11-15: "так, пропускай у split"):
+// it never syncs, so the second shape would only repeat it — and spend
+// another ~250 of GitHub's ~500 content-creating requests an hour.
 
 const PATH = "History/long.md";
 const GH = "https://api.github.com";
 const PACE_MS = 1000;
 
-describe.skipIf(!integrationEnabled())("diff2 — History of a file with a long history", () => {
+describe.skipIf(!integrationEnabled() || intSyncMode() === "split")("diff2 — History of a file with a long history", () => {
   let client: Sync2TestClient | undefined;
   let branch: string;
   let blobSha: string | null = null;
