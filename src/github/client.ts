@@ -64,8 +64,24 @@ export type BlobFile = {
 // base GithubAPIError for codes outside the mapped set. Existing
 // catch sites that duck-type on `err.status` keep working
 // unchanged; new catch sites use `err instanceof NotFoundError` etc.
-import { BlobTooLargeError, makeGithubAPIError } from "src/errors";
+import { BlobTooLargeError, makeGithubAPIError, NetworkError, SyncError } from "src/errors";
 import type WorkerClient from "src/worker/worker-client";
+
+// The ONE place a failed request is classified (owner, 2026-11-15). A
+// request that produced no HTTP answer — the connection dropped, DNS
+// failed, the request timed out — arrives here as whatever the platform
+// threw: the network worker passes on only the message text ("Failed to
+// fetch" in Chromium, "Load failed" in WebKit/iOS), Obsidian's
+// requestUrl its own error. Everything above this client — its retries,
+// the drain's network handling, the "Sync failed: network error" pop-up,
+// the Settings mark — knows a network failure by its TYPE, so it is made
+// a NetworkError here, the original kept as its cause. Our own typed
+// errors (Cancel above all) pass through unchanged.
+function asTransportError(err: unknown): unknown {
+  if (err instanceof SyncError) return err;
+  const message = err instanceof Error ? err.message : String(err);
+  return new NetworkError(message, { cause: err });
+}
 
 // Case-insensitive response-header lookup. The two transports
 // disagree on key casing (Obsidian's requestUrl lowercases; the
@@ -213,7 +229,7 @@ export default class GithubClient {
         });
       } catch (err) {
         this.logHttpFailure(method, label, Date.now() - t0, err);
-        throw err;
+        throw asTransportError(err);
       }
       const dt = Date.now() - t0;
       this.logHttp(
@@ -238,7 +254,7 @@ export default class GithubClient {
       res = await requestUrl(opts);
     } catch (err) {
       this.logHttpFailure(method, label, Date.now() - t0, err);
-      throw err;
+      throw asTransportError(err);
     }
     const dt = Date.now() - t0;
     const respBytes = res.arrayBuffer?.byteLength ?? 0;

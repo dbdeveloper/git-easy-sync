@@ -3,7 +3,7 @@
 // AGPL-3.0 — see LICENSE.
 
 import { CancelSignal } from "./cancel-signal";
-import { CancelledError } from "./errors";
+import { CancelledError, NetworkError } from "./errors";
 import { base64ToArrayBuffer } from "obsidian";
 
 // Dump everything reachable about a caught value into a plain object.
@@ -217,6 +217,10 @@ export function isRefUpdateRetriableStatus(status: number): boolean {
  */
 export function isRetriableError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
+  // The GitHub client classifies every request without an HTTP answer as
+  // a NetworkError (client.ts, asTransportError) — known by TYPE, so a
+  // platform's own wording ("Load failed" on iOS) needs no list below.
+  if (err instanceof NetworkError) return true;
   let cur: unknown = err;
   for (let depth = 0; depth < 5 && cur && typeof cur === "object"; depth++) {
     const r = cur as {
