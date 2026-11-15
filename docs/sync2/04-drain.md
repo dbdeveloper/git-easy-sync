@@ -554,7 +554,9 @@ If GitHub refuses with 422, §4.8 applies.
   `Init at …`, dated and signed by GitHub), and the rest of the batch follows as an
   ordinary commit.
 - **Entries left out of a batch.** A few entries are left out while the rest of the
-  batch is sent: a file of 40 MB or more, an entry whose content is gone from both
+  batch is sent — among them a file whose merge needs a version GitHub cannot
+  deliver: it leaves the tracked files (no baseline is written for it), its edit
+  stays in the vault, and it is asked about again (§4.5). The others: a file of 40 MB or more, an entry whose content is gone from both
   the sync store and the vault, and a plugin file whose update is held back
   (chapter 7). The batch then leaves the queue without them; whether such a file is
   sent later depends on the reason (chapters 3 and 7).
@@ -1029,25 +1031,19 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 1 and 3–4 were
-read in the code; items 2 and 5 are suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Items 2 and 3 were
+read in the code; items 1 and 4 are suspected from reading and not yet reproduced by
 a test.
 
-1. **Errors inside a merge in phase 3.** In phase 3, an error from the decision rule
-   other than Cancel leaves the drain as an exception, not as a result. A network
-   failure still reaches the person correctly (the pop-up and the red icon of §4.12),
-   but a token failure does not mark the token as expired, and a missing version ends
-   the whole drain instead of skipping the file (phase 5 handles both as §4.11
-   describes).
-2. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
+1. **Conflicts found in a refused attempt.** The conflict ledger is kept in memory
    across a 422 restart (§4.8). A conflict decided in the refused attempt therefore
    survives the restart, its file is treated as already in conflict, and its local
    version is not sent to the conflict branch in the redone batch.
-3. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
+2. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
    as received in the sync summary.
-4. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+3. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-5. **A force push whose old commit GitHub still has.** Discovery switches to the full
+4. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
