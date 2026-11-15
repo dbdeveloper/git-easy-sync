@@ -302,7 +302,9 @@ export class DiffHistoryView extends ItemView {
       return;
     }
     container.createEl("div", { text: "Loading…", cls: "diff2-history-loading" });
-    this.firstPaint = true;
+    // A quiet render (after a Sync) builds the list without taking the
+    // focus from the note the user is typing in.
+    this.firstPaint = !quiet;
     const list: HistoryList = new HistoryList({
       path,
       queue,
@@ -356,25 +358,29 @@ export class DiffHistoryView extends ItemView {
     if (problem) {
       container.createEl("div", { text: historyProblemText(problem), cls: "diff2-history-error" });
     }
+    // Keyboard-driven list: the container owns focus; rows carry a persistent selection bar.
+    // An EMPTY list is focusable too, so Ctrl/Cmd+R reads it again (a tab
+    // opened offline with no local versions).
+    const list = container.createEl("div", { cls: "diff2-history-list" });
+    list.tabIndex = 0; // focusable → arrows / Home / End / PgUp / PgDn / Enter / Ctrl+R
+    list.addEventListener("keydown", (e) => this.onKeyDown(e, path));
+    this.listEl = list;
+    this.rows = [];
+    this.versions = versions;
     if (versions.length === 0) {
-      container.createEl("div", {
+      list.createEl("div", {
         text: problem?.kind === "local-only" ? "No local history for this file." : "No history for this file.",
         cls: "diff2-history-empty",
       });
+      if (takeFocus) list.focus({ preventScroll: true });
       return;
     }
-    // Keyboard-driven list: the container owns focus; rows carry a persistent selection bar.
-    this.versions = versions;
     const restored = this.selectedKey
       ? versions.findIndex((v) => versionKey(v) === this.selectedKey)
       : -1;
     this.selectedIndex = restored >= 0 ? restored : 0;
     this.selectedKey = versionKey(versions[this.selectedIndex]);
 
-    const list = container.createEl("div", { cls: "diff2-history-list" });
-    list.tabIndex = 0; // focusable → arrows / Home / End / PgUp / PgDn / Enter
-    this.listEl = list;
-    this.rows = [];
     versions.forEach((v, i) => {
       const row = list.createEl("div", { cls: "diff2-history-row" });
       row.dataset.local = String(v.local);
@@ -402,7 +408,6 @@ export class DiffHistoryView extends ItemView {
       this.rows.push(row);
     });
     this.applySelection();
-    list.addEventListener("keydown", (e) => this.onKeyDown(e, path));
     // Focus the list so the arrows work the instant the tab is shown / returned to.
     if (takeFocus) list.focus({ preventScroll: true });
   }
