@@ -25,7 +25,7 @@ import {
   DiscoveryResult,
   DELETED_SHA_HASH,
 } from "../../src/sync2/discovery";
-import { NetworkError, RateLimitError, ValidationError } from "../../src/errors";
+import { AuthError, NetworkError, RateLimitError, ValidationError } from "../../src/errors";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { setMockApiVersion } from "../../mock-obsidian";
 import {
@@ -1741,6 +1741,90 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(vaultFiles.files.get("note.md")!.content).toBe(
       "LOCAL\ntwo\nREMOTE\n",
     );
+  });
+
+  // Chapter-4 gap (owner, 2026-11-15): an error inside the merge in the
+  // BATCH loop left the drain as an exception. Now it ends the way the
+  // same error ends anywhere else: a token / network / limit failure
+  // becomes the drain's status (the token latches, the icon turns red);
+  // a version GitHub cannot deliver skips that one file — the rest of the
+  // batch is sent, the file leaves tracking (no false baseline that would
+  // later push the stale copy over the remote) and is asked about again.
+  describe("an error inside the merge in the batch loop", () => {
+    const twoSided = async () => {
+      await setupAligned();
+      await world.commitFiles({ "note.md": "one\ntwo\nREMOTE\n" });
+      await stageBatch({ "note.md": "LOCAL\ntwo\nthree\n", "other.md": "other\n" });
+      vaultFiles.files.set("note.md", { content: "LOCAL\ntwo\nthree\n", mtime: 100 });
+      vaultFiles.files.set("other.md", { content: "other\n", mtime: 100 });
+      const client = world.makeClient();
+      const remoteSha = await sha("one\ntwo\nREMOTE\n");
+      return { client, remoteSha };
+    };
+
+    it("🔑 a token failure → status token-expired (401), not an exception", async () => {
+      const { client, remoteSha } = await twoSided();
+      const orig = client.getBlobFromRepo.bind(client);
+      client.getBlobFromRepo = async (s) => {
+        if (s === remoteSha) throw new AuthError("Bad credentials", 401);
+        return orig(s);
+      };
+      const r = await drainOnce(makeDeps({ client }));
+      expect(r.status).toBe("token-expired");
+      expect(r.authErrorStatus).toBe(401);
+      expect(batches[0].removed).toBe(false);
+    });
+
+    it("🔑 a network failure → status network-error with its message", async () => {
+      const { client, remoteSha } = await twoSided();
+      const orig = client.getBlobFromRepo.bind(client);
+      client.getBlobFromRepo = async (s) => {
+        if (s === remoteSha) throw new NetworkError("Load failed");
+        return orig(s);
+      };
+      const r = await drainOnce(makeDeps({ client }));
+      expect(r.status).toBe("network-error");
+      expect(r.networkErrorMessage).toBe("Load failed");
+      expect(batches[0].removed).toBe(false);
+    });
+
+    it("GitHub's request limit inside the Vault-step merge stops the drain (rate-limited), never a per-file skip", async () => {
+      // An uncommitted local edit meets a remote one in the Vault-step.
+      await setupAligned();
+      await world.commitFiles({ "note.md": "one\ntwo\nREMOTE\n" });
+      vaultFiles.files.set("note.md", { content: "LOCAL\ntwo\nthree\n", mtime: 100 });
+      const client = world.makeClient();
+      const remoteSha = await sha("one\ntwo\nREMOTE\n");
+      const orig = client.getBlobFromRepo.bind(client);
+      client.getBlobFromRepo = async (s) => {
+        if (s === remoteSha) throw new RateLimitError("limit", undefined, { status: 403, retryAt: 1_800_000_000_000 });
+        return orig(s);
+      };
+      const r = await drainOnce(makeDeps({ client }));
+      expect(r.status).toBe("rate-limited");
+      expect(r.vaultStepErrors).toEqual([]);
+    });
+
+    it("🔑 a version GitHub cannot deliver → that file is skipped, the rest of the batch is sent", async () => {
+      const { client, remoteSha } = await twoSided();
+      const orig = client.getBlobFromRepo.bind(client);
+      client.getBlobFromRepo = async (s) => (s === remoteSha ? null : orig(s));
+      const r = await drainOnce(makeDeps({ client }));
+      expect(r.status).toBe("ok");
+      // The rest of the batch went out.
+      expect(dec(world.headFiles().get("other.md")!.bytes)).toBe("other\n");
+      // The other device's version is untouched, the local edit stays in the vault.
+      expect(dec(world.headFiles().get("note.md")!.bytes)).toBe("one\ntwo\nREMOTE\n");
+      expect(vaultFiles.files.get("note.md")!.content).toBe("LOCAL\ntwo\nthree\n");
+      // No false baseline: still the old agreed version, so the next
+      // Commit records the edit again and the next drain merges it.
+      expect(baselines.get("note.md")!.baselineSha).toBe(await sha(V0));
+      // Reported ONCE — the file left tracking, so the Vault-step does not
+      // try the same missing version a second time — and asked about again.
+      expect(r.vaultStepErrors.filter((e) => e.path === "note.md")).toHaveLength(1);
+      const pluginDir = `.obsidian/plugins/${PLUGIN_ID}`;
+      expect((await readRecheckPaths(vault.adapter as never, pluginDir, pluginDir)).paths).toContain("note.md");
+    });
   });
 
   it("B.8: vault edited DURING the drain (differs from base) + remote change → vault-step diff3 merges into the vault", async () => {

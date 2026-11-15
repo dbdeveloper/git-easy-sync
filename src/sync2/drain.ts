@@ -83,7 +83,7 @@ import {
   readSiblingFileFromVault,
   saveConflictSiblingFile,
 } from "./conflict-siblings";
-import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError, RateLimitError } from "../errors";
+import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError, RateLimitError, RemoteFileNotInRepoError, LocalFileNotFoundError } from "../errors";
 import NetworkRetry from "./retry-network";
 import SyncStore from "./sync-store";
 import {
@@ -1949,10 +1949,37 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       try {
         verdict = await _diff3(diff3Deps, tracked, local, headHash);
       } catch (e) {
-        // "Cancel sync" stopped the merge (field 2026-10-30): the ordinary
-        // cancelled exit. Anything else propagates loudly, as before.
-        if (e instanceof CancelledError) return statusFromError(e, result);
-        throw e;
+        // Owner, 2026-11-15 (chapter-4 gap): the merge's errors end here
+        // the way they end everywhere else. Cancel, a token failure, the
+        // network or GitHub's request limit → the drain's STATUS (the
+        // token latches, the sync icon turns red); before, all but Cancel
+        // left the drain as an exception.
+        if (
+          e instanceof CancelledError ||
+          e instanceof AuthError ||
+          e instanceof NetworkError ||
+          e instanceof RateLimitError
+        ) {
+          return statusFromError(e, result);
+        }
+        // A version that cannot be had (GitHub does not deliver it, or
+        // our own copy is gone): skip THIS file, send the rest of the
+        // batch — as the Vault-step does. Out of tracking, so the
+        // epilogue writes no baseline claiming a version the vault never
+        // got (the next Commit would push the stale copy over the remote);
+        // the edit stays in the vault and is recorded again by the next
+        // Commit, and the path is asked about again.
+        if (
+          e instanceof RemoteFileNotInRepoError ||
+          e instanceof BaseFileNotInRepoError ||
+          e instanceof LocalFileNotFoundError
+        ) {
+          vaultStepErrors.push({ path: entry.path, error: String(e) });
+          state.trackedFiles.delete(entry.path);
+          await noteRecheck(entry.path);
+          continue;
+        }
+        throw e; // a programming error stays loud
       }
       if (verdict.kind === "plugin-dispatch") {
         // §28 — the version decides, the clock is only the fallback.
@@ -2559,7 +2586,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       } catch (e) {
         // A cancel stopping the merge ends the drain like any cancel —
         // never a per-file skip (field 2026-10-30).
-        if (e instanceof NetworkError || e instanceof AuthError || e instanceof CancelledError) {
+        if (e instanceof NetworkError || e instanceof AuthError || e instanceof CancelledError || e instanceof RateLimitError) {
           return statusFromError(e, result); // abort — journal stays (§II.6 п.8)
         }
         // NOT_FOUND class with siblings ≠ [] → skip only, NO mode
@@ -2810,7 +2837,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       verdict = await _diff3(diff3Deps, tracked, local, headHash);
     } catch (e) {
       // ...and so does "Cancel sync" stopping the merge (field 2026-10-30).
-      if (e instanceof NetworkError || e instanceof AuthError || e instanceof CancelledError) {
+      if (e instanceof NetworkError || e instanceof AuthError || e instanceof CancelledError || e instanceof RateLimitError) {
         // Finding #2 (owner): abort, never per-file skip — the journal
         // stays, the next drain repeats the WHOLE Vault-step.
         return statusFromError(e, result);
