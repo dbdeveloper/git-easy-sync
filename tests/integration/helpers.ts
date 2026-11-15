@@ -4,6 +4,7 @@ import {
   type RequestFaultInjector,
 } from "../../mock-obsidian";
 import { CONFLICT_BRANCH_PREFIX } from "../../src/sync2/conflict-branch";
+import { SyncError } from "../../src/errors";
 
 // ----------------------------------------------------------------------------
 // Env access — two distinct setups by design:
@@ -684,6 +685,17 @@ export type { FakeResponse, RequestFaultInjector };
 export { installRequestFaultInjector };
 
 /**
+ * A simulated crash: the sync STOPS at this request, as if Obsidian were
+ * killed or the battery died. It is one of our typed errors on purpose:
+ * since 2026-11-15 the GitHub client turns any other thrown transport
+ * error into a NetworkError and retries it (a single dropped connection
+ * is retried, as it should be), which would make the "crash" vanish on
+ * the first retry. A test of a real network failure lets the connection
+ * stay down instead (see J4).
+ */
+export class SimulatedCrashError extends SyncError {}
+
+/**
  * Builds an injector that throws on the Nth match of a per-call
  * filter. Useful for "fail on the 3rd createBlob" style tests:
  *
@@ -706,7 +718,7 @@ export function failOnNthMatch(
     intercept(url, method) {
       if (matcher(url, method)) {
         matches += 1;
-        if (matches === n) return new Error(message);
+        if (matches === n) return new SimulatedCrashError(message);
       }
       return null;
     },
