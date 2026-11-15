@@ -844,7 +844,10 @@ and the plugin treats them alike:
   whose headers report the limit spent (`x-ratelimit-remaining: 0`, `retry-after`);
   the same headers say when to try again. The client recognizes this for every
   request, before anything reads the status, so a spent limit is never mistaken for
-  an expired token, and it is not retried — retrying cannot succeed before the reset.
+  an expired token. When GitHub's own wait is short (`retry-after` of a few seconds,
+  adding up to no more than half a minute), the client waits exactly that and asks
+  again, and the person notices nothing; a longer, unknown or hourly wait stops the
+  sync at once — asking again cannot succeed before then.
 
 When a drain ends for one of these reasons, the plugin records the reason and the time
 (and, for the limit, when it resets) in a small file, `.runtime/.sync_network_error`.

@@ -293,9 +293,9 @@ export default class GithubClient {
   // The limit is told apart HERE, for every request, before any caller
   // reads the status (owner, 2026-11-15): as a 403 it would become an
   // AuthError and latch "token expired"; as a 429 the retry loop would
-  // hammer GitHub for half a minute with no chance of success. A
-  // RateLimitError is not retried (retryUntil retries only network errors
-  // and retriable statuses of answers it gets back).
+  // hammer GitHub for half a minute with no chance of success. retryUntil
+  // asks again only when GitHub's own wait is short (retry-after within
+  // RATE_LIMIT_WAIT_BUDGET_MS) — and then after exactly that wait.
   private throwIfRateLimited(
     status: number,
     headers: Record<string, string> | undefined,

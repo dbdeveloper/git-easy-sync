@@ -78,6 +78,35 @@ describe("GithubClient — GitHub's request limit is not an expired token", () =
     expect(calls).toBe(1);
   });
 
+  // Refined the same day (owner): when GitHub itself says "try again in a
+  // second", the client waits exactly that and asks again — within the
+  // half minute it waits between attempts anyway. A longer, unknown or
+  // hourly wait stops at once.
+  it("🔑 a SHORT retry-after is honoured: the client waits it out and the request succeeds", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    calls = 0;
+    installRequestFaultInjector({
+      intercept: () => {
+        calls++;
+        return calls <= 2
+          ? { status: 429, headers: { "Retry-After": "0" }, body: "{}" }
+          : { status: 200, body: JSON.stringify({ object: { sha: "abc" } }) };
+      },
+    });
+    expect(await f.client.getBranchHeadSha({ retry: true })).toBe("abc");
+    expect(calls).toBe(3);
+  });
+
+  it("a short retry-after that never lifts stops after the client's attempts — bounded", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    answer({ status: 429, headers: { "Retry-After": "0" }, body: "{}" });
+    const err = await f.client.getBranchHeadSha({ retry: true }).catch((e) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect(calls).toBe(6); // the first try + the client's five retries
+  });
+
   it("429 with no hint → RateLimitError, retry time unknown", async () => {
     const f = makeClient();
     cleanup = f.cleanup;

@@ -3,7 +3,7 @@
 // AGPL-3.0 — see LICENSE.
 
 import { CancelSignal } from "./cancel-signal";
-import { CancelledError, NetworkError } from "./errors";
+import { CancelledError, NetworkError, RateLimitError } from "./errors";
 import { base64ToArrayBuffer } from "obsidian";
 
 // Dump everything reachable about a caught value into a plain object.
@@ -303,6 +303,13 @@ export function isRetriableError(err: unknown): boolean {
  * collapse: the first response is returned regardless of condition,
  * and the first throw rethrows immediately.
  */
+// GitHub's request limit with a SHORT wait (owner, 2026-11-15): when
+// GitHub itself says "try again in N seconds" and the waits add up to no
+// more than this, the client waits exactly that and asks again — within
+// the half minute it waits between attempts anyway. A longer, unknown or
+// hourly wait stops at once: asking again cannot succeed before then.
+export const RATE_LIMIT_WAIT_BUDGET_MS = 30_000;
+
 export async function retryUntil<T>(
   fn: () => Promise<T>,
   condition: (result: T) => boolean,
@@ -315,6 +322,7 @@ export async function retryUntil<T>(
 ): Promise<T> {
   let retries = 0;
   let delay = initialDelay;
+  let rateLimitWaited = 0;
   const pause = async (): Promise<void> => {
     if (cancelSignal) await cancelSignal.sleep(delay);
     else await new Promise((resolve) => setTimeout(resolve, delay));
@@ -328,6 +336,16 @@ export async function retryUntil<T>(
       result = await fn();
     } catch (err) {
       if (err instanceof CancelledError) throw err; // never retried
+      if (retries < maxRetries && err instanceof RateLimitError && err.retryAt !== null) {
+        const wait = Math.max(0, err.retryAt - Date.now());
+        if (rateLimitWaited + wait <= RATE_LIMIT_WAIT_BUDGET_MS) {
+          retries++;
+          rateLimitWaited += wait;
+          if (cancelSignal) await cancelSignal.sleep(wait);
+          else await new Promise((resolve) => setTimeout(resolve, wait));
+          continue;
+        }
+      }
       if (retries < maxRetries && isRetriableError(err)) {
         retries++;
         await pause();
