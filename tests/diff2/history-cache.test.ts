@@ -374,3 +374,126 @@ describe("HistoryCache.reconcile — dropping the jsons of closed tabs", () => {
     expect(Date.now() - t0).toBeLessThan(5000);
   });
 });
+
+// TODO 63 step 5: the tab's json holds the file's WHOLE GitHub list, in
+// GitHub's order, so a restored tab shows it at once. Rewriting the list
+// never forgets what was known of a version.
+describe("HistoryCache.readList / writeList — the saved list of versions", () => {
+  let dir: string;
+  let vault: Vault;
+  let syncStore: SyncStore;
+  let cache: HistoryCache;
+  let downloads: number;
+  const enc = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
+  const make = () =>
+    new HistoryCache({
+      vault: vault as never,
+      selfPluginId: PLUGIN_ID,
+      syncStore,
+      computeSha: calculateGitBlobSHA,
+    });
+  const from = (text: string | null) => async () => {
+    downloads += 1;
+    return text === null ? null : { bytes: enc(text) };
+  };
+  const row = (id: string, date = 1000, deviceLabel = "Mac") => ({ local: false, date, id, deviceLabel });
+  const open = () => true;
+  const jsonOf = async (p: string) => JSON.parse(fs.readFileSync(path.join(dir, await cache.jsonPath(p)), "utf8"));
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "history-list-json-test-"));
+    fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
+    vault = new Vault(dir);
+    syncStore = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    cache = make();
+    downloads = 0;
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("no json → no saved list", async () => {
+    expect(await cache.readList("a.md")).toBeNull();
+  });
+
+  it("a list written comes back as written — GitHub's order, not sorted by date — after a restart", async () => {
+    // c2 is newer than c1 by date, yet GitHub listed c1 first: the order kept is GitHub's.
+    const rows = [row("c1", 1000, "Mac"), row("c2", 5000, "phone"), row("c3", 10)];
+    expect(await cache.writeList("a.md", rows, open)).toBe(true);
+    expect(await make().readList("a.md")).toEqual(rows);
+  });
+
+  it("🔑 versions opened BEFORE the first list was saved are not a list (a refresh must not stop on them)", async () => {
+    await cache.versionBytes("a.md", "c1", from("v1"));
+    expect(await cache.readList("a.md")).toBeNull();
+  });
+
+  it("🔑 rewriting the list keeps every version's SHA and 'absent' by commit hash — nothing is downloaded again", async () => {
+    await cache.writeList("a.md", [row("c1"), row("c2"), row("c3")], open);
+    await cache.versionBytes("a.md", "c1", from("v1"));
+    await cache.versionBytes("a.md", "c3", from(null));
+    // A refresh: a new commit on top, the old ones below.
+    await cache.writeList("a.md", [row("c0"), row("c1"), row("c2"), row("c3")], open);
+    const json = await jsonOf("a.md");
+    expect(json.versions.map((v: { commit: string; blob: unknown }) => [v.commit, v.blob])).toEqual([
+      ["c0", null],
+      ["c1", await calculateGitBlobSHA(enc("v1"))],
+      ["c2", null],
+      ["c3", "absent"],
+    ]);
+    expect(await cache.versionBytes("a.md", "c1", from("SHOULD NOT BE ASKED"))).toMatchObject({ deleted: false });
+    expect(await cache.versionBytes("a.md", "c3", from("SHOULD NOT BE ASKED"))).toEqual({ deleted: true });
+    expect(downloads).toBe(2);
+  });
+
+  it("🔑 a version opened while the first list was loading keeps its SHA when the list is saved", async () => {
+    await cache.versionBytes("a.md", "c2", from("v2")); // bare entry, no list yet
+    await cache.writeList("a.md", [row("c1"), row("c2")], open);
+    const json = await jsonOf("a.md");
+    expect(json.complete).toBe(true);
+    expect(json.versions[1]).toMatchObject({ commit: "c2", blob: await calculateGitBlobSHA(enc("v2")) });
+  });
+
+  it("a commit no longer listed (a rewritten branch) leaves the json with its SHA", async () => {
+    await cache.writeList("a.md", [row("c1"), row("c2")], open);
+    await cache.versionBytes("a.md", "c2", from("v2"));
+    await cache.writeList("a.md", [row("c1")], open);
+    expect((await jsonOf("a.md")).versions).toEqual([{ commit: "c1", date: 1000, device: "Mac", blob: null }]);
+    expect(await historyReferencedShas(vault as never, PLUGIN_ID)).toEqual(new Set());
+  });
+
+  it("🔑 a tab closed before the write's turn: no write (a json written after its reconcile would never go away)", async () => {
+    let tabOpen = true;
+    await cache.versionBytes("a.md", "c1", from("v1"));
+    // The question is asked when the write's turn comes, not when it is
+    // queued: the tab closes after the call, before the turn.
+    const write = cache.writeList("a.md", [row("c1")], () => tabOpen);
+    tabOpen = false;
+    expect(await write).toBe(false);
+    expect((await jsonOf("a.md")).complete).toBeUndefined(); // still the bare entry, not a list
+  });
+
+  // Realistic ceiling (owner, 2026-11-15): up to 500 commits per file; 10×
+  // that must cost about 10× — the carry-over is a map, not a search per row.
+  it("scale: a list of 500 and of 5 000 versions — linear", async () => {
+    const rows = (n: number) => Array.from({ length: n }, (_, i) => row(`c${i}`, i));
+    const time = async (n: number) => {
+      const r = rows(n);
+      await cache.writeList(`n${n}.md`, r, open);
+      const t0 = performance.now();
+      for (let k = 0; k < 5; k++) await cache.writeList(`n${n}.md`, r, open);
+      return performance.now() - t0;
+    };
+    await time(500);
+    const small = await time(500);
+    const big = await time(5000);
+    expect((await cache.readList("n5000.md"))?.length).toBe(5000);
+    // Measured 2026-11-15: 3.5 ms → 13 ms (the disk dominates); a search per
+    // row instead of the map: 8.6 ms → 179 ms (21×).
+    expect(big).toBeLessThan(Math.max(small, 5) * 12);
+  });
+
+  it("a version opened after the list was saved keeps the list whole", async () => {
+    await cache.writeList("a.md", [row("c1"), row("c2")], open);
+    await cache.versionBytes("a.md", "c2", from("v2"));
+    expect((await cache.readList("a.md"))?.map((r) => r.id)).toEqual(["c1", "c2"]);
+  });
+});

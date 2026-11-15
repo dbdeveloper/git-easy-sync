@@ -4528,6 +4528,8 @@ export default class GitHubSyncPlugin extends Plugin {
         this.openHistoryVersion(path, version, toRight),
       isVersionDeleted: (path, id) => this.deletedHistoryVersions.has(`${path}\0${id}`),
       onClosed: (leaf) => void this.releaseClosedHistoryTabs({ startup: false, except: leaf }),
+      // TODO 63 step 5 — the tab's whole list lives in its History-cache json.
+      savedList: () => this.historyCache ?? null,
     };
   }
 

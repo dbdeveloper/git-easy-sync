@@ -277,6 +277,17 @@ Use it, and note which runs you did.
         *sync_store sweep*, and only after that the startup sync (if *Sync on startup* is on);
       - **unverified:** drag a History tab into another window (desktop) → check whether its json in
         `.runtime/history/` survived; if not, the next open of a version costs one request (no data lost).
+- [ ] **History shows the WHOLE list of versions** (TODO 63 step 5; a note with more than 100 commits — the
+      integration test makes one, or use a long-lived note). With *Logging* on:
+      - open its History → the newest 100 rows show at once, the older ones are added below within seconds
+        while the list stays usable (the cursor and the scroll position stay where they are);
+      - restart Obsidian with the tab open → the whole list shows at once, before any network answer;
+      - press **Sync** with a change to that note → the new version is on top; the log shows ONE
+        `list-commits-for-path` request for it;
+      - click the list and press **Ctrl/Cmd+R** → the whole list is read again (one request per 100 rows), and a
+        version opened before still opens without a request;
+      - airplane mode, then restart with the tab open → the saved list, with *Couldn't load GitHub history —
+        showing the saved list.*
 
 ## 5b. Managed `.gitignore` — the dot-space rules (🖥️📱🌐 · DOT-FILES)
 

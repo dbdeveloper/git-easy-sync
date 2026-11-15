@@ -74,8 +74,15 @@ export interface HistoryCommitSource {
   listCommitsForPath(args: {
     path: string;
     branch: string;
+    perPage?: number;
+    page?: number;
   }): Promise<GithubCommit[]>;
 }
+
+// GitHub's largest page of a commit list (TODO 63 step 5, owner 2026-11-14):
+// one request holds the whole history of most files. A page this long means
+// there may be more.
+export const HISTORY_PAGE_SIZE = 100;
 
 /**
  * Local, not-yet-pushed versions of `path` from the push-queue, one per
@@ -98,18 +105,9 @@ export async function enumeratePushQueueVersions(
   return out;
 }
 
-/**
- * Merge local (push-queue) + GitHub versions into one newest-first
- * timeline. Each GitHub commit's `date`/`deviceLabel` are parsed from its
- * message (true authoring moment + provenance), with the git committer
- * date as a fallback for commits this plugin didn't write. No lossy dedup
- * — see the module header. Pure; does not mutate its inputs.
- */
-export function mergeVersionList(
-  local: HistoryVersion[],
-  github: GithubCommit[],
-): HistoryVersion[] {
-  const remote: HistoryVersion[] = github.map((c) => ({
+/** One GitHub commit as a History row (see the module header). */
+export function remoteVersion(c: GithubCommit): HistoryVersion {
+  return {
     local: false,
     // Prefer the authoring moment from the message; fall back to the git
     // committer date. `Date.parse` yields NaN (not null) on a malformed
@@ -118,7 +116,22 @@ export function mergeVersionList(
     date: parseLocalTimestamp(c.message) ?? (Date.parse(c.date) || 0),
     id: c.sha,
     deviceLabel: parseDeviceSuffix(c.message),
-  }));
+  };
+}
+
+/**
+ * Merge local (push-queue) + GitHub rows (`remoteVersion` of each commit:
+ * its `date`/`deviceLabel` parsed from the message — true authoring moment
+ * + provenance — with the git committer date as a fallback for commits
+ * this plugin didn't write) into one newest-first timeline. The History
+ * list keeps its GitHub rows in GitHub's own order (TODO 63 step 5) and
+ * sorts only here, for display. No lossy dedup — see the module header.
+ * Pure; does not mutate its inputs.
+ */
+export function mergeVersionList(
+  local: readonly HistoryVersion[],
+  remote: readonly HistoryVersion[],
+): HistoryVersion[] {
   const merged = [...local, ...remote];
   // Newest-first. Deterministic tie-break by `id` so equal timestamps
   // sort stably across engines.
@@ -127,7 +140,10 @@ export function mergeVersionList(
 }
 
 /**
- * 7a.2 — assemble a file's full version timeline for the diff2-history view.
+ * 7a.2 — one load of a file's versions for the diff2-history view: the local
+ * ones and ONE page (`page`, HISTORY_PAGE_SIZE rows) of GitHub's list, the
+ * GitHub rows in GitHub's order (TODO 63 step 5: the list is paged and kept
+ * in that order; `mergeVersionList` sorts for display).
  * Local (push-queue) versions are read FIRST and always returned — they need no
  * network and can't throw. GitHub commits are then loaded, but a failure (offline
  * / token-not-set / rate-limited) is CAUGHT and surfaced as `githubError:true`
@@ -155,8 +171,12 @@ export async function loadHistoryVersions(
   // GitHub that does not answer at all ends like an error (owner,
   // 2026-10-25: History sat on "Loading…" for minutes).
   githubTimeoutMs = HISTORY_GITHUB_TIMEOUT_MS,
+  page = 1,
 ): Promise<{
-  versions: HistoryVersion[];
+  local: HistoryVersion[];
+  // This page's GitHub rows, newest-first as GitHub lists them; how many
+  // commits GitHub returned is `remote.length` (HISTORY_PAGE_SIZE → maybe more).
+  remote: HistoryVersion[];
   githubError: boolean;
   // Why the GitHub part failed — for the log (owner, 2026-10-08: an error
   // the user sees must reach the log too).
@@ -167,7 +187,8 @@ export async function loadHistoryVersions(
   // Pre-flight gate: a latched token short-circuits before the network.
   if (isTokenExpired?.() ?? false) {
     return {
-      versions: mergeVersionList(local, []),
+      local,
+      remote: [],
       githubError: true,
       tokenExpired: true,
     };
@@ -185,7 +206,10 @@ export async function loadHistoryVersions(
       );
     });
     try {
-      github = await Promise.race([client.listCommitsForPath({ path, branch }), timeout]);
+      github = await Promise.race([
+        client.listCommitsForPath({ path, branch, perPage: HISTORY_PAGE_SIZE, page }),
+        timeout,
+      ]);
     } finally {
       if (timer !== null) clearTimeout(timer);
     }
@@ -197,7 +221,7 @@ export async function loadHistoryVersions(
       noteAuthError?.(err); // latch the marker so the rest of the UI reflects it
     }
   }
-  return { versions: mergeVersionList(local, github), githubError, githubErrorText, tokenExpired };
+  return { local, remote: github.map(remoteVersion), githubError, githubErrorText, tokenExpired };
 }
 
 // ── A row whose commit DELETED the file (owner, 2026-10-08) ─────────────────

@@ -14,7 +14,8 @@ import {
   parseLocalTimestamp,
 } from "../../src/sync2/commit-message";
 import {
-  mergeVersionList,
+  mergeVersionList as mergeRows,
+  remoteVersion,
   enumeratePushQueueVersions,
   loadHistoryVersions,
   type GithubCommit,
@@ -46,6 +47,11 @@ const RETIRED_RESOLVE_MS = Date.parse("2026-07-02T18:00:00.000+03:00");
 // dedup (namespaces differ + [[feedback-preserve-all-commits]]): concat +
 // newest-first sort.
 // ---------------------------------------------------------------------------
+// The rows of GitHub commits come from `remoteVersion` (TODO 63 step 5: the
+// list keeps them in GitHub's order and sorts only for display).
+const mergeVersionList = (local: HistoryVersion[], github: GithubCommit[]) =>
+  mergeRows(local, github.map(remoteVersion));
+
 describe("mergeVersionList", () => {
   const loc = (id: string, date: number, deviceLabel = "phone"): HistoryVersion => ({
     local: true,
@@ -253,13 +259,13 @@ describe("enumeratePushQueueVersions", () => {
           { sha: "c1", date: "2000-01-01T00:00:00Z", message: "old" },
         ],
       };
-      const { versions, githubError, tokenExpired } = await loadHistoryVersions(
+      const { local, remote, githubError, tokenExpired } = await loadHistoryVersions(
         queue, client, "Notes/x.md", "main", "phone",
       );
       expect(githubError).toBe(false);
       expect(tokenExpired).toBe(false);
       // newest-first: the local batch (2026 clock) above the ancient github commit.
-      expect(versions.map((v) => v.id)).toEqual([id, "c1"]);
+      expect(mergeRows(local, remote).map((v) => v.id)).toEqual([id, "c1"]);
     });
 
     it("GitHub throws → local versions STILL returned, githubError:true", async () => {
@@ -270,12 +276,12 @@ describe("enumeratePushQueueVersions", () => {
           throw new Error("offline");
         },
       };
-      const { versions, githubError, tokenExpired } = await loadHistoryVersions(
+      const { local, remote, githubError, tokenExpired } = await loadHistoryVersions(
         queue, client, "Notes/x.md", "main", "phone",
       );
       expect(githubError).toBe(true);
       expect(tokenExpired).toBe(false); // a plain offline error is NOT token-expired
-      expect(versions.map((v) => v.id)).toEqual([id]); // local survived the github failure
+      expect(mergeRows(local, remote).map((v) => v.id)).toEqual([id]); // local survived the github failure
     });
 
     // Owner, 2026-10-25: History sat on "Loading…" for minutes. GitHub that
@@ -292,7 +298,7 @@ describe("enumeratePushQueueVersions", () => {
       );
       expect(r.githubError).toBe(true);
       expect(r.githubErrorText).toMatch(/did not answer/i);
-      expect(r.versions.map((v) => v.id)).toEqual([id]);
+      expect(mergeRows(r.local, r.remote).map((v) => v.id)).toEqual([id]);
     });
 
     it("§35 latched marker → skips GitHub entirely, tokenExpired:true, local returned", async () => {
@@ -305,14 +311,14 @@ describe("enumeratePushQueueVersions", () => {
           return [];
         },
       };
-      const { versions, githubError, tokenExpired } = await loadHistoryVersions(
+      const { local, remote, githubError, tokenExpired } = await loadHistoryVersions(
         queue, client, "Notes/x.md", "main", "phone",
         () => true, // isTokenExpired
       );
       expect(called).toBe(false); // no network touched
       expect(tokenExpired).toBe(true);
       expect(githubError).toBe(true);
-      expect(versions.map((v) => v.id)).toEqual([id]); // local-always
+      expect(mergeRows(local, remote).map((v) => v.id)).toEqual([id]); // local-always
     });
 
     it("§35 first-time 401 (AuthError) → tokenExpired:true + latches via noteAuthError", async () => {

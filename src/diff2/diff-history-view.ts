@@ -20,11 +20,16 @@ import {
   historyIsoTimestamp,
   HISTORY_DELETED_MARK,
   historyRowWhoText,
-  loadHistoryVersions,
   type HistoryCommitSource,
   type HistoryVersion,
   type QueueVersionSource,
 } from "./history-versions";
+import {
+  HistoryList,
+  historyProblemText,
+  type HistoryListDeps,
+  type HistoryListProblem,
+} from "./history-list";
 import { formatConflictTimestamp } from "./strip-conflict-suffix";
 
 // The trash icon on a row whose version deleted the file; the hint says so.
@@ -65,6 +70,9 @@ export interface DiffHistoryViewDeps {
   // TODO 63 — this tab closed: main.ts releases the History cache of every
   // file that no longer has a tab (the reconcile) and runs the sweep.
   onClosed?: (leaf: WorkspaceLeaf) => void;
+  // TODO 63 step 5 — where the tab's whole list is kept (the History
+  // cache's json); null → not kept.
+  savedList?: () => HistoryListDeps["saved"];
 }
 
 interface HistoryViewState {
@@ -128,9 +136,11 @@ function formatRowDate(ms: number): string {
 export class DiffHistoryView extends ItemView {
   private readonly deps: DiffHistoryViewDeps;
   private state: HistoryViewState = {};
-  // Generation token — the latest render() wins; a stale in-flight load (a second
-  // render from the onOpen/setState pair, or a path change) is discarded on return.
-  private gen = 0;
+  // The list's loader (TODO 63 step 5), one per shown file. A load from a
+  // loader that was replaced (a path change) or closed shows nothing.
+  private list: HistoryList | null = null;
+  // The next paint is the tab's first: it takes the focus and starts at the top.
+  private firstPaint = true;
   // Keyboard-driven selection state (rebuilt each renderList; selectedKey persists).
   private versions: readonly HistoryVersion[] = [];
   private rows: HTMLElement[] = [];
@@ -209,6 +219,8 @@ export class DiffHistoryView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.list?.close(); // no more requests, never a json write after the reconcile
+    this.list = null;
     this.deps.onClosed?.(this.leaf);
   }
 
@@ -243,20 +255,22 @@ export class DiffHistoryView extends ItemView {
     list?.focus({ preventScroll: true });
   }
 
-  // Both-ready gate + generation token. Loads local (instant, can't throw) always,
-  // then GitHub (may throw — offline / unconfigured / rate-limited); a GitHub failure
-  // still shows the local unpushed versions (advisor: don't let a throw hide local).
-  // After every Sync (owner, 2026-10-08): re-read the list so a commit the
-  // sync just made or brought shows at once. QUIET — no "Loading…", the
-  // scroll position kept, and focus NOT taken: a background sync must not
-  // pull the cursor out of the note the user is typing in.
+  // After every Sync (owner, 2026-10-08): the commits the sync just made or
+  // brought show at once — only the TOP of the list is read (TODO 63 step 5).
+  // QUIET — no "Loading…", the scroll position kept, and focus NOT taken: a
+  // background sync must not pull the cursor out of the note the user is
+  // typing in.
   refresh(): void {
-    void this.render(true);
+    if (this.list && this.list.path === this.state.path) void this.list.top();
+    else void this.render(true);
   }
 
+  // Both-ready gate. Opening (or restoring) the tab reads the WHOLE list:
+  // page 1 shown at once, the rest in the background; a restored tab shows
+  // its saved list meanwhile (HistoryList). Local unpushed versions are
+  // always shown, and a GitHub failure never hides them.
   private async render(quiet = false): Promise<void> {
     if (!this.contentEl || !this.state.path) return;
-    const gen = ++this.gen;
     const path = this.state.path;
     const container = this.contentEl;
 
@@ -269,10 +283,16 @@ export class DiffHistoryView extends ItemView {
     // the load so a split collapses immediately.
     this.collapseSameFileDuplicates(path);
 
+    // This file's list is already loaded or loading (onOpen and setState
+    // both render): nothing to start.
+    if (this.list && this.list.path === path) return;
+
     const queue = this.deps.queue();
     const client = this.deps.client();
     if (quiet && (!queue || !client)) return;
-    if (!quiet) container.empty();
+    this.list?.close();
+    this.list = null;
+    container.empty();
     container.addClass("diff2-history-view-root");
     if (!queue || !client) {
       container.createEl("div", {
@@ -281,67 +301,64 @@ export class DiffHistoryView extends ItemView {
       });
       return;
     }
-    if (!quiet) container.createEl("div", { text: "Loading…", cls: "diff2-history-loading" });
-
-    // local-always + caught GitHub failure (see loadHistoryVersions). A GitHub throw
-    // is logged here (the seam swallows it into `githubError`) so the log still shows why.
-    const { versions, githubError, githubErrorText, tokenExpired } = await loadHistoryVersions(
+    container.createEl("div", { text: "Loading…", cls: "diff2-history-loading" });
+    this.firstPaint = true;
+    const list: HistoryList = new HistoryList({
+      path,
       queue,
       client,
-      path,
-      this.deps.branch(),
-      this.deps.localDeviceLabel(),
-      this.deps.isTokenExpired,
-      this.deps.noteAuthError,
-    );
-    if (githubError) {
-      // The user sees "Couldn't load GitHub history" — an ERROR (owner, 2026-10-08).
-      this.deps.logger?.error?.("diff2 history: could not load the GitHub history", {
-        path,
-        tokenExpired,
-        err: githubErrorText,
-      });
-    }
-    // Superseded by a newer render → drop it. A tab detached from the page at this
-    // instant is NOT dropped any more: a move to another window detaches it for a
-    // moment, and "Loading…" then stayed for good (owner, 2026-10-25). Rendering
-    // into a tab that was really closed costs nothing.
-    if (gen !== this.gen) return;
+      branch: this.deps.branch,
+      deviceLabel: this.deps.localDeviceLabel,
+      isTokenExpired: this.deps.isTokenExpired,
+      noteAuthError: this.deps.noteAuthError,
+      saved: this.deps.savedList?.() ?? null,
+      logger: this.deps.logger,
+      show: (versions, problem) => this.paint(list, path, versions, problem),
+    });
+    this.list = list;
+    await list.full();
+  }
+
+  // Show what the list loaded. A tab moved to another window is detached
+  // from the page for a moment; it is NOT skipped (owner, 2026-10-25:
+  // "Loading…" then stayed for good). Rendering into a tab that was really
+  // closed costs nothing.
+  private paint(
+    list: HistoryList,
+    path: string,
+    versions: HistoryVersion[],
+    problem: HistoryListProblem,
+  ): void {
+    if (this.list !== list) return; // replaced or closed
+    const container = this.contentEl;
+    const first = this.firstPaint;
+    this.firstPaint = false;
     const hadFocus = container.contains(container.ownerDocument.activeElement);
     const scrollTop = container.scrollTop;
     this.renderList(
       container,
       path,
       versions,
-      githubError,
-      tokenExpired,
-      historyTakesFocus({ quiet, hadFocus, active: this.app.workspace.activeLeaf === this.leaf }),
+      problem,
+      historyTakesFocus({ quiet: !first, hadFocus, active: this.app.workspace.activeLeaf === this.leaf }),
     );
-    if (quiet) container.scrollTop = scrollTop;
+    if (!first) container.scrollTop = scrollTop;
   }
 
   private renderList(
     container: HTMLElement,
     path: string,
     versions: readonly HistoryVersion[],
-    githubError: boolean,
-    tokenExpired: boolean,
+    problem: HistoryListProblem,
     takeFocus = true,
   ): void {
     container.empty();
-    if (githubError) {
-      container.createEl("div", {
-        // §35 — a latched token gets an explicit "TOKEN EXPIRED!" prefix so the
-        // user knows WHY GitHub history is missing (vs a generic network blip).
-        text: tokenExpired
-          ? "TOKEN EXPIRED! Couldn't load GitHub history — showing local unpushed versions only."
-          : "Couldn't load GitHub history — showing local unpushed versions only.",
-        cls: "diff2-history-error",
-      });
+    if (problem) {
+      container.createEl("div", { text: historyProblemText(problem), cls: "diff2-history-error" });
     }
     if (versions.length === 0) {
       container.createEl("div", {
-        text: githubError ? "No local history for this file." : "No history for this file.",
+        text: problem?.kind === "local-only" ? "No local history for this file." : "No history for this file.",
         cls: "diff2-history-empty",
       });
       return;
@@ -440,6 +457,14 @@ export class DiffHistoryView extends ItemView {
   }
 
   private onKeyDown(e: KeyboardEvent, path: string): void {
+    // Ctrl/Cmd+R — read the WHOLE list again (TODO 63 step 5: "fetch the
+    // new data from the repo before a search when there was no Sync").
+    // Bound to the LIST element, as in the Diff Panel, not a global hotkey.
+    if ((e.ctrlKey || e.metaKey) && (e.key === "r" || e.key === "R")) {
+      e.preventDefault();
+      void this.list?.full();
+      return;
+    }
     const r = nextHistorySelection(e.key, this.selectedIndex, this.versions.length);
     if (r === null) return;
     e.preventDefault();

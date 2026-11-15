@@ -12,11 +12,20 @@
 // been downloaded. Closing a tab deletes its json and a sweep then removes
 // whatever nothing else refers to. Files are never deleted directly.
 //
-// Format (version entries grow the list's own fields in step 5):
+// Format:
 //   { "path": "notes/a.md",
-//     "versions": [ { "commit": "<commit hash>", "blob": <b> }, … ] }
+//     "complete": true,
+//     "versions": [ { "commit": "<commit hash>", "date": <ms>,
+//                     "device": "<label>", "blob": <b> }, … ] }
 // where <b> is the version's blob SHA (40 hex), "absent" (the file does
 // not exist in that commit), or null (not downloaded yet).
+//
+// `versions` is the file's whole GitHub list in GitHub's order (step 5);
+// `date`/`device` are what the row shows (parsed from the commit message
+// once — the message itself is not kept). `complete` says the list is the
+// WHOLE list: a version opened before the list was first saved writes a
+// bare `{commit, blob}` entry, and such a fragment must never pass for a
+// list (a refresh after Sync would find a "known" commit in it and stop).
 //
 // The engine must not import diff2 (architecture test): main.ts hands
 // `historyReferencedShas` to Sync2Manager as an injected sweep source,
@@ -26,6 +35,7 @@ import { normalizePath, type Vault } from "obsidian";
 import type SyncStore from "../sync2/sync-store";
 import { atomicWriteFile } from "../sync2/atomic-write";
 import { calculateGitBlobSHA } from "../utils";
+import type { HistoryVersion } from "./history-versions";
 
 export function historyDir(vault: Vault, selfPluginId: string): string {
   return normalizePath(
@@ -90,9 +100,17 @@ export type HistoryVersionBytes =
   | { deleted: true };
 
 type VersionBlob = string | "absent" | null;
+interface TabEntry {
+  commit: string;
+  blob: VersionBlob;
+  // Only on entries the list wrote (see the format above).
+  date?: number;
+  device?: string;
+}
 interface TabFile {
   path: string;
-  versions: Array<{ commit: string; blob: VersionBlob }>;
+  complete?: boolean;
+  versions: TabEntry[];
 }
 
 export interface HistoryCacheDeps {
@@ -110,7 +128,8 @@ export interface HistoryCacheDeps {
 // versions opened at once; later, the list refresh) never lose each
 // other's entry, and a deletion can never land between a write's read and
 // its rename (which would bring the json back). Writes are one per
-// downloaded version, so a single queue costs nothing.
+// downloaded version and one per changed list, so a single queue costs
+// nothing.
 export class HistoryCache {
   private tail: Promise<unknown> = Promise.resolve();
 
@@ -201,7 +220,7 @@ export class HistoryCache {
     try {
       const raw = JSON.parse(await this.deps.vault.adapter.read(p)) as Partial<TabFile>;
       if (raw.path !== filePath || !Array.isArray(raw.versions)) throw new Error("not a tab file");
-      return { path: filePath, versions: raw.versions };
+      return { path: filePath, complete: raw.complete === true, versions: raw.versions };
     } catch (err) {
       // Damaged: read as empty — the next write replaces it.
       this.deps.logger?.warn("History cache: a damaged tab file was ignored", { filePath, err: `${err}` });
@@ -222,13 +241,74 @@ export class HistoryCache {
       const tab = (await this.readTab(filePath)) ?? { path: filePath, versions: [] };
       const entry = tab.versions.find((v) => v.commit === commit);
       if (entry) entry.blob = blob;
-      else tab.versions.push({ commit, blob });
-      await this.ensureDir();
-      await atomicWriteFile(
-        this.deps.vault,
-        await this.jsonPath(filePath),
-        new TextEncoder().encode(JSON.stringify(tab)).buffer as ArrayBuffer,
-      );
+      else tab.versions.push({ commit, blob }); // the next list write drops it if not listed
+      await this.writeTab(tab);
+    });
+  }
+
+  private async writeTab(tab: TabFile): Promise<void> {
+    await this.ensureDir();
+    await atomicWriteFile(
+      this.deps.vault,
+      await this.jsonPath(tab.path),
+      new TextEncoder().encode(JSON.stringify(tab)).buffer as ArrayBuffer,
+    );
+  }
+
+  // ── The list of versions (TODO 63 step 5) ──────────────────────────────
+
+  /**
+   * The saved GitHub list of `filePath`, in GitHub's order — or null when
+   * no WHOLE list was saved (no json, a damaged one, or only versions
+   * opened before the first list arrived).
+   */
+  readList(filePath: string): Promise<HistoryVersion[] | null> {
+    return this.queued(async () => {
+      const tab = await this.readTab(filePath);
+      if (!tab?.complete) return null;
+      const out: HistoryVersion[] = [];
+      for (const v of tab.versions) {
+        if (typeof v.date !== "number" || typeof v.device !== "string") continue;
+        out.push({ local: false, date: v.date, id: v.commit, deviceLabel: v.device });
+      }
+      return out;
+    });
+  }
+
+  /**
+   * Save `rows` — the WHOLE GitHub list, in GitHub's order — as the tab's
+   * list. What was already known of a version (its blob SHA, or "absent")
+   * carries over by commit hash; a commit that is no longer listed leaves
+   * the json with its SHA (the sweep decides about the blob). Nothing is
+   * re-downloaded.
+   *
+   * `stillWanted` (is the tab still open?) is asked INSIDE the queued job,
+   * right before the write. A tab closing between a check made earlier
+   * and the queueing would put its reconcile AHEAD of this write — and
+   * the write would bring back the json of a closed tab for good.
+   * Returns whether it wrote.
+   */
+  writeList(
+    filePath: string,
+    rows: readonly HistoryVersion[],
+    stillWanted: () => boolean,
+  ): Promise<boolean> {
+    return this.queued(async () => {
+      if (!stillWanted()) return false;
+      const old = await this.readTab(filePath);
+      const known = new Map<string, VersionBlob>();
+      for (const v of old?.versions ?? []) known.set(v.commit, v.blob);
+      await this.writeTab({
+        path: filePath,
+        complete: true,
+        versions: rows.map((r) => ({
+          commit: r.id,
+          date: r.date,
+          device: r.deviceLabel,
+          blob: known.get(r.id) ?? null,
+        })),
+      });
+      return true;
     });
   }
 
