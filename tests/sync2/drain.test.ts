@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkRetry from "../../src/sync2/retry-network";
+import NetworkRetry, { readNetworkErrorMark } from "../../src/sync2/retry-network";
 import {
   drainOnce,
   DrainDeps,
@@ -203,7 +203,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     retry: new NetworkRetry({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
-      sleep: async () => {},
     }),
     claimBatch: async () => {
       const next = batches.find((b) => !b.removed);
@@ -1928,8 +1927,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
         retry: new NetworkRetry({
           vault: vault as never,
           selfPluginId: PLUGIN_ID,
-          maxAttempts: 2,
-          sleep: async () => {},
         }),
       }),
     );
@@ -2293,35 +2290,26 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
 
   // ── E п.1-5: one wrapper test ────────────────────────────────────
 
-  it("E: transient NetworkError on the head read is retried by the injected NetworkRetry and the drain succeeds", async () => {
+  it("E: a NetworkError on the head read ends the drain with network-error, writes the mark, keeps the queue", async () => {
+    // Owner, 2026-11-15 (variant a): the GitHub client has already
+    // retried a request without an answer; the drain does not retry it a
+    // second time. It records the failure for the user (the mark behind
+    // the red sync icon and the Settings card) and stops cleanly.
     await setupAligned();
     await stageBatch({ "note.md": "C1\n" });
     const client = world.makeClient();
-    const origHead = client.getGuardedHead.bind(client);
-    let failures = 0;
     client.getGuardedHead = async () => {
-      if (failures < 2) {
-        failures += 1;
-        throw new NetworkError("flaky");
-      }
-      return origHead();
+      throw new NetworkError("Load failed");
     };
-    let sleeps = 0;
     const r = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkRetry({
-          vault: vault as never,
-          selfPluginId: PLUGIN_ID,
-          sleep: async () => {
-            sleeps += 1;
-          },
-        }),
+        retry: new NetworkRetry({ vault: vault as never, selfPluginId: PLUGIN_ID, now: () => 42 }),
       }),
     );
-    expect(r.status).toBe("ok");
-    expect(sleeps).toBe(2); // retried, not failed through
-    expect(r.pushedCommits).toHaveLength(1);
+    expect(r.status).toBe("network-error");
+    expect(batches[0].removed).toBe(false);
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ message: "Load failed", at: 42 });
   });
 
   it("422-CAP (I6): five consecutive 422s with no success → clean too-many-concurrent-pushes exit, queue intact", async () => {
@@ -2875,8 +2863,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
         retry: new NetworkRetry({
           vault: vault as never,
           selfPluginId: PLUGIN_ID,
-          maxAttempts: 1,
-          sleep: async () => {},
         }),
       }),
     );
@@ -3866,8 +3852,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
           retry: new NetworkRetry({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
-            maxAttempts: 1,
-            sleep: async () => {},
           }),
         }),
       );

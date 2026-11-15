@@ -7,19 +7,20 @@ import { Vault } from "../../mock-obsidian";
 import NetworkRetry, {
   hasNetworkErrorMark,
   networkErrorMarkPath,
+  readNetworkErrorMark,
 } from "../../src/sync2/retry-network";
 import { NetworkError, AuthError, ValidationError } from "../../src/errors";
 
-// §VIII category E п.6-8 — retryOnNetworkError (NEW-DRAIN §II.10).
-// The five drain call sites arrive with Phase 4; the helper's own
-// contract is pinned here.
+// §VIII category E п.6-8 — the drain's network boundary (NEW-DRAIN
+// §II.10). Owner, 2026-11-15 (variant a): it no longer retries — the
+// GitHub client already did — it writes the mark behind the red sync
+// icon and the Settings card, and clears it on the next success.
 
 const PLUGIN_ID = "git-easy-sync";
 
 describe("NetworkRetry (§VIII E.6-E.8)", () => {
   let dir: string;
   let vault: Vault;
-  let sleeps: number[];
 
   const markAbs = (): string =>
     path.join(
@@ -35,23 +36,19 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     new NetworkRetry({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
-      sleep: async (ms) => {
-        sleeps.push(ms);
-      },
       now: () => 1_234_567,
     });
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "retry-network-test-"));
     vault = new Vault(dir);
-    sleeps = [];
   });
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("E.6: persistent NetworkError → exactly MAX_ATTEMPTS tries, exponential backoff, mark written, error returned", async () => {
+  it("E.6: a NetworkError is NOT retried here — one call, the mark written, the error returned", async () => {
     const retry = makeRetry();
     let calls = 0;
     const { result, error } = await retry.run(async () => {
@@ -60,14 +57,13 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     });
     expect(result).toBeNull();
     expect(error).toBeInstanceOf(NetworkError);
-    expect(calls).toBe(5);
-    // Backoff between attempts: 1s, 2s, 4s, 8s — none after the last.
-    expect(sleeps).toEqual([1000, 2000, 4000, 8000]);
-    // The user-facing mark carries the reason.
+    expect(calls).toBe(1);
+    // The user-facing mark carries the reason and the time.
     const mark = JSON.parse(fs.readFileSync(markAbs(), "utf8"));
     expect(mark.message).toBe("socket died");
     expect(mark.at).toBe(1_234_567);
     expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(true);
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ message: "socket died", at: 1_234_567 });
   });
 
   it("E.7: TOKEN_EXPIRED / 422 are NOT retried — immediate return, no sleep, no mark", async () => {
@@ -85,22 +81,6 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
       expect(error).toBe(err);
       expect(calls).toBe(1);
     }
-    expect(sleeps).toEqual([]);
-    expect(fs.existsSync(markAbs())).toBe(false);
-  });
-
-  it("transient NetworkError that recovers within the budget → result returned, fewer attempts", async () => {
-    const retry = makeRetry();
-    let calls = 0;
-    const { result, error } = await retry.run(async () => {
-      calls += 1;
-      if (calls < 3) throw new NetworkError("blip");
-      return "payload";
-    });
-    expect(error).toBeNull();
-    expect(result).toBe("payload");
-    expect(calls).toBe(3);
-    expect(sleeps).toEqual([1000, 2000]);
     expect(fs.existsSync(markAbs())).toBe(false);
   });
 
@@ -139,6 +119,14 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     const run2 = makeRetry();
     await run2.run(async () => "recovered");
     expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(false);
+  });
+
+  it("a torn or foreign mark reads as no mark, never as an error", async () => {
+    fs.mkdirSync(path.dirname(markAbs()), { recursive: true });
+    fs.writeFileSync(markAbs(), '{"message":');
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toBeNull();
+    fs.writeFileSync(markAbs(), '{"message":5}');
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toBeNull();
   });
 
   it("mark path helper points inside .runtime (never a top-level plugin file)", () => {

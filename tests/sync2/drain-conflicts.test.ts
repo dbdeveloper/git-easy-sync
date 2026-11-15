@@ -172,8 +172,6 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       retry: new NetworkRetry({
         vault: vault as never,
         selfPluginId: PLUGIN_ID,
-        maxAttempts: 2,
-        sleep: async () => {},
       }),
       claimBatch: async () => {
         const next = batches.find((b) => !b.removed);
@@ -1949,8 +1947,6 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     retry: new NetworkRetry({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
-      maxAttempts: 2,
-      sleep: async () => {},
     }),
     claimBatch: async () => {
       const next = batches.find((b) => !b.removed);

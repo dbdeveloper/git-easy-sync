@@ -79,23 +79,23 @@ describe("NetworkRetry honours the cancel signal (the drain's retries)", () => {
     },
   };
 
-  it("cancel during the pause after a network error: returns CancelledError at once", async () => {
+  it("a cancelled run makes no call: returns CancelledError at once", async () => {
+    // The drain's boundary no longer retries (the GitHub client does,
+    // and its pauses honour the same signal) — what it owes Cancel is to
+    // start nothing once the person has pressed it.
     const s = new CancelSignal();
     const retry = new NetworkRetry({
       vault: vault as never,
       selfPluginId: "git-easy-sync",
-      baseDelayMs: 2000,
       cancelSignal: s,
     });
+    s.cancel();
     let attempts = 0;
-    const t0 = Date.now();
-    setTimeout(() => s.cancel(), 30);
     const out = await retry.run(async () => {
       attempts++;
-      throw new NetworkError("net down");
+      return "never";
     });
     expect(out.error).toBeInstanceOf(CancelledError);
-    expect(attempts).toBe(1);
-    expect(Date.now() - t0).toBeLessThan(1000);
+    expect(attempts).toBe(0);
   });
 });

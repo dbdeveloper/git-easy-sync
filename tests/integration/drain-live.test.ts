@@ -283,7 +283,6 @@ describe.skipIf(!integrationEnabled())(
           retry: new NetworkRetry({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
-            sleep: async () => {},
           }),
           claimBatch: async () =>
             cursor < batchQueue.length
@@ -494,7 +493,6 @@ describe.skipIf(!integrationEnabled())(
           retry: new NetworkRetry({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
-            sleep: async () => {},
           }),
           claimBatch: async () =>
             removed

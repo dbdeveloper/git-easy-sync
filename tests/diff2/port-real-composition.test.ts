@@ -156,8 +156,6 @@ describe("diff2 port real composition (drainOnce → conflicts.json → findAllC
     retry: new NetworkRetry({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
-      maxAttempts: 2,
-      sleep: async () => {},
     }),
     claimBatch: async () => batches.find((b) => !b.removed)?.claimed ?? null,
     removeBatchDir: async (d) => {
