@@ -8,6 +8,8 @@ import {
   statusBarSuffix,
   statusMenuState,
   syncTooltip,
+  syncRibbonTooltip,
+  networkErrorCardText,
   type StatusMenuItem,
 } from "../src/status-bar-model";
 
@@ -179,5 +181,34 @@ describe("ribbon tooltips — §8 sync / §9 diff", () => {
     expect(diffTooltip(0)).toBe("Diff-Panel");
     expect(diffTooltip(1)).toBe("Diff-Panel (1 file in conflict)");
     expect(diffTooltip(5)).toBe("Diff-Panel (5 files in conflict)");
+  });
+});
+
+// Owner, 2026-11-15: a sync that ended without a network turns the sync
+// icon red; hovering explains why and when, clicking tries again. The
+// same reason is in Settings → GitHub sync status, also after a restart.
+describe("the sync icon's tooltip and the Settings line for a network failure", () => {
+  const at = new Date(2026, 10, 15, 10, 31, 7).getTime(); // local time
+
+  it("🔑 network failure → reason, local time, what a click does", () => {
+    expect(syncRibbonTooltip({ tokenExpired: false, networkErrorAt: at, queueDepth: 3 })).toBe(
+      "Sync failed: no network (10:31). Click to try again",
+    );
+  });
+
+  it("an expired token outranks it — without a new token the network cannot help", () => {
+    expect(syncRibbonTooltip({ tokenExpired: true, networkErrorAt: at, queueDepth: 0 })).toBe("Token expired");
+  });
+
+  it("neither → the ordinary tooltip with the commit count", () => {
+    expect(syncRibbonTooltip({ tokenExpired: false, networkErrorAt: null, queueDepth: 2 })).toBe(
+      syncTooltip(2),
+    );
+  });
+
+  it("🔑 the Settings line: full local date and time, and when it goes away", () => {
+    expect(networkErrorCardText(at)).toBe(
+      "Last sync failed: no network (2026-11-15 10:31). It clears with the next successful sync.",
+    );
   });
 });

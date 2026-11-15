@@ -8,6 +8,7 @@ import NetworkRetry, {
   hasNetworkErrorMark,
   networkErrorMarkPath,
   readNetworkErrorMark,
+  writeNetworkErrorMark,
 } from "../../src/sync2/retry-network";
 import { NetworkError, AuthError, ValidationError } from "../../src/errors";
 
@@ -36,7 +37,6 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     new NetworkRetry({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
-      now: () => 1_234_567,
     });
 
   beforeEach(() => {
@@ -48,7 +48,7 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("E.6: a NetworkError is NOT retried here — one call, the mark written, the error returned", async () => {
+  it("E.6: a NetworkError is NOT retried here — one call, the error returned, no mark (the manager writes it)", async () => {
     const retry = makeRetry();
     let calls = 0;
     const { result, error } = await retry.run(async () => {
@@ -58,10 +58,13 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     expect(result).toBeNull();
     expect(error).toBeInstanceOf(NetworkError);
     expect(calls).toBe(1);
-    // The user-facing mark carries the reason and the time.
+    expect(fs.existsSync(markAbs())).toBe(false);
+  });
+
+  it("the mark: written with message and time, read back the same", async () => {
+    await writeNetworkErrorMark(vault as never, PLUGIN_ID, "socket died", 1_234_567);
     const mark = JSON.parse(fs.readFileSync(markAbs(), "utf8"));
-    expect(mark.message).toBe("socket died");
-    expect(mark.at).toBe(1_234_567);
+    expect(mark).toEqual({ message: "socket died", at: 1_234_567 });
     expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(true);
     expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ message: "socket died", at: 1_234_567 });
   });
@@ -109,15 +112,14 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     expect(fs.existsSync(markAbs())).toBe(false);
   });
 
-  it("failure path preserves the mark for the next run; the next run's first success clears it", async () => {
-    const run1 = makeRetry();
-    await run1.run(async () => {
-      throw new NetworkError("down");
+  it("a failed call leaves an existing mark; the next run's first success clears it", async () => {
+    await writeNetworkErrorMark(vault as never, PLUGIN_ID, "down", 1);
+    await makeRetry().run(async () => {
+      throw new NetworkError("still down");
     });
     expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(true);
 
-    const run2 = makeRetry();
-    await run2.run(async () => "recovered");
+    await makeRetry().run(async () => "recovered");
     expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(false);
   });
 

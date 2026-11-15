@@ -481,6 +481,9 @@ export interface DrainResult {
   // Set when status === "token-expired": the original 401/403 — the
   // manager's latch needs the class (invalid vs scope, §35).
   authErrorStatus?: 401 | 403;
+  // Set when status === "network-error": what the failed request said.
+  // The manager writes it into the `.sync_network_error` mark.
+  networkErrorMessage?: string;
 }
 
 const ERROR_422_CAP = 5;
@@ -3362,7 +3365,9 @@ function statusFromError(
     return r;
   }
   if (error instanceof NetworkError) {
-    return result("network-error");
+    const r = result("network-error");
+    r.networkErrorMessage = error.message;
+    return r;
   }
   // "Cancel sync" reached a retry loop or a request in flight
   // (CancelSignal): the ordinary cancelled exit, not an exception.

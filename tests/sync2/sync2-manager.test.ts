@@ -24,6 +24,7 @@ import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
 import { AuthError, NetworkError } from "../../src/errors";
+import { readNetworkErrorMark } from "../../src/sync2/retry-network";
 import manifest from "../../manifest.json";
 
 // THE SWITCH shell (Phase 5.5 step 4): the manager is a thin
@@ -463,6 +464,32 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     await commit;
     await drain;
     expect(replayDoneWhenDrainStarted).toBe(true);
+  });
+
+  // Owner, 2026-11-15: a sync that ends without a network leaves the
+  // `.sync_network_error` mark (red sync icon + Settings line). The
+  // manager writes it, for a network-error status AND for a NetworkError
+  // that left the drain as an exception.
+  it("🔑 a drain that ends with network-error writes the network mark; the pop-up error is a NetworkError", async () => {
+    deps.drainFn = async () => okResult({ status: "network-error", networkErrorMessage: "Load failed" });
+    const err = await manager.resumeQueue().catch((e) => e);
+    expect(err).toBeInstanceOf(NetworkError);
+    const mark = await readNetworkErrorMark(vault as never, PLUGIN_ID);
+    expect(mark?.message).toBe("Load failed");
+  });
+
+  it("a NetworkError thrown out of the drain writes the mark too", async () => {
+    deps.drainFn = async () => {
+      throw new NetworkError("Failed to fetch");
+    };
+    await manager.resumeQueue().catch(() => {});
+    expect((await readNetworkErrorMark(vault as never, PLUGIN_ID))?.message).toBe("Failed to fetch");
+  });
+
+  it("any other end writes no mark", async () => {
+    deps.drainFn = async () => okResult();
+    await manager.resumeQueue();
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toBeNull();
   });
 
   it("§II.16 🔑: a new drain starts with a CLEARED progress snapshot — no stale counters from the last run", async () => {

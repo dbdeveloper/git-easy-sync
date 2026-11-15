@@ -102,9 +102,10 @@ import {
   diffTooltip,
   statusBarSuffix,
   statusMenuState,
-  syncTooltip,
+  syncRibbonTooltip,
   type MenuActionKey,
 } from "./status-bar-model";
+import { readNetworkErrorMark } from "./sync2/retry-network";
 import {
   progressNoticeText,
   syncSummaryText,
@@ -494,6 +495,13 @@ export default class GitHubSyncPlugin extends Plugin {
   // UI elements that come and go with toggle settings.
   statusBarItem: HTMLElement | null = null;
   syncRibbonIcon: HTMLElement | null = null;
+  // When the last sync ended without a network: the time in the
+  // `.sync_network_error` mark, null when there is none (owner,
+  // 2026-11-15). Turns the sync icon red and is shown in Settings; read
+  // from disk at start and after every drain, so it survives a restart.
+  networkErrorAt: number | null = null;
+  // Settings → GitHub sync status repaints itself when the mark changes.
+  networkErrorRepaint: (() => void) | null = null;
   // E2 (TODO §6): the conflict count is folded into the single "GitHub"
   // status-bar item (statusBarItem) — the separate 🔀 indicator was removed.
   // SYNC2 §4.3: the ribbon sync-icon's badge now shows
@@ -761,6 +769,8 @@ export default class GitHubSyncPlugin extends Plugin {
         // (init() already seeded the flag) so a cold start with an expired token
         // shows the red "GitHub" word + red ribbon icon immediately.
         this.refreshTokenExpiredUI();
+        // …and a sync that ended without a network before the restart.
+        void this.refreshNetworkErrorUI();
 
         // #7 — the conflict count comes from findAllConflicts (vault.getFiles), whose
         // file index is only reliably populated at LAYOUT-READY. The initSync2 flush ran
@@ -2981,15 +2991,37 @@ export default class GitHubSyncPlugin extends Plugin {
   // while the latch is set. The click still routes through sync(), which the
   // pre-flight gate turns into the recovery modal, so no special click handler
   // is needed.
+  // Owner, 2026-11-15: a sync that ended without a network turns the
+  // icon red too; the tooltip says why and when, and a click is an
+  // ordinary Sync — its first successful request removes the mark and
+  // the icon returns to normal when the sync ends. An expired token
+  // outranks it in the tooltip.
   private refreshSyncRibbonTokenExpired(): void {
     const icon = this.syncRibbonIcon;
     if (!icon) return;
     const expired = this.tokenExpiredFlag?.isExpiredCached() ?? false;
     icon.toggleClass("git-easy-sync-ribbon-token-expired", expired);
+    icon.toggleClass(
+      "git-easy-sync-ribbon-network-error",
+      !expired && this.networkErrorAt !== null,
+    );
     setTooltip(
       icon,
-      expired ? "Token expired" : syncTooltip(this.currentQueueDepth),
+      syncRibbonTooltip({
+        tokenExpired: expired,
+        networkErrorAt: this.networkErrorAt,
+        queueDepth: this.currentQueueDepth,
+      }),
     );
+  }
+
+  // Read the `.sync_network_error` mark and repaint everything that shows
+  // it: the sync icon and, if open, the Settings card.
+  async refreshNetworkErrorUI(): Promise<void> {
+    const mark = await readNetworkErrorMark(this.app.vault, manifest.id);
+    this.networkErrorAt = mark?.at ?? null;
+    this.refreshSyncRibbonTokenExpired();
+    this.networkErrorRepaint?.();
   }
 
   // §35 — repaint every marker-driven surface at once (status-bar "GitHub" word +
@@ -3014,7 +3046,11 @@ export default class GitHubSyncPlugin extends Plugin {
       const expired = this.tokenExpiredFlag?.isExpiredCached() ?? false;
       setTooltip(
         this.syncRibbonIcon,
-        expired ? "Token expired" : syncTooltip(depth),
+        syncRibbonTooltip({
+          tokenExpired: expired,
+          networkErrorAt: this.networkErrorAt,
+          queueDepth: depth,
+        }),
       );
     }
     // Pick the target icon per the routing rule. The chosen icon
@@ -3302,7 +3338,11 @@ export default class GitHubSyncPlugin extends Plugin {
         // Same reasoning: idle is re-emitted too, and settling again
         // each time would keep refreshing the linger deadline so the
         // last line never expired.
-        if (s.state === "idle" && wasRunning) this.handleDrainIdle();
+        if (s.state === "idle" && wasRunning) {
+          this.handleDrainIdle();
+          // The drain wrote or removed the network mark — repaint.
+          void this.refreshNetworkErrorUI();
+        }
   }
 
   // The drain reached idle, however it got there. Extracted from the

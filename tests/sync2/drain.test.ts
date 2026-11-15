@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkRetry, { readNetworkErrorMark } from "../../src/sync2/retry-network";
+import NetworkRetry from "../../src/sync2/retry-network";
 import {
   drainOnce,
   DrainDeps,
@@ -2290,11 +2290,11 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
 
   // ── E п.1-5: one wrapper test ────────────────────────────────────
 
-  it("E: a NetworkError on the head read ends the drain with network-error, writes the mark, keeps the queue", async () => {
+  it("E: a NetworkError on the head read ends the drain with network-error and its message, keeps the queue", async () => {
     // Owner, 2026-11-15 (variant a): the GitHub client has already
     // retried a request without an answer; the drain does not retry it a
-    // second time. It records the failure for the user (the mark behind
-    // the red sync icon and the Settings card) and stops cleanly.
+    // second time. It stops cleanly and reports what the request said —
+    // the manager turns that into the mark behind the red sync icon.
     await setupAligned();
     await stageBatch({ "note.md": "C1\n" });
     const client = world.makeClient();
@@ -2304,12 +2304,12 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkRetry({ vault: vault as never, selfPluginId: PLUGIN_ID, now: () => 42 }),
+        retry: new NetworkRetry({ vault: vault as never, selfPluginId: PLUGIN_ID }),
       }),
     );
     expect(r.status).toBe("network-error");
+    expect(r.networkErrorMessage).toBe("Load failed");
     expect(batches[0].removed).toBe(false);
-    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ message: "Load failed", at: 42 });
   });
 
   it("422-CAP (I6): five consecutive 422s with no success → clean too-many-concurrent-pushes exit, queue intact", async () => {

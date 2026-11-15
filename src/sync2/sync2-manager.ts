@@ -64,6 +64,7 @@ import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
 import { AuthError, NetworkError } from "../errors";
+import { writeNetworkErrorMark } from "./retry-network";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, replayProgress } from "./vault-step-progress";
@@ -786,6 +787,16 @@ export class Sync2Manager {
     return this.running;
   }
 
+  private async markNetworkFailure(message: string): Promise<void> {
+    try {
+      await writeNetworkErrorMark(this.deps.vault, this.deps.selfPluginId, message, Date.now());
+    } catch (err) {
+      // The mark is a hint for the person; failing to write it must not
+      // change how the sync ends.
+      this.deps.logger.warn("Sync2 drain: could not record the network failure", { err: `${err}` });
+    }
+  }
+
   recordDrainError(err: unknown): void {
     const message = err instanceof Error ? err.message : String(err);
     const status =
@@ -1336,8 +1347,20 @@ export class Sync2Manager {
       let r: DrainResult;
       try {
         r = await (this.deps.drainFn ?? drainOnce)(this.buildDeps());
+      } catch (err) {
+        // A network failure that left the drain as an exception rather
+        // than a status is still a sync that ended without a network.
+        if (err instanceof NetworkError) await this.markNetworkFailure(err.message);
+        throw err;
       } finally {
         this.gitkeepsBeingRemoved.clear();
+      }
+      // The ONE place the `.sync_network_error` mark is written (owner,
+      // 2026-11-15): whichever drain request failed, the sync icon turns
+      // red and Settings says why; the next run's first successful
+      // request removes it (NetworkRetry).
+      if (r.status === "network-error") {
+        await this.markNetworkFailure(r.networkErrorMessage ?? "network error");
       }
 
       // Vault-step outcome → UI signals (independent of status: the

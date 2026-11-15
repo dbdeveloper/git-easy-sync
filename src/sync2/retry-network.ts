@@ -5,15 +5,20 @@
 // which classifies it as a NetworkError at its transport boundary. A
 // second layer of retries on top multiplied the wait without a network
 // to about three minutes (owner chose variant (a): one layer, the
-// client's). What stays here is what only the drain can do:
+// client's). What stays here:
 //
-//   - a NetworkError that reaches the drain writes the
-//     `.runtime/.sync_network_error` mark ({message, at}) and is
-//     returned, so the drain ends with the "network-error" status;
-//   - the mark is removed ONCE per run, on the FIRST successful network
-//     call — not on run start (that would claim "network is fine"
-//     before the first real attempt), and not on every success;
+//   - the error is returned, never thrown, so the drain ends with a
+//     status ("network-error" for a NetworkError);
+//   - the `.runtime/.sync_network_error` mark is removed ONCE per run,
+//     on the FIRST successful network call — not on run start (that
+//     would claim "network is fine" before the first real attempt), and
+//     not on every success;
 //   - a cancelled run returns CancelledError before the call.
+//
+// The mark is WRITTEN in one place: by the manager, whenever a drain ends
+// with a network failure (Sync2Manager.drain → writeNetworkErrorMark) —
+// whichever drain request failed, including the ones that do not pass
+// through here (tree building, uploads, the merge's downloads).
 //
 // The mark is what the user sees after the drain is over, even after a
 // restart: the sync ribbon icon turns red with the reason and the time
@@ -28,7 +33,7 @@
 
 import type { CancelSignal } from "../cancel-signal";
 import { normalizePath, type Vault } from "obsidian";
-import { CancelledError, NetworkError } from "../errors";
+import { CancelledError } from "../errors";
 
 export const NETWORK_ERROR_MARK_NAME = ".sync_network_error";
 
@@ -51,8 +56,6 @@ export async function hasNetworkErrorMark(
 export interface NetworkRetryDeps {
   vault: Vault;
   selfPluginId: string;
-  // Injectable so tests can pin the mark's time.
-  now?: () => number;
   // "Cancel sync" (owner, 2026-10-11): no call starts once cancelled,
   // and run() returns a CancelledError.
   cancelSignal?: CancelSignal;
@@ -88,7 +91,6 @@ export type RetryOutcome<T> =
 export default class NetworkRetry {
   private readonly vault: Vault;
   private readonly selfPluginId: string;
-  private readonly now: () => number;
   private readonly cancelSignal: CancelSignal | undefined;
   // Clear-once-per-run latch (see header).
   private clearedThisRun = false;
@@ -96,12 +98,10 @@ export default class NetworkRetry {
   constructor(deps: NetworkRetryDeps) {
     this.vault = deps.vault;
     this.selfPluginId = deps.selfPluginId;
-    this.now = deps.now ?? (() => Date.now());
     this.cancelSignal = deps.cancelSignal;
   }
 
-  // Returns (result, error) — error null on success. A NetworkError also
-  // writes the mark; every other error is returned untouched.
+  // Returns (result, error) — error null on success; the error untouched.
   async run<T>(op: () => Promise<T>): Promise<RetryOutcome<T>> {
     if (this.cancelSignal?.isCancelled) {
       return { result: null, error: new CancelledError() };
@@ -111,7 +111,6 @@ export default class NetworkRetry {
       await this.markNetworkRecoveredIfNeeded();
       return { result, error: null };
     } catch (e) {
-      if (e instanceof NetworkError) await this.writeNetworkErrorMark(e);
       return { result: null, error: e };
     }
   }
@@ -124,20 +123,26 @@ export default class NetworkRetry {
       await this.vault.adapter.remove(p);
     }
   }
+}
 
-  private async writeNetworkErrorMark(e: NetworkError): Promise<void> {
-    const p = networkErrorMarkPath(this.vault, this.selfPluginId);
-    const dir = p.slice(0, p.lastIndexOf("/"));
-    let acc = "";
-    for (const part of dir.split("/")) {
-      acc = acc === "" ? part : `${acc}/${part}`;
-      if (!(await this.vault.adapter.exists(acc))) {
-        await this.vault.adapter.mkdir(acc);
-      }
+// Record that a sync ended without a network (owner, 2026-11-15): the
+// mark behind the red sync icon and the Settings line. Written by the
+// manager when a drain ends with a network failure; removed by the next
+// run's first successful request (NetworkRetry).
+export async function writeNetworkErrorMark(
+  vault: Vault,
+  selfPluginId: string,
+  message: string,
+  at: number,
+): Promise<void> {
+  const p = networkErrorMarkPath(vault, selfPluginId);
+  const dir = p.slice(0, p.lastIndexOf("/"));
+  let acc = "";
+  for (const part of dir.split("/")) {
+    acc = acc === "" ? part : `${acc}/${part}`;
+    if (!(await vault.adapter.exists(acc))) {
+      await vault.adapter.mkdir(acc);
     }
-    await this.vault.adapter.write(
-      p,
-      JSON.stringify({ message: e.message, at: this.now() }),
-    );
   }
+  await vault.adapter.write(p, JSON.stringify({ message, at }));
 }

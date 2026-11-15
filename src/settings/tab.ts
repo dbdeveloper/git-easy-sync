@@ -29,6 +29,7 @@ import {
 import { cleanLogsDescription } from "src/settings/log-size";
 import { deconflictDeviceLabel } from "src/sync2/conflict-siblings";
 import { tokenExpiredMessage } from "src/token-expired-flag";
+import { networkErrorCardText } from "src/status-bar-model";
 import {
   probeGitHubConnection,
   type ProbeHttpGet,
@@ -75,6 +76,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     // the page. Clean up the subscription so we don't leak.
     this.drainStatusUnsubscribe?.();
     this.drainStatusUnsubscribe = null;
+    this.plugin.networkErrorRepaint = null;
     if (this.drainStatusTickTimer !== null) {
       clearInterval(this.drainStatusTickTimer);
       this.drainStatusTickTimer = null;
@@ -1231,6 +1233,10 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
         errorLine.setText(
           `⚠ Last error (${ago}s ago): ${status.lastError.message}`,
         );
+      } else if (this.plugin.networkErrorAt !== null) {
+        // The last sync ended without a network, and nothing newer is in
+        // memory — after a restart above all (owner, 2026-11-11/15).
+        errorLine.setText(`⚠ ${networkErrorCardText(this.plugin.networkErrorAt)}`);
       } else {
         errorLine.setText("");
       }
@@ -1249,6 +1255,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     // which change the latch without emitting a drain-status event.
     this.drainStatusRefresh = () =>
       render(this.plugin.sync2Manager.getDrainStatus());
+    this.plugin.networkErrorRepaint = this.drainStatusRefresh;
 
     this.drainStatusUnsubscribe = this.plugin.sync2Manager.setDrainStatusListener(
       (s) => render(s),
