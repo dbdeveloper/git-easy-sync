@@ -241,7 +241,7 @@ export function makeVaultFileReader(
 
     async remove(path) {
       const normalized = normalizePath(path);
-      if (!(await deps.vault.adapter.exists(normalized))) return;
+      if (!(await deps.vault.adapter.exists(normalized))) return false;
       // Owner, 2026-10-05: a deletion that ARRIVES FROM THE SERVER never
       // removes our own plugin. A clean-up of the repo on GitHub deleted
       // main.js/manifest.json/styles.css here and the running sync plugin
@@ -269,7 +269,7 @@ export function makeVaultFileReader(
           "VaultFileReader: remote deletion of a managed .gitignore NOT applied (kept with its rules; the next commit restores it on the server)",
           { path: normalized },
         );
-        return;
+        return false;
       }
       // And Obsidian's own settings — every file DIRECTLY in the config
       // dir (app.json, appearance.json, hotkeys.json, …), owner
@@ -287,7 +287,7 @@ export function makeVaultFileReader(
           "VaultFileReader: remote deletion of an Obsidian settings file NOT applied (kept; the next commit restores it on the server)",
           { path: normalized },
         );
-        return;
+        return false;
       }
       const ownDir = `${deps.vault.configDir}/plugins/${deps.selfPluginId}/`;
       if (normalized.startsWith(ownDir)) {
@@ -295,7 +295,7 @@ export function makeVaultFileReader(
           "VaultFileReader: remote deletion of our own plugin file NOT applied (kept; the next commit restores it on the server)",
           { path: normalized },
         );
-        return;
+        return false;
       }
       if (isGitkeep(normalized)) deps.gitkeepsBeingRemoved?.add(normalized);
       // GITKEEP I38: an empty marker is not worth a place in the Deleted
@@ -311,6 +311,7 @@ export function makeVaultFileReader(
         }
       }
       await deps.vault.adapter.remove(normalized);
+      return true;
     },
   };
 }

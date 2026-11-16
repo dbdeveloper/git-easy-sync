@@ -245,7 +245,12 @@ export interface VaultFileReader {
   canonicalize?(path: string, bytes: ArrayBuffer): ArrayBuffer;
   // Vault-step apply: write merged/remote bytes, or delete the path.
   write(path: string, bytes: ArrayBuffer): Promise<void>;
-  remove(path: string): Promise<void>;
+  // true when the file was really removed — false when it was not there,
+  // or when the writer refused (our plugin, our managed .gitignore files,
+  // a file directly in the config folder: kept, and the next commit sends
+  // it back). Only a real removal is reported as received (owner,
+  // 2026-11-15).
+  remove(path: string): Promise<boolean>;
   // GITKEEP I29 — the empty-folder sweep: a folder's direct entries
   // (null = it does not exist), and removing a folder that is EMPTY.
   // Optional: absent = no sweep (test fakes that do not model folders).
@@ -834,8 +839,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         .filter((p: string) => !seen.has(p));
       for (const p of gone) {
         sweepFrom.push(p);
-        if ((await deps.vaultFiles.stat(p)) !== null) {
-          await deps.vaultFiles.remove(p);
+        if ((await deps.vaultFiles.stat(p)) !== null && (await deps.vaultFiles.remove(p))) {
           vaultStepRemoves.push(p);
         }
       }
@@ -2958,8 +2962,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     }
     if (v.mode === DELETED || v.sha === DELETED_SHA_HASH) {
       sweepFrom.push(path);
-      if (vaultEntry !== null) {
-        await deps.vaultFiles.remove(path);
+      if (vaultEntry !== null && (await deps.vaultFiles.remove(path))) {
         vaultStepRemoves.push(path);
       }
       tracked.base = tracked.remote;

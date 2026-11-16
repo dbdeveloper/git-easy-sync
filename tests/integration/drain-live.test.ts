@@ -74,8 +74,8 @@ class MemVaultFiles implements VaultFileReader {
   async write(p: string, bytes: ArrayBuffer) {
     this.files.set(p, { content: dec(bytes), mtime: 999_999 });
   }
-  async remove(p: string) {
-    this.files.delete(p);
+  async remove(p: string): Promise<boolean> {
+    return this.files.delete(p);
   }
 
   // Self-update staging (owner, 2026-10-01). Modelled, not stubbed:

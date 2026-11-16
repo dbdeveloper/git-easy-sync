@@ -1827,6 +1827,27 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     });
   });
 
+  // Owner, 2026-11-15 (chapter-4 gap): a remote deletion the vault
+  // writer REFUSES (our plugin, our managed .gitignore files, files
+  // directly in the config folder) was still reported as removed — the
+  // sync summary counted it as received, and for our own manifest the
+  // manager reported the plugin "removed" and reloaded it.
+  it("a remote deletion the vault writer refuses is NOT reported as removed", async () => {
+    const SETTINGS = ".obsidian/app.json";
+    baseCommit = await world.commitFiles({ [SETTINGS]: "{}\n", "gone.md": "x\n" });
+    for (const [p, c] of [[SETTINGS, "{}\n"], ["gone.md", "x\n"]] as const) {
+      baselines.set(p, { baselineSha: await sha(c), mtime: 50, size: enc(c).byteLength });
+      vaultFiles.files.set(p, { content: c, mtime: 50 });
+    }
+    await world.commitFiles({ [SETTINGS]: null, "gone.md": null }); // another device deleted both
+    const orig = vaultFiles.remove.bind(vaultFiles);
+    vaultFiles.remove = async (p: string) => (p === SETTINGS ? false : orig(p)); // the writer's guard
+    const r = await drainOnce(makeDeps());
+    expect(r.status).toBe("ok");
+    expect(r.vaultStepRemoves).toEqual(["gone.md"]);
+    expect(vaultFiles.files.has(SETTINGS)).toBe(true);
+  });
+
   it("B.8: vault edited DURING the drain (differs from base) + remote change → vault-step diff3 merges into the vault", async () => {
     await setupAligned();
     await world.commitFiles({ "note.md": "one\ntwo\nR1\n" });

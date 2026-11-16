@@ -216,7 +216,9 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       }
       const r = reader();
       for (const f of ["main.js", "manifest.json", "styles.css", ".gitignore"]) {
-        await r.remove(`${dir}/${f}`);
+        // It SAYS it removed nothing (owner, 2026-11-15) — the drain
+        // must not report a removal that did not happen.
+        expect(await r.remove(`${dir}/${f}`), f).toBe(false);
         expect(await vault.adapter.exists(`${dir}/${f}`), f).toBe(true);
       }
       expect(captured).toEqual([]);
@@ -240,7 +242,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       for (const g of all) await vault.adapter.write(g, "*.log\n");
       const r = reader();
       for (const g of all) {
-        await r.remove(g);
+        expect(await r.remove(g), g).toBe(false);
         expect(await vault.adapter.exists(g), g).toBe(true);
       }
       expect(captured).toEqual([]);
@@ -252,8 +254,9 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       // the old one on every device would undo that decision.
       const f = ".obsidian/plugins/templater/.gitignore";
       await vault.adapter.write(f, "*.log\n");
-      await reader().remove(f);
+      expect(await reader().remove(f)).toBe(true); // and it says so
       expect(await vault.adapter.exists(f)).toBe(false);
+      expect(await reader().remove(f)).toBe(false); // already gone: nothing removed
     });
 
     it("remove: a file merely NAMED like it (notes.gitignore.md, .gitignore.bak) is removed as before", async () => {
@@ -275,7 +278,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       for (const f of core) await vault.adapter.write(f, "{}");
       const r = reader();
       for (const f of core) {
-        await r.remove(f);
+        expect(await r.remove(f), f).toBe(false);
         expect(await vault.adapter.exists(f), f).toBe(true);
       }
       expect(captured).toEqual([]);

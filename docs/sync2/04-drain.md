@@ -757,7 +757,8 @@ A few cases are handled on the way:
   files the plugin manages, or to files directly inside configDir (chapter 2). The
   file's baseline is still removed, so the next Commit finds it as a new file and
   sends it back: these files protect the plugin and the vault, and are restored on
-  purpose.
+  purpose. Such a refused deletion is not reported as received, and it does not
+  count as removing a plugin.
 - **The plugin's own code** is never written live; a new version of it is set aside
   and installed at the next start (chapter 7). Its tracked record is dropped, so its
   baseline stays at the old version until the new one is installed.
@@ -1033,15 +1034,13 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Items 1 and 2 were
-read in the code; item 3 is suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. Item 1 was
+read in the code; item 2 is suspected from reading and not yet reproduced by
 a test.
 
-1. **A deletion that phase 5 refused** (the protected files of §4.11) is still counted
-   as received in the sync summary.
-2. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
+1. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
    not checked again before the write.
-3. **A force push whose old commit GitHub still has.** Discovery switches to the full
+2. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does

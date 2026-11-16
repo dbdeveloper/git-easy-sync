@@ -322,13 +322,14 @@ export class FakeVaultFiles {
     this.files.set(p, { content: dec(this.canonicalize(p, bytes)), mtime: 999_999 });
   }
 
-  async remove(p: string): Promise<void> {
+  async remove(p: string): Promise<boolean> {
     this.removed.push(p);
     this.files.delete(p);
     // A real file system keeps the emptied folder (GITKEEP I29).
     for (let d = p.slice(0, Math.max(0, p.lastIndexOf("/"))); d !== ""; d = d.slice(0, Math.max(0, d.lastIndexOf("/")))) {
       this.folders.add(d);
     }
+    return true;
   }
 
   // Folders as a file system has them: implied by the files, plus the
