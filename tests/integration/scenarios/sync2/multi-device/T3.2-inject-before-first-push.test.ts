@@ -32,7 +32,7 @@ import {
 // before pushing, so the concurrent edits must go through the normal
 // defer/reconcile route and never be silently clobbered (I2).
 //
-// Same harness as G9 (updateBranchHead wrapper), injection at call 1.
+// Same harness as G9 (main ref update wrapper), injection at call 1.
 // Local edits touch note1..note4 (one batch each); the injection
 // rewrites note3+note4 remotely. Both are same-line collisions
 // ("ours i" vs "theirs i" over "base i"), so the expected outcome is
@@ -93,10 +93,10 @@ describe.skipIf(!integrationEnabled())(
         }
         expect((await client.queue.list()).length).toBe(N);
 
-        // Inject at the FIRST updateBranchHead call.
+        // Inject at the FIRST main ref update.
         // THE SWITCH re-derivation: the new engine moves the main ref
         // via updateReference (pushCommitFromTree), never the old
-        // updateBranchHead. Count ONLY main-ref PATCHes — the
+        // main ref update. Count ONLY main-ref PATCHes — the
         // conflict branch PATCHes a different ref.
         const gh = client.client as unknown as {
           updateReference: (a: {

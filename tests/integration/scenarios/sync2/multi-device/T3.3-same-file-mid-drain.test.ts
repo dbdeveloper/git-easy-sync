@@ -76,12 +76,12 @@ describe.skipIf(!integrationEnabled())(
         }
         expect((await client.queue.list()).length).toBe(N);
 
-        // Inject at the SECOND updateBranchHead call — batch #2's own
+        // Inject at the SECOND main ref update — batch #2's own
         // push. Call 1 (batch #1, note1) runs clean, so the count is
         // deterministic up to the injection point.
         // THE SWITCH re-derivation: the new engine moves the main ref
         // via updateReference (pushCommitFromTree), never the old
-        // updateBranchHead. Count ONLY main-ref PATCHes — the
+        // main ref update. Count ONLY main-ref PATCHes — the
         // conflict branch PATCHes a different ref.
         const gh = client.client as unknown as {
           updateReference: (a: {

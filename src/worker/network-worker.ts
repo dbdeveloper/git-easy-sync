@@ -7,7 +7,7 @@
 // validation. Stage 6 migrates all GitHub API surface here:
 // getBranchHead, getContentsAtRef (incl. Blobs-API fallback),
 // getBlob, getCompare, getTree, createBlob, createTree,
-// createCommit, updateBranchHead — plus retry / rate-limit /
+// createCommit, updateReference — plus retry / rate-limit /
 // error-classification policy.
 //
 // Why a SINGLE network worker (not a pool):

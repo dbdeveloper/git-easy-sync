@@ -4,8 +4,10 @@
 
 // Field bug 2026-05-31: a 422 "Update is not a fast forward" on
 // PATCH /git/refs was treated as transient (isWriteRetriableStatus),
-// so updateBranchHead retried it ~6× over ~33s of backoff and read
-// as a hang. The fix routes ref updates through
+// so the ref update retried it ~6× over ~33s of backoff and read
+// as a hang. (Pinned on updateReference — the drain's only way to move
+// main since the old updateBranchHead was removed as dead code,
+// 2026-11-16.) The fix routes ref updates through
 // isRefUpdateRetriableStatus, which fails fast on 422 so the next
 // drain reconciles instead. These tests pin: ONE PATCH on 422 (no
 // retry), but still-retried on genuinely-transient 503.
@@ -78,7 +80,7 @@ function patchCounter(status: number): {
   };
 }
 
-describe("GithubClient.updateBranchHead — ref-update retry policy", () => {
+describe("GithubClient.updateReference — ref-update retry policy", () => {
   let cleanup: () => void;
   afterEach(() => {
     installRequestFaultInjector(null);
@@ -93,7 +95,7 @@ describe("GithubClient.updateBranchHead — ref-update retry policy", () => {
 
     await expect(
       // retry: true would have retried the OLD behaviour ~6×.
-      f.client.updateBranchHead({ sha: "deadbeef", retry: true, maxRetries: 5 }),
+      f.client.updateReference({ ref: "heads/main", sha: "deadbeef", retry: true, maxRetries: 5 }),
     ).rejects.toThrow(/422/);
 
     // The whole point of the fix: a single attempt, no backoff loop.
@@ -112,7 +114,7 @@ describe("GithubClient.updateBranchHead — ref-update retry policy", () => {
     // maxRetries blows past a 5s timeout is itself a re-statement of
     // the field hang the 422 fix removes.)
     await expect(
-      f.client.updateBranchHead({ sha: "deadbeef", retry: true, maxRetries: 1 }),
+      f.client.updateReference({ ref: "heads/main", sha: "deadbeef", retry: true, maxRetries: 1 }),
     ).rejects.toThrow(/503/);
 
     // 1 initial + 1 retry = 2 attempts. Transient statuses are
@@ -127,7 +129,7 @@ describe("GithubClient.updateBranchHead — ref-update retry policy", () => {
     c.inject();
 
     await expect(
-      f.client.updateBranchHead({ sha: "deadbeef" }),
+      f.client.updateReference({ ref: "heads/main", sha: "deadbeef" }),
     ).rejects.toThrow(/422/);
 
     expect(c.count()).toBe(1);

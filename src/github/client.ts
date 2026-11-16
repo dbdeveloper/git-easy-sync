@@ -1324,13 +1324,11 @@ export default class GithubClient {
   async updateReference({
     ref,
     sha,
-    force = false,
     retry = false,
     maxRetries = 5,
   }: {
     ref: string;
     sha: string;
-    force?: boolean;
     retry?: boolean;
     maxRetries?: number;
   }): Promise<void> {
@@ -1341,10 +1339,12 @@ export default class GithubClient {
             url: `https://api.github.com/repos/${this.settings.githubOwner}/${this.settings.githubRepo}/git/refs/${ref}`,
             headers: this.headers(),
             method: "PATCH",
-            body: JSON.stringify({ sha, force }),
+            // Never forced: forcing main is how another device's work
+            // would be overwritten (SYNC2 chapter 4).
+            body: JSON.stringify({ sha, force: false }),
             throw: false,
           },
-          `ref ${ref}${force ? " (force)" : ""}`,
+          `ref ${ref}`,
         );
       },
       // Ref-update predicate: a 422 ("not a fast forward") is
@@ -1517,63 +1517,6 @@ export default class GithubClient {
       );
     }
     return response.json.object.sha;
-  }
-
-  /**
-   * Updates the branch head to point to a new commit.
-   *
-   * @param sha The SHA of the commit to point to
-   * @param force If true, allow non-fast-forward updates (e.g. pointing the
-   *   ref to an unrelated root commit). Used by bootstrap to collapse the
-   *   bare-repo seed commit and the real initial commit into a single
-   *   visible "Initial commit" on the branch.
-   * @param retry Whether to retry the request on failure (default: false)
-   * @param maxRetries Maximum number of retry attempts (default: 5)
-   */
-  async updateBranchHead({
-    sha,
-    force = false,
-    retry = false,
-    maxRetries = 5,
-  }: {
-    sha: string;
-    force?: boolean;
-    retry?: boolean;
-    maxRetries?: number;
-  }) {
-    const response = await this.retryUntil(
-      async () => {
-        return this.timed(
-          {
-            url: `https://api.github.com/repos/${this.settings.githubOwner}/${this.settings.githubRepo}/git/refs/heads/${this.settings.githubBranch}`,
-            headers: this.headers(),
-            method: "PATCH",
-            body: JSON.stringify({
-              sha: sha,
-              force,
-            }),
-            throw: false,
-          },
-          `branch head${force ? " (force)" : ""}`,
-        );
-      },
-      // Ref-update predicate: 422 "not a fast forward" is
-      // non-transient (the head moved; retrying the identical PATCH
-      // can't help). Fail fast → next drain reconciles. Was
-      // isWriteRetriableStatus, which retried 422 ~6× over ~33s and
-      // read as a hang (field report 2026-05-31). See
-      // isRefUpdateRetriableStatus + SYNC2.md §4.1.
-      (res) => !isRefUpdateRetriableStatus(res.status),
-      retry ? maxRetries : 0,
-    );
-
-    if (response.status < 200 || response.status >= 400) {
-      this.logger.error("Failed to update branch head sha", response);
-      throw makeGithubAPIError(
-        response.status,
-        `Failed to update branch head sha, status ${response.status}`,
-      );
-    }
   }
 
   /**

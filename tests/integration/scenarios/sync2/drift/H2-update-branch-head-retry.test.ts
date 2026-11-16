@@ -25,13 +25,13 @@ import {
   sync2AllAndAssertNoErrors,
 } from "../helpers";
 
-// H2 — transient failure on updateBranchHead. The previous tree +
+// H2 — transient failure on the main ref update (updateReference). The previous tree +
 // commit calls already succeeded, so on the underlying retry the
 // SAME commit sha is reused: exactly one user-visible commit lands,
 // not two, no orphans we'd need to clean up.
 
 describe.skipIf(!integrationEnabled())(
-  "sync2 H2 — updateBranchHead transient failure recovery",
+  "sync2 H2 — main ref update: failure recovery",
   () => {
     let client: Sync2TestClient | undefined;
     let branch: string;

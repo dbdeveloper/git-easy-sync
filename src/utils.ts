@@ -143,13 +143,13 @@ export function isRetriableStatus(status: number): boolean {
  * the start of seedBareRepo.
  *
  * WRITE endpoints (`createTree`, `createCommit`, `createBlob`,
- * `updateBranchHead`, `createFile`) can hit a different 409: GitHub's
+ * `updateReference`, `createFile`) can hit a different 409: GitHub's
  * own docs phrase it as "the Git repository is empty or
  * **unavailable**", where "unavailable" includes the brief window
  * where a freshly-written ref or commit hasn't propagated across
  * GitHub's internal replicas yet (observed empirically as a ~20%
  * flake on a second sync issued ~10ms after a first sync's
- * `updateBranchHead` completed — see GitHub Community discussion
+ * `updateReference` completed — see GitHub Community discussion
  * #62198 for the same shape). `retryUntil`'s exponential backoff
  * (1s → 2s → 4s …) reliably clears the window; non-flaky runs pay
  * nothing because the very first attempt returns 200.
@@ -161,7 +161,7 @@ export function isWriteRetriableStatus(status: number): boolean {
 
 /**
  * Retry predicate for git-ref UPDATES (PATCH /git/refs/heads/...),
- * i.e. `updateBranchHead` / `updateReference`. Identical to the
+ * i.e. `updateReference`. Identical to the
  * write predicate EXCEPT it does NOT retry 422.
  *
  * A 422 on a ref update is "Update is not a fast forward" (or a

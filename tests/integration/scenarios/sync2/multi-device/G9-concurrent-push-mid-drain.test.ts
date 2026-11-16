@@ -32,7 +32,7 @@ import {
 // each (note1..note10). During the drain, right before the 6th commit's
 // push, another device changes note7..note10 (files that C7..C10 also
 // touch — NOT note6). Injecting via a wrapper around the client's
-// updateBranchHead: on the 6th call it writes the remote changes (moving
+// the main ref update: on the 6th call it writes the remote changes (moving
 // the branch head), so our 6th push 422s naturally.
 //
 // Question: do C7..C10 CLOBBER the concurrent remote changes to
@@ -127,7 +127,7 @@ describe.skipIf(!integrationEnabled())(
         const out: string[] = [];
         const snapshot = async (label: string): Promise<void> => {
           out.push(`--- ${label} ---`);
-          out.push(`updateBranchHead calls so far: ${callLog.length} [${callLog.join(",")}]`);
+          out.push(`main ref updates so far: ${callLog.length} [${callLog.join(",")}]`);
           for (let i = 1; i <= N; i++) {
             let remote: string;
             try {
