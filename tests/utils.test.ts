@@ -232,10 +232,10 @@ describe("retryUntil — throw-side retry on connection errors", () => {
 // Sanity — the status predicates exported alongside should keep
 // behaving as documented, no regressions from the throw-side patch.
 describe("status retry predicates (regression sanity)", () => {
-  it("isRetriableStatus: 5xx, 429, 422 → true; 4xx (non-429/422) → false", () => {
+  it("isRetriableStatus: 5xx, 422 → true; other 4xx → false (a 429 is a RateLimitError before it gets here)", () => {
     expect(isRetriableStatus(500)).toBe(true);
     expect(isRetriableStatus(502)).toBe(true);
-    expect(isRetriableStatus(429)).toBe(true);
+    expect(isRetriableStatus(429)).toBe(false);
     expect(isRetriableStatus(422)).toBe(true);
     expect(isRetriableStatus(404)).toBe(false);
     expect(isRetriableStatus(401)).toBe(false);
@@ -252,8 +252,8 @@ describe("status retry predicates (regression sanity)", () => {
     // The fix (field report 2026-05-31): a 422 on PATCH /git/refs is
     // "not a fast forward" — non-transient, must NOT retry.
     expect(isRefUpdateRetriableStatus(422)).toBe(false);
-    // Genuinely-transient statuses still retry.
-    expect(isRefUpdateRetriableStatus(429)).toBe(true);
+    // Genuinely-transient statuses still retry. (A 429 never reaches a
+    // status predicate: it is a RateLimitError the moment it arrives.)
     expect(isRefUpdateRetriableStatus(500)).toBe(true);
     expect(isRefUpdateRetriableStatus(503)).toBe(true);
     expect(isRefUpdateRetriableStatus(409)).toBe(true);

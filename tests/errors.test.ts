@@ -87,21 +87,6 @@ describe("errors — class hierarchy", () => {
     expect(new GithubAPIError("x", 502).status).toBe(502);
   });
 
-  it("`retriable` flag is class-driven (NetworkError + RateLimitError = true; others = false)", () => {
-    // Catch sites + retryUntil consult `error.retriable` rather
-    // than re-deriving from the status code at every call site.
-    expect(new NetworkError("x").retriable).toBe(true);
-    expect(new RateLimitError("x").retriable).toBe(true);
-
-    expect(new GithubAPIError("x", 500).retriable).toBe(false);
-    expect(new NotFoundError("x").retriable).toBe(false);
-    expect(new ConflictError("x").retriable).toBe(false);
-    expect(new ValidationError("x").retriable).toBe(false);
-    expect(new AuthError("x", 403).retriable).toBe(false);
-    expect(new PlatformError("x").retriable).toBe(false);
-    expect(new StaleStateError("x").retriable).toBe(false);
-  });
-
   it("`body` is preserved when passed (for §7.4 message-body inspection)", () => {
     // PSEUDO-MERGE-MODE §13 decided that all 422 → ValidationError, with
     // sub-causes distinguished by `body.message`. The catch sites
@@ -160,13 +145,6 @@ describe("errors — makeGithubAPIError dispatch", () => {
     const err = makeGithubAPIError(403, "forbidden");
     expect(err).toBeInstanceOf(AuthError);
     expect(err.status).toBe(403);
-  });
-
-  it("429 → RateLimitError (retriable=true)", () => {
-    const err = makeGithubAPIError(429, "rate-limited");
-    expect(err).toBeInstanceOf(RateLimitError);
-    expect(err.status).toBe(429);
-    expect(err.retriable).toBe(true);
   });
 
   it("unmapped status (e.g. 500) → base GithubAPIError", () => {

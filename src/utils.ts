@@ -121,13 +121,17 @@ export async function calculateGitBlobSHA(
 /**
  * Decide whether an HTTP status from a GitHub API call is worth retrying.
  *
- *  Retry: 422 (state-conflict), 429 (rate limit), 5xx (transient server).
- *  Don't retry: 401 (bad token), 403 (permission / abuse), 404 (wrong
+ *  Retry: 422 (state-conflict), 5xx (transient server).
+ *  Don't retry: 401 (bad token), 403 (permission), 404 (wrong
  *  repo / branch), other 4xx — configuration / auth problems where
  *  retrying just delays the inevitable error notice.
+ *  GitHub's request limit (429, or 403 with the limit spent) never gets
+ *  here: the client turns it into a RateLimitError the moment the answer
+ *  arrives (client.ts throwIfRateLimited), and retryUntil waits only a
+ *  short retry-after (RATE_LIMIT_WAIT_BUDGET_MS).
  */
 export function isRetriableStatus(status: number): boolean {
-  if (status === 422 || status === 429) return true;
+  if (status === 422) return true;
   if (status >= 500 && status < 600) return true;
   return false;
 }

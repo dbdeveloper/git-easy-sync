@@ -6,8 +6,8 @@
 // different contexts (404 = "not found" or "bare repo"; 422 =
 // "malformed request" or "remote state drifted under us"). This
 // module replaces those tagless tuples with a class hierarchy:
-// catch sites dispatch on `instanceof X`, retry decisions live on
-// the class via the `retriable` getter, and the logger records the
+// catch sites dispatch on `instanceof X` (the client's retries too:
+// utils.ts isRetriableError / retryUntil), and the logger records the
 // class name automatically through `describeError`'s `ctor` field.
 //
 //   SyncError                  (base — never thrown directly)
@@ -19,7 +19,8 @@
 //   │   │                        state per body.message; see
 //   │   │                        SYNC2 §5 — both go here)
 //   │   ├── AuthError          (401, 403)
-//   │   └── RateLimitError     (429)
+//   │   └── RateLimitError     (GitHub's request limit: a 429, or a
+//   │                            403 whose headers say it is spent)
 //   ├── PlatformError          (Capacitor / WebView; user-visible,
 //   │                            non-retriable — e.g. Android's
 //   │                            FILE_NOTCREATED from the
@@ -39,13 +40,6 @@
 // ── base ──────────────────────────────────────────────────────────
 
 export abstract class SyncError extends Error {
-  // Whether retryUntil should re-try the operation that produced
-  // this error. Default false at the SyncError level; subclasses
-  // override (NetworkError, RateLimitError set true).
-  get retriable(): boolean {
-    return false;
-  }
-
   // The underlying error, if any. Carried for diagnostic transparency
   // — useful when the typed error was raised from a more primitive
   // failure (network exception, JSON-parse error inside a 4xx body,
@@ -66,14 +60,10 @@ export abstract class SyncError extends Error {
 // ── transport ─────────────────────────────────────────────────────
 
 // Network-level failure (timeout, connection drop, DNS) — the
-// request never produced a definitive HTTP response. Retriable.
-// Use for errors that retryUntil's existing `isRetriableError`
-// predicate would flag — see src/utils.ts § retry helpers.
-export class NetworkError extends SyncError {
-  get retriable(): boolean {
-    return true;
-  }
-}
+// request never produced an HTTP response. The GitHub client turns
+// every such failure into one (client.ts asTransportError), and its
+// retryUntil retries it by type (utils.ts isRetriableError).
+export class NetworkError extends SyncError {}
 
 // The user pressed "Cancel sync" (CancelSignal). Never retried; the drain
 // maps it to its ordinary "cancelled" status (owner, 2026-10-11: cancel
@@ -174,10 +164,6 @@ export class AuthError extends GithubAPIError {
   }
 }
 
-// 429 — secondary rate limit / abuse detection. Retriable with
-// backoff. The retryUntil predicate already handles 429 via
-// isRetriableStatus; the typed class just gives catch sites a way
-// to identify it for UI feedback ("waiting for rate-limit reset…").
 // GitHub's limit is used up (owner, 2026-11-15): a 429, or a 403 whose
 // headers say the limit is spent — NOT a token problem. `retryAt` is when
 // GitHub says to try again (epoch ms), null when it did not say.
@@ -190,9 +176,6 @@ export class RateLimitError extends GithubAPIError {
   ) {
     super(message, opts?.status ?? 429, body, opts);
     this.retryAt = opts?.retryAt ?? null;
-  }
-  get retriable(): boolean {
-    return true;
   }
 }
 
@@ -281,6 +264,5 @@ export function makeGithubAPIError(
   if (status === 401 || status === 403) {
     return new AuthError(message, status as 401 | 403, body);
   }
-  if (status === 429) return new RateLimitError(message, body);
   return new GithubAPIError(message, status, body);
 }
