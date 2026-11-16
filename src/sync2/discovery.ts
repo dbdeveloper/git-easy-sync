@@ -87,6 +87,9 @@ export interface DiscoveryLogger {
 // exactly this; the real GithubClient satisfies it as-is.
 export interface DiscoveryClient {
   compare(args: { base: string; head: string; retry?: boolean }): Promise<{
+    // How head relates to base. Only "ahead" (and "identical") means the
+    // list below is everything that changed since base.
+    status: "ahead" | "behind" | "identical" | "diverged";
     files: Array<{
       filename: string;
       status: string;
@@ -130,8 +133,11 @@ export async function getChangedFilesFromGitHubRepo(
   // handled here, never propagated; transient 5xx/429 retry inside
   // compare() as usual.
   let files: Awaited<ReturnType<DiscoveryClient["compare"]>>["files"];
+  let relation: Awaited<ReturnType<DiscoveryClient["compare"]>>["status"];
   try {
-    files = (await deps.client.compare({ base, head, retry: true })).files;
+    const cmp = await deps.client.compare({ base, head, retry: true });
+    files = cmp.files;
+    relation = cmp.status;
   } catch (err) {
     if (err instanceof NotFoundError) {
       deps.logger?.warn(
@@ -141,6 +147,21 @@ export async function getChangedFilesFromGitHubRepo(
       return fullTreeDiffAgainstColdBaseline(deps, head);
     }
     throw err;
+  }
+
+  // Step 1b — the base is not an ancestor of the head (owner,
+  // 2026-11-15; confirmed against GitHub the same night): after a force
+  // push GitHub often still HAS the old base, and answers 200 with
+  // "diverged" — the list then runs from the MERGE BASE to the head and
+  // leaves out everything the force push removed ("behind": a branch
+  // moved back, an empty list). Only a 404 used to reach the fallback, so
+  // a device kept the dropped files for good. Same fallback here.
+  if (relation !== "ahead" && relation !== "identical") {
+    deps.logger?.warn(
+      `getChangedFilesFromGitHubRepo: compare() says "${relation}" — history rewritten, tree-diff fallback`,
+      { base, head },
+    );
+    return fullTreeDiffAgainstColdBaseline(deps, head);
   }
 
   // Step 3 — exactly 300: compare() truncated. The tree fallback

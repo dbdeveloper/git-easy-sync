@@ -347,11 +347,17 @@ full list:
    repository with no baseline is then a change, and the rules of §4.3 decide them
    all. This is how a new device joins: there is no separate "bootstrap"
    procedure, only a drain with no anchor.
-2. **GitHub no longer has the anchor** — someone rewrote the history (a force push)
-   and the old commit is gone. GitHub answers the comparison with 404. Only GitHub's ability to
-   walk the history is lost; the drain's own baselines are still valid, so the full
-   list against the baselines still gives a real base for every file, and a real
-   three-way merge.
+2. **The anchor is no longer in the branch's history** — someone rewrote the history
+   (a force push) or moved the branch back. If GitHub has already discarded the old
+   commit, it answers the comparison with 404. Often it still has it for a while, and
+   then it answers normally but reports the two commits as *diverged* (or the head as
+   *behind* the anchor), and lists only the changes from their common ancestor to the
+   head — what the rewrite removed is not in the list. So the drain uses the comparison
+   only when the head is *ahead* of the anchor (or identical to it); in every other
+   case it takes the full list. Only GitHub's ability to walk the history is lost; the
+   drain's own baselines are still valid, so the full list against the baselines still
+   gives a real base for every file, and a real three-way merge — and a file the rewrite
+   removed reads as deleted on GitHub.
 3. **Exactly 300 files.** The comparison lists at most 300 files and does not say
    when it has cut the list short. A list of exactly 300 is therefore treated as
    possibly cut, and the full list replaces it. Without this, a device that had been
@@ -834,9 +840,6 @@ Every other error ends the drain with that error and "Sync failed - see Settings
 for example, a repository too large for the file list (§4.5). Nothing is half-saved:
 the next drain starts again from the last completed batch.
 
-These are the intended results; §4.14.4 lists where the code does not yet produce
-them.
-
 **When a sync cannot reach GitHub.** Three of these results mean the same to the
 person — nothing is wrong with the vault or the settings; wait, then sync again —
 and the plugin treats them alike:
@@ -891,7 +894,7 @@ is safe.
 | Promise (§0.7) | Kept by |
 |---|---|
 | **I1** — no local change is lost silently | Every batch is either sent to `main` or, file by file, to the conflict branch (§4.7, §4.9); a batch leaves the queue only after GitHub confirmed its commit; the final tree is always created (§4.7). |
-| **I2** — no remote change is overwritten silently | `main` is never forced (§4.1); a refusal rereads the whole range (§4.8); every file is checked against the head before sending (§4.6); the comparison's 300-file cut is detected (§4.5); the vault is read fresh before writing (§4.11). |
+| **I2** — no remote change is overwritten silently | `main` is never forced (§4.1); a refusal rereads the whole range (§4.8); every file is checked against the head before sending (§4.6); the comparison's 300-file cut and a rewritten history are detected (§4.5); the vault is read fresh before writing (§4.11). |
 | **I3** — synchronization settles | Skipped files are asked about again (§4.5); a deferred finalize is retried by the next drain (§4.10). |
 | **I4** — a batch is all-or-nothing for the drain | The drain takes whole batches from the queue (chapter 3) and makes one commit per batch. |
 | **I5** — the bookkeeping stays consistent | Records are saved in a fixed order after each batch (§4.7) and at the end (§4.11); a stop after five refusals saves nothing (§4.8); a skipped file leaves the tracked files (§4.11). |
@@ -1031,16 +1034,3 @@ base on one device and a different version in the repository is most often a fre
 device's default settings. Letting them win would reset the settings every other
 device shares. The person can change the setting again on the new device; it then
 has a base, and the newest edit wins as usual.
-
-### 4.14.4 Known gaps between this chapter and the code
-
-Found while this chapter was checked against the code: a place where the code may not
-do what the chapter describes. It is listed here, with its effect, until it is fixed
-or the text is changed. It is suspected from reading and not yet reproduced by a
-test.
-
-1. **A force push whose old commit GitHub still has.** Discovery switches to the full
-   file list only when the comparison answers 404. If GitHub still has the old anchor
-   after a force push, the comparison answers normally, reporting the two histories as
-   diverged; discovery does not look at that and uses the list as it is, which does
-   not include what the force push removed.

@@ -41,6 +41,7 @@ describe("discovery Layer 1 (§VIII O)", () => {
 
   // Fake client state each test crafts:
   let compareResult: CompareFile[] | "404" | Error;
+  let compareStatus: "ahead" | "behind" | "identical" | "diverged";
   let treeResult: { files: TreeFile[]; truncated: boolean };
 
   const client: DiscoveryClient = {
@@ -50,7 +51,7 @@ describe("discovery Layer 1 (§VIII O)", () => {
         throw new NotFoundError("compare 404");
       }
       if (compareResult instanceof Error) throw compareResult;
-      return { files: compareResult };
+      return { status: compareStatus, files: compareResult };
     },
     getRepoTree: async () => {
       treeCalls += 1;
@@ -69,6 +70,7 @@ describe("discovery Layer 1 (§VIII O)", () => {
     r.map((c) => c.path).sort();
 
   beforeEach(() => {
+    compareStatus = "ahead";
     dir = mkdtempSync(path.join(tmpdir(), "discovery-test-"));
     vault = new Vault(dir);
     baselines = new FileBaselinesStore({
@@ -236,6 +238,33 @@ describe("discovery Layer 1 (§VIII O)", () => {
       fullTreeDiffAgainstColdBaseline(deps(), "head"),
     ).rejects.toThrow(TreeTruncatedError);
   });
+
+  // Owner, 2026-11-15 (chapter-4 gap, confirmed against real GitHub the
+  // same night): after a force push GitHub often still HAS the old
+  // anchor, and compare(anchor...head) answers 200 with status
+  // "diverged" — listing the changes from the merge base to the head
+  // only. What the force push removed is not in the list, so a device
+  // kept those files for good. Anything but "ahead"/"identical" now takes
+  // the same full-tree fallback as a 404.
+  for (const status of ["diverged", "behind"] as const) {
+    it(`🔑 compare says "${status}" → the full tree against our baselines; a file the force push dropped reads as deleted`, async () => {
+      await baselines.set("kept.md", { baselineSha: "sha-k", mtime: 1, size: 1 });
+      await baselines.set("dropped.md", { baselineSha: "sha-d", mtime: 1, size: 1 });
+      compareStatus = status;
+      compareResult = status === "diverged" ? [{ filename: "new.md", status: "added", sha: "sha-n" }] : [];
+      treeResult = {
+        files: [
+          { path: "kept.md", sha: "sha-k", size: 1 },
+          { path: "new.md", sha: "sha-n", size: 1 },
+        ],
+        truncated: false,
+      };
+      const result = (await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes;
+      expect(treeCalls).toBe(1);
+      expect(paths(result)).toEqual(["dropped.md", "new.md"]);
+      expect(result.find((c) => c.path === "dropped.md")!.sha).toBe(DELETED_SHA_HASH);
+    });
+  }
 
   it("O.8: force-push that did NOT touch a file (tree sha == baseline) → not in result, no false conflict", async () => {
     await baselines.set("untouched.md", {
