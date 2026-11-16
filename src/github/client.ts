@@ -1626,9 +1626,10 @@ export default class GithubClient {
    * createFile to seed the repo with its first commit, then switch to
    * Git Data API for everything that follows.
    *
-   * Returns the SHAs the API gave us in the response — using these
-   * directly avoids the eventual-consistency race that a tree read
-   * right after a write would hit.
+   * Returns the new commit's SHA from the response — using it directly
+   * avoids the eventual-consistency race that a head read right after the
+   * write would hit. (Only the commit is needed: the seed becomes the
+   * parent of the batch's own commit.)
    *
    * @param path Path to create in the repo
    * @param content Base64 encoded content of the file
@@ -1648,7 +1649,7 @@ export default class GithubClient {
     message: string;
     retry?: boolean;
     maxRetries?: number;
-  }): Promise<{ blobSha: string; treeSha: string; commitSha: string }> {
+  }): Promise<{ commitSha: string }> {
     const response = await this.retryUntil(
       async () => {
         return this.timed(
@@ -1677,11 +1678,7 @@ export default class GithubClient {
         `Failed to create file, status ${response.status}`,
       );
     }
-    return {
-      blobSha: response.json.content.sha,
-      treeSha: response.json.commit.tree.sha,
-      commitSha: response.json.commit.sha,
-    };
+    return { commitSha: response.json.commit.sha };
   }
 
 }

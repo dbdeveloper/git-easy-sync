@@ -114,7 +114,7 @@ function adaptClient(client: GithubClient): DrainClient {
         message,
         retry: true,
       });
-      return { commitSha: r.commitSha, treeSha: r.treeSha };
+      return { commitSha: r.commitSha };
     },
     getContentsMetadataAtRef: (path, ref) =>
       client.getContentsMetadataAtRef({ path, ref, retry: true }),

@@ -45,8 +45,11 @@ export interface VaultFileReaderDeps {
   // Worker-routed in production (WorkerClient.computeSha); the
   // threshold routing lives there, not here.
   computeSha(bytes: ArrayBuffer): Promise<string>;
-  // Optional — trash is a safety net, not a hard dependency
-  // (trash-hooks.ts contract: failures are logged and swallowed).
+  // The Deleted bin's ONE touchpoint in the engine: remove() captures
+  // the file's last bytes here just before a received deletion removes
+  // it (R3.4 / §5.2.1; the other three hooks died with the re-platform —
+  // see trash-hooks.ts). Optional — the bin is a safety net, not a hard
+  // dependency: failures are logged and swallowed.
   trashHooks?: TrashHooks | null;
   logger?: { warn(message: string, data?: unknown): void };
   // Our own plugin's id — the ONE folder whose loadable files are

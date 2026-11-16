@@ -213,7 +213,7 @@ export interface DrainGithubClient {
     content: string;
     message: string;
     retry?: boolean;
-  }): Promise<{ blobSha: string; treeSha: string; commitSha: string }>;
+  }): Promise<{ commitSha: string }>;
   updateReference(args: {
     ref: string;
     sha: string;
@@ -590,7 +590,6 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     conflictStore: args.conflictStore,
     siblingTx: args.siblingTx,
     tokenExpired: args.tokenExpired,
-    trashHooks: args.trashHooks,
     gitignoreSeeds: args.gitignoreSeeds,
     deletedBinReferencedShas: args.deletedBinReferencedShas,
     historyReferencedShas: args.historyReferencedShas,

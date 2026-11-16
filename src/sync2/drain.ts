@@ -369,12 +369,6 @@ export interface DrainDeps {
   // records the EDIT moment — §III annotation); conflict pushes and
   // the FINALIZE merge stamp now(). null/undefined → GitHub identity.
   gitAuthor?: () => { name: string; email: string } | null;
-  // The Deleted bin's one engine-side touchpoint: capture the bytes
-  // just before the Vault-step removes a file (R3.4 / §5.2.1). The
-  // other three hooks died with the re-platform — see trash-hooks.ts.
-  trashHooks?: {
-    captureForDelete(path: string): Promise<void>;
-  } | null;
   vaultFiles: VaultFileReader;
   mergeBlobs: Diff3Deps["mergeBlobs"];
   computeSha(bytes: ArrayBuffer): Promise<string>;
