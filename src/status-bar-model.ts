@@ -179,9 +179,11 @@ const localYmd = (ms: number): string => {
 // Why the last sync could not reach GitHub — the `.sync_network_error`
 // mark (src/sync2/retry-network.ts), null when there is none.
 export interface SyncFailure {
-  kind: "network" | "busy" | "rate-limit";
+  kind: "network" | "busy" | "rate-limit" | "unknown-repo";
   at: number;
   retryAt: number | null;
+  // For "unknown-repo": the repository, "owner/repo".
+  detail?: string;
 }
 
 // The sync ribbon icon's tooltip (owner, 2026-11-15). While the icon is
@@ -206,6 +208,8 @@ export function syncRibbonTooltip(s: {
       return `Sync failed: GitHub's request limit is used up (${when}). Try again ${
         f.retryAt !== null ? `after ${localHm(f.retryAt)}` : "later"
       }`;
+    case "unknown-repo":
+      return `Sync failed: repository "${f.detail ?? "?"}" not found (${when}). Check Settings`;
   }
 }
 
@@ -222,6 +226,8 @@ export function networkErrorCardText(f: SyncFailure): string {
       return `Last sync failed: GitHub's request limit was used up (${when}). ${
         f.retryAt !== null ? `It resets at ${localHm(f.retryAt)}.` : "Try again later."
       }`;
+    case "unknown-repo":
+      return `Last sync failed: repository "${f.detail ?? "?"}" was not found, or the token has no access to it (${when}). Check the repository name and the token's access.`;
   }
 }
 

@@ -59,7 +59,7 @@ export interface NetworkRetryDeps {
 // (five refusals in a row), or GitHub's request limit — when it happened,
 // and for the limit when GitHub said to try again (epoch ms, null when it
 // did not say).
-export type SyncFailureKind = "network" | "busy" | "rate-limit";
+export type SyncFailureKind = "network" | "busy" | "rate-limit" | "unknown-repo";
 export interface NetworkErrorMark {
   kind: SyncFailureKind;
   message: string;
@@ -79,7 +79,7 @@ export async function readNetworkErrorMark(
     const raw = JSON.parse(await vault.adapter.read(p)) as Partial<NetworkErrorMark>;
     if (typeof raw.message !== "string" || typeof raw.at !== "number") return null;
     const kind: SyncFailureKind =
-      raw.kind === "busy" || raw.kind === "rate-limit" ? raw.kind : "network";
+      raw.kind === "busy" || raw.kind === "rate-limit" || raw.kind === "unknown-repo" ? raw.kind : "network";
     const retryAt = typeof raw.retryAt === "number" ? raw.retryAt : null;
     return { kind, message: raw.message, at: raw.at, retryAt };
   } catch {

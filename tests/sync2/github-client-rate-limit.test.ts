@@ -124,3 +124,51 @@ describe("GithubClient — GitHub's request limit is not an expired token", () =
     expect(err).toBeInstanceOf(AuthError);
   });
 });
+
+// Owner, 2026-11-17: before the plugin wipes its local state for a new
+// repository or branch, GitHub must confirm the repository exists
+// (variant "в"). One question, answered by GET /repos/{owner}/{repo}.
+describe("GithubClient.repoExists", () => {
+  let cleanup = () => {};
+  afterEach(() => {
+    installRequestFaultInjector(null);
+    cleanup();
+  });
+  const answerOnce = (r: FakeResponse | Error) => {
+    let n = 0;
+    installRequestFaultInjector({
+      intercept: (url) => {
+        if (!/\/repos\/o\/r$/.test(url)) return null;
+        n++;
+        return r;
+      },
+    });
+    return () => n;
+  };
+
+  it("🔑 200 → true; 404 → false", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    answerOnce({ status: 200, body: JSON.stringify({ full_name: "o/r" }) });
+    expect(await f.client.repoExists({ retry: false })).toBe(true);
+    answerOnce({ status: 404, body: "{}" });
+    expect(await f.client.repoExists({ retry: false })).toBe(false);
+  });
+
+  it("🔑 no network → NetworkError, asked ONCE without retry (a Commit must not wait half a minute)", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    const calls = answerOnce(new Error("Failed to fetch"));
+    const err = await f.client.repoExists({ retry: false }).catch((e) => e);
+    expect(err?.constructor?.name).toBe("NetworkError");
+    expect(calls()).toBe(1);
+  });
+
+  it("a token problem is not 'no such repo': 401 throws AuthError", async () => {
+    const f = makeClient();
+    cleanup = f.cleanup;
+    answerOnce({ status: 401, body: "{}" });
+    const err = await f.client.repoExists({ retry: false }).catch((e) => e);
+    expect(err).toBeInstanceOf(AuthError);
+  });
+});

@@ -1321,6 +1321,45 @@ export default class GithubClient {
    *
    * @param ref e.g. "heads/git-easy-sync-conflicts-Obsidian-20260520143022-847"
    */
+  /**
+   * Does the configured repository exist for this token? (owner,
+   * 2026-11-17 — asked before the plugin wipes its local state for a new
+   * repository or branch.) 200 → true, 404 → false: GitHub answers 404
+   * both for a missing repository and for a private one the token cannot
+   * see. Anything else throws its own error: no network (NetworkError), a
+   * token problem (AuthError), the request limit (RateLimitError).
+   * `retry: false` asks once — a Commit must not wait half a minute.
+   */
+  async repoExists({
+    retry = false,
+    maxRetries = 5,
+  }: { retry?: boolean; maxRetries?: number } = {}): Promise<boolean> {
+    const response = await this.retryUntil(
+      async () => {
+        return this.timed(
+          {
+            url: `https://api.github.com/repos/${this.settings.githubOwner}/${this.settings.githubRepo}`,
+            headers: this.headers(),
+            throw: false,
+          },
+          "repository",
+          // "Not there" is this question's ordinary answer.
+          [404],
+        );
+      },
+      (res) => !isRetriableStatus(res.status),
+      retry ? maxRetries : 0,
+    );
+    if (response.status === 404) return false;
+    if (response.status < 200 || response.status >= 400) {
+      throw makeGithubAPIError(
+        response.status,
+        `Failed to read the repository, status ${response.status}`,
+      );
+    }
+    return true;
+  }
+
   async updateReference({
     ref,
     sha,

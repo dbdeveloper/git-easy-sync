@@ -171,7 +171,9 @@ Synchronization is split into two separate steps with a queue between them.
 **Commit** looks at the vault, finds what changed since the last sync, and records
 those changes as **batches** — up to 100 files each, one future GitHub commit per
 batch — in a queue on the device. It reads only local files and makes no network
-calls, so it is fast. It is the only part the person waits for. In step 1 of the
+calls, so it is fast. (One exception: on a device's first sync, and after the person
+changes the repository or branch in the settings, the Commit first asks GitHub
+whether that repository exists, and waits until it can — chapter 4, §4.14.1.) It is the only part the person waits for. In step 1 of the
 example, the moment Ann can keep typing is the moment the Commit has recorded her
 change. The Commit finds changes by walking the vault each time rather than by
 listening for edit events, so an edit made while the plugin was switched off, or by

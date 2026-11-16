@@ -184,6 +184,25 @@ export class RateLimitError extends GithubAPIError {
 // network failure and not a fault — "try again in a minute".
 export class PushesRacingError extends SyncError {}
 
+// The repository (and branch) in Settings has not been confirmed by
+// GitHub yet — a first sync, or the person changed them — and GitHub
+// could not be asked (no network). Nothing was recorded and nothing was
+// wiped (owner, 2026-11-17, variant "в"). `what` names the cause.
+export class IdentityUnverifiedError extends SyncError {
+  constructor(readonly what: "initial commit" | "repository changed" | "branch changed", opts?: { cause?: unknown }) {
+    super(`waiting for GitHub: ${what}`, opts);
+  }
+}
+
+// GitHub answered 404 for the repository in Settings: it does not exist,
+// or the token cannot see it (GitHub does not tell the two apart). `repo`
+// is "owner/repo".
+export class UnknownRepoError extends SyncError {
+  constructor(readonly repo: string) {
+    super(`unknown repository ${repo}`);
+  }
+}
+
 // ── platform-level ────────────────────────────────────────────────
 
 // Failure from the host platform's filesystem / WebView, not from

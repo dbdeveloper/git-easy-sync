@@ -10,8 +10,8 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import GitHubSyncPlugin from "../src/main";
-import { NetworkError, PushesRacingError, RateLimitError } from "../src/errors";
-import { syncFailedNoticeText } from "../src/sync-progress-model";
+import { IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../src/errors";
+import { commitWaitsNoticeText, syncFailedNoticeText } from "../src/sync-progress-model";
 import { recordedNotices, clearRecordedNotices } from "../mock-obsidian";
 import { EMPTY_NOTICE_STATE } from "../src/sync-progress-model";
 
@@ -47,6 +47,19 @@ describe("syncFailedNoticeText — two texts only (owner, 2026-11-14)", () => {
     expect(syncFailedNoticeText(new PushesRacingError("x"))).toBe(
       "Sync failed: other devices are syncing. Try again in a minute",
     );
+  });
+
+  // Owner, 2026-11-17.
+  it("🔑 an unknown repository → \"Sync failed - unknown repo. See Settings for details\"", () => {
+    expect(syncFailedNoticeText(new UnknownRepoError("me/x"))).toBe("Sync failed - unknown repo. See Settings for details");
+  });
+
+  it("🔑 [Commit] waiting for GitHub says why; an ordinary failure is not reworded", () => {
+    expect(commitWaitsNoticeText(new IdentityUnverifiedError("initial commit"))).toBe("Commit waits for GitHub: initial commit");
+    expect(commitWaitsNoticeText(new IdentityUnverifiedError("repository changed"))).toBe("Commit waits for GitHub: repository changed");
+    expect(commitWaitsNoticeText(new IdentityUnverifiedError("branch changed"))).toBe("Commit waits for GitHub: branch changed");
+    expect(commitWaitsNoticeText(new UnknownRepoError("me/x"))).toBe("Commit waits for GitHub: unknown repo. See Settings for details");
+    expect(commitWaitsNoticeText(new Error("disk full"))).toBeNull();
   });
 
   it("GitHub's request limit → when to try again, or 'later'", () => {

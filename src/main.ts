@@ -108,6 +108,7 @@ import {
 import { readNetworkErrorMark } from "./sync2/retry-network";
 import type { SyncFailure } from "./status-bar-model";
 import {
+  commitWaitsNoticeText,
   progressNoticeText,
   syncSummaryText,
   syncFailedNoticeText,
@@ -1826,6 +1827,10 @@ export default class GitHubSyncPlugin extends Plugin {
         repo: this.settings.githubRepo ?? "",
         branch: this.settings.githubBranch ?? "main",
       }),
+      // Variant "в" (owner, 2026-11-17): the device records or changes
+      // which repository it syncs with only after GitHub confirmed it.
+      repoExists: (opts: { retry: boolean }) =>
+        this.githubClient ? this.githubClient.repoExists(opts) : Promise.resolve(true),
       onCommitStarted: (fullScan: boolean) => this.handleCommitStarted(fullScan),
       // 2 — the stage 2+3 counter, by forecast; see reportCommitPlan.
       onCommitPlan: (plan, total) => this.reportCommitPlan(plan, total),
@@ -3021,7 +3026,8 @@ export default class GitHubSyncPlugin extends Plugin {
   // it: the sync icon and, if open, the Settings card.
   async refreshNetworkErrorUI(): Promise<void> {
     const mark = await readNetworkErrorMark(this.app.vault, manifest.id);
-    this.syncFailure = mark === null ? null : { kind: mark.kind, at: mark.at, retryAt: mark.retryAt };
+    this.syncFailure =
+      mark === null ? null : { kind: mark.kind, at: mark.at, retryAt: mark.retryAt, detail: mark.message };
     this.refreshSyncRibbonTokenExpired();
     this.networkErrorRepaint?.();
   }
@@ -4029,7 +4035,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // is the one path that could leave "Committing…" on screen until
       // Obsidian restarts — the notice has duration 0 by design.
       this.clearSyncNotice();
-      new Notice(`Commit failed: ${err}`, 10000);
+      new Notice(commitWaitsNoticeText(err) ?? `Commit failed: ${err}`, 10000);
     }
   }
 

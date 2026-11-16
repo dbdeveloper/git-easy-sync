@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, NetworkError, PushesRacingError, RateLimitError } from "../../src/errors";
+import { AuthError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
 import { readNetworkErrorMark } from "../../src/sync2/retry-network";
 import manifest from "../../manifest.json";
 
@@ -704,6 +704,120 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       owner: "me",
       repo: "repo-B",
       branch: "main",
+    });
+  });
+
+  // Owner, 2026-11-17 (variant "в"): the device records or changes which
+  // repository it syncs with ONLY after GitHub confirmed the repository
+  // exists. Until then nothing is recorded and nothing is wiped.
+  describe("the repository must be confirmed before it is recorded or switched to", () => {
+    type Deps = { remoteIdentity: () => unknown; repoExists?: (o: { retry: boolean }) => Promise<boolean> };
+    let asked: boolean[];
+    const answer = (r: boolean | Error) => {
+      asked = [];
+      (deps as never as Deps).repoExists = async (o) => {
+        asked.push(o.retry);
+        if (r instanceof Error) throw r;
+        return r;
+      };
+    };
+    const onRepoA = async () => {
+      await hotMetaRef.update({
+        remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
+        lastSyncCommitSha: "commit-from-repo-A",
+      });
+      await baselinesRef.setMany([{ path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 }]);
+    };
+    const switchTo = (repo: string, branch = "main") => {
+      (deps as never as Deps).remoteIdentity = () => ({ owner: "me", repo, branch });
+    };
+    const untouched = async () => {
+      expect(await baselinesRef.allPaths()).toEqual(["a.md"]);
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-A", branch: "main" });
+      expect(hotMetaRef.getLastSyncCommitSha()).toBe("commit-from-repo-A");
+    };
+
+    it("🔑 nothing changed → GitHub is NOT asked (a Commit stays offline)", async () => {
+      await onRepoA();
+      switchTo("repo-A");
+      answer(true);
+      await manager.commitOnly();
+      expect(asked).toEqual([]);
+    });
+
+    it("🔑 Commit, repository changed, no network → waits: nothing recorded, nothing wiped; asked ONCE", async () => {
+      await onRepoA();
+      switchTo("repo-B");
+      answer(new NetworkError("Failed to fetch"));
+      let scanned = false;
+      deps.detector.findChanges = async () => {
+        scanned = true;
+        return [];
+      };
+      const err = await manager.commitOnly().catch((e) => e);
+      expect(err).toBeInstanceOf(IdentityUnverifiedError);
+      expect((err as IdentityUnverifiedError).what).toBe("repository changed");
+      expect(asked).toEqual([false]);
+      expect(scanned).toBe(false);
+      await untouched();
+    });
+
+    it("Commit, only the branch changed, no network → 'branch changed'", async () => {
+      await onRepoA();
+      switchTo("repo-A", "notes");
+      answer(new NetworkError("Failed to fetch"));
+      const err = await manager.commitOnly().catch((e) => e);
+      expect((err as IdentityUnverifiedError).what).toBe("branch changed");
+      await untouched();
+    });
+
+    it("🔑 first sync of a fresh install, no network → 'initial commit', nothing recorded", async () => {
+      switchTo("repo-B");
+      answer(new NetworkError("Failed to fetch"));
+      const err = await manager.commitOnly().catch((e) => e);
+      expect((err as IdentityUnverifiedError).what).toBe("initial commit");
+      expect(hotMetaRef.getRemoteIdentity()).toBeNull();
+    });
+
+    it("🔑 Sync, no such repository → UnknownRepoError, nothing wiped, the red-icon mark names the repo", async () => {
+      await onRepoA();
+      switchTo("repo-B");
+      answer(false);
+      const err = await manager.syncAll().catch((e) => e);
+      expect(err).toBeInstanceOf(UnknownRepoError);
+      expect(asked).toEqual([true]); // a Sync retries as usual
+      await untouched();
+      const mark = await readNetworkErrorMark(vault as never, PLUGIN_ID);
+      expect(mark?.kind).toBe("unknown-repo");
+      expect(mark?.message).toBe("me/repo-B");
+    });
+
+    it("Sync, no network → the ordinary network failure (NetworkError + mark), nothing wiped", async () => {
+      await onRepoA();
+      switchTo("repo-B");
+      answer(new NetworkError("Failed to fetch"));
+      const err = await manager.syncAll().catch((e) => e);
+      expect(err).toBeInstanceOf(NetworkError);
+      expect((await readNetworkErrorMark(vault as never, PLUGIN_ID))?.kind).toBe("network");
+      await untouched();
+    });
+
+    it("🔑 confirmed (200) → switched: old state wiped, the new repository recorded", async () => {
+      await onRepoA();
+      switchTo("repo-B");
+      answer(true);
+      await manager.syncAll();
+      expect(await baselinesRef.allPaths()).toEqual([]);
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-B", branch: "main" });
+    });
+
+    it("the same gate guards a drain-only run", async () => {
+      await onRepoA();
+      switchTo("repo-B");
+      answer(false);
+      const err = await manager.resumeQueue().catch((e) => e);
+      expect(err).toBeInstanceOf(UnknownRepoError);
+      await untouched();
     });
   });
 

@@ -914,7 +914,13 @@ Sync or drain run at a time; a second request is answered "busy". Before
 `drainOnce`, the manager restores the managed `.gitignore` files (chapter 2) and
 checks whether the repository settings changed (owner, repository, branch); if they
 did, it clears the records of the old repository so the drain starts as on a new
-device.
+device — but only after GitHub has confirmed that the new repository exists. Until
+then nothing is recorded and nothing is cleared: without a network the Sync ends as
+a network failure (a Commit says "Commit waits for GitHub: repository changed"), and
+a repository GitHub does not know ends as "unknown repo" with a red sync icon. A
+mistyped name, reverted, therefore costs nothing. The very first sync of a device is
+confirmed the same way ("initial commit"). The same check runs at the start of every
+Commit, so a Commit makes a network request only in this one case.
 
 | Phase / part | Code |
 |---|---|

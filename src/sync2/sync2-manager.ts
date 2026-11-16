@@ -63,7 +63,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, NetworkError, PushesRacingError, RateLimitError } from "../errors";
+import { AuthError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./retry-network";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -183,6 +183,11 @@ export interface Sync2ManagerDeps {
   // the start of every user-driven sync against what the metadata was
   // built against — see `reconcileRemoteIdentity`.
   remoteIdentity?(): { owner: string; repo: string; branch: string };
+  // Does the repository in Settings exist? (owner, 2026-11-17, variant
+  // "в"): asked before the device records or changes which repository
+  // it syncs with — never otherwise. `retry: false` for a Commit (one
+  // attempt), true for a Sync. Absent (unit tests) = not asked.
+  repoExists?(opts: { retry: boolean }): Promise<boolean>;
   // `fullScan`: false for a single-file commit — quick by nature, so
   // the notice layer opens nothing for it.
   onCommitStarted?(fullScan: boolean): void;
@@ -422,22 +427,38 @@ export class Sync2Manager {
   // storage survived the deletion, and so did the comment in
   // hot-metadata.ts promising this check; the field was written and
   // read by nobody until now.
-  private async reconcileRemoteIdentity(): Promise<void> {
+  private async reconcileRemoteIdentity(mode: "commit" | "sync"): Promise<void> {
     if (!this.deps.remoteIdentity) return;
     const current = this.deps.remoteIdentity();
     const recorded = this.deps.hotMeta.getRemoteIdentity();
-    if (recorded === null) {
-      // First observation — record and continue. NOT a mismatch: an
-      // install upgrading from a build without this field would
-      // otherwise wipe its state once, for nothing.
-      await this.deps.hotMeta.update({ remoteIdentity: current });
-      return;
-    }
     if (
+      recorded !== null &&
       recorded.owner === current.owner &&
       recorded.repo === current.repo &&
       recorded.branch === current.branch
     ) {
+      return; // the everyday case: no request at all
+    }
+    // Owner, 2026-11-17 (variant "в"): the device records or changes
+    // which repository it syncs with ONLY after GitHub confirmed the
+    // repository exists. Until then nothing is recorded and nothing is
+    // wiped: a mistyped name reverted costs nothing, online or offline.
+    // A first sync is gated too (owner): the vault may have been synced
+    // for years by another git plugin, or be empty against a full repo —
+    // the first Commit decides how this vault meets the repository.
+    await this.confirmRepository(
+      mode,
+      recorded === null
+        ? "initial commit"
+        : recorded.owner !== current.owner || recorded.repo !== current.repo
+          ? "repository changed"
+          : "branch changed",
+      `${current.owner}/${current.repo}`,
+    );
+    if (recorded === null) {
+      // First observation, now confirmed — record and continue; there is
+      // nothing of another repository to wipe.
+      await this.deps.hotMeta.update({ remoteIdentity: current });
       return;
     }
     this.deps.logger.warn("Sync2 remote identity changed; wiping local state", {
@@ -551,7 +572,7 @@ export class Sync2Manager {
     // Timed: it sits between "syncAll start" and the commit pass, so a
     // device measurement of "the commit" includes it (COMMIT-PASS-PERF).
     const tIdentity = performance.now();
-    await this.reconcileRemoteIdentity();
+    await this.reconcileRemoteIdentity("sync");
     this.deps.logger.info("Sync2 syncAll: remote identity checked", {
       ms: round1(performance.now() - tIdentity),
     });
@@ -787,6 +808,41 @@ export class Sync2Manager {
     return this.running;
   }
 
+  // Variant "в" (owner, 2026-11-17). Returns when GitHub confirmed the
+  // repository; otherwise throws, having changed nothing:
+  //   no network → IdentityUnverifiedError (a Commit: "Commit waits for
+  //     GitHub: …"); a Sync turns it into the ordinary network failure
+  //     (red icon, "Sync failed: network error");
+  //   404 → UnknownRepoError (a Sync marks it for the red icon);
+  //   a token problem / the request limit → their own errors.
+  private async confirmRepository(
+    mode: "commit" | "sync",
+    what: "initial commit" | "repository changed" | "branch changed",
+    repo: string,
+  ): Promise<void> {
+    if (!this.deps.repoExists) return;
+    let exists: boolean;
+    try {
+      exists = await this.deps.repoExists({ retry: mode === "sync" });
+    } catch (err) {
+      if (err instanceof NetworkError) {
+        if (mode === "sync") {
+          await this.markNetworkFailure("network", err.message);
+          throw err;
+        }
+        throw new IdentityUnverifiedError(what, { cause: err });
+      }
+      if (err instanceof RateLimitError && mode === "sync") {
+        await this.markNetworkFailure("rate-limit", err.message, err.retryAt);
+      }
+      throw err;
+    }
+    if (!exists) {
+      if (mode === "sync") await this.markNetworkFailure("unknown-repo", repo);
+      throw new UnknownRepoError(repo);
+    }
+  }
+
   private async markNetworkFailure(
     kind: SyncFailureKind,
     message: string,
@@ -946,7 +1002,7 @@ export class Sync2Manager {
     // Same for EVERY commit pass (Commit, commit-file, Sync): a batch
     // built on repo A's baselines would describe repo B wrongly. BEFORE
     // the replay below, which must never feed repo A's lines to B.
-    await this.reconcileRemoteIdentity();
+    await this.reconcileRemoteIdentity("commit");
     lap("identityMs");
     if (this.deps.invariants) await this.deps.invariants.enforce();
     lap("enforceMs");
@@ -1349,7 +1405,7 @@ export class Sync2Manager {
       // interval reach the engine through here alone, and
       // with a switched repo they ran repo A's journal, anchor and
       // baselines against repo B. A no-op when the identity is unchanged.
-      await this.reconcileRemoteIdentity();
+      await this.reconcileRemoteIdentity("sync");
       // §II.19: a commit pass may be replaying the progress log right now;
       // drainOnce replays (and then appends to) the same file itself.
       if (this.progressReplay !== null) await this.progressReplay;

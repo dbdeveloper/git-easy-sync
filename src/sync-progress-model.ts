@@ -18,7 +18,7 @@
 // counted too. "Uploading 19 of 19" for one file actually sent read as
 // a lie; "Pushing" names a network operation, not a transfer of data.
 
-import { NetworkError, PushesRacingError, RateLimitError } from "./errors";
+import { IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "./errors";
 import { localHm } from "./status-bar-model";
 
 export interface SyncProgressNumbers {
@@ -49,7 +49,19 @@ export function syncFailedNoticeText(err: unknown): string {
       err.retryAt !== null ? `after ${localHm(err.retryAt)}` : "later"
     }`;
   }
+  if (err instanceof UnknownRepoError) return "Sync failed - unknown repo. See Settings for details";
   return "Sync failed - see Settings";
+}
+
+// The [Commit] button's own words when it did not run (owner,
+// 2026-11-17): the repository in Settings is not confirmed by GitHub yet
+// (a first sync, or the person changed it) and GitHub could not be asked,
+// or GitHub says there is no such repository. Nothing was recorded and
+// nothing lost — the vault keeps every file. null: an ordinary failure.
+export function commitWaitsNoticeText(err: unknown): string | null {
+  if (err instanceof IdentityUnverifiedError) return `Commit waits for GitHub: ${err.what}`;
+  if (err instanceof UnknownRepoError) return "Commit waits for GitHub: unknown repo. See Settings for details";
+  return null;
 }
 
 // The instant acknowledgement (owner, 2026-10-03). Shown the moment a

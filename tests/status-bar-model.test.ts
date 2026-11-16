@@ -209,6 +209,14 @@ describe("the sync icon's tooltip and the Settings line when a sync could not re
       "Sync failed: GitHub's request limit is used up (10:31). Try again later",
     );
   });
+  it("🔑 unknown repository → names it, says where to look", () => {
+    expect(tip({ kind: "unknown-repo", at, retryAt: null, detail: "me/my-vualt" })).toBe(
+      'Sync failed: repository "me/my-vualt" not found (10:31). Check Settings',
+    );
+    expect(networkErrorCardText({ kind: "unknown-repo", at, retryAt: null, detail: "me/my-vualt" })).toBe(
+      'Last sync failed: repository "me/my-vualt" was not found, or the token has no access to it (2026-11-15 10:31). Check the repository name and the token\'s access.',
+    );
+  });
   it("an expired token outranks all of them", () => {
     expect(tip({ kind: "network", at, retryAt: null }, true)).toBe("Token expired");
   });

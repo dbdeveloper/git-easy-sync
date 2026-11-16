@@ -73,7 +73,7 @@ describe("the sync icon after a sync without a network", () => {
     await p.refreshNetworkErrorUI();
     expect(icon.classes.has(RED)).toBe(true);
     expect(icon.attrs.get("aria-label")).toBe("Sync failed: no network (10:31). Click to try again");
-    expect(p.syncFailure).toEqual({ kind: "network", at, retryAt: null });
+    expect(p.syncFailure).toEqual({ kind: "network", at, retryAt: null, detail: "Failed to fetch" });
     expect(repaints).toBe(1);
   });
 
