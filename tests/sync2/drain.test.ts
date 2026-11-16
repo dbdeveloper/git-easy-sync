@@ -1848,6 +1848,50 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(vaultFiles.files.has(SETTINGS)).toBe(true);
   });
 
+  // Owner, 2026-11-15 (chapter-4 gap): the Vault-step reads a file, then
+  // decides, maybe downloads, then writes. An edit saved in between was
+  // overwritten. Now the file is looked at again right before it is
+  // written or removed; if it changed, this drain leaves it alone — the
+  // edit stays, the next Commit records it, the next drain merges it with
+  // the remote version (and the path is asked about again).
+  describe("an edit saved between the Vault-step's read and its write", () => {
+    const editRightAfterFirstLook = (p: string, edited: string) => {
+      const orig = vaultFiles.stat.bind(vaultFiles);
+      let looked = false;
+      vaultFiles.stat = async (q: string) => {
+        const r = await orig(q);
+        if (q === p && !looked) {
+          looked = true;
+          vaultFiles.files.set(p, { content: edited, mtime: 777_777 }); // the person saves now
+        }
+        return r;
+      };
+    };
+
+    it("🔑 a received version is NOT written over it", async () => {
+      await setupAligned();
+      await world.commitFiles({ "note.md": "one\ntwo\nREMOTE\n" });
+      editRightAfterFirstLook("note.md", "MY EDIT\n");
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(vaultFiles.files.get("note.md")!.content).toBe("MY EDIT\n");
+      expect(r.vaultStepWrites).not.toContain("note.md");
+      expect(baselines.get("note.md")!.baselineSha).toBe(await sha(V0)); // no false baseline
+      const pluginDir = `.obsidian/plugins/${PLUGIN_ID}`;
+      expect((await readRecheckPaths(vault.adapter as never, pluginDir, pluginDir)).paths).toContain("note.md");
+    });
+
+    it("🔑 a received deletion does NOT remove it", async () => {
+      await setupAligned();
+      await world.commitFiles({ "note.md": null });
+      editRightAfterFirstLook("note.md", "MY EDIT\n");
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(vaultFiles.files.get("note.md")?.content).toBe("MY EDIT\n");
+      expect(r.vaultStepRemoves).not.toContain("note.md");
+    });
+  });
+
   it("B.8: vault edited DURING the drain (differs from base) + remote change → vault-step diff3 merges into the vault", async () => {
     await setupAligned();
     await world.commitFiles({ "note.md": "one\ntwo\nR1\n" });

@@ -2960,7 +2960,30 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       await noteRecheck(path);
       continue;
     }
+    // The person may have saved the file since it was read above — a
+    // download or a merge can sit in between (owner, 2026-11-15). Look
+    // again right before touching it: if it changed, leave it alone this
+    // drain. Out of tracking (no baseline claiming the remote version),
+    // asked about again; the edit stays, the next Commit records it and
+    // the next drain merges it with the remote version.
+    // Compared with the stat taken WHEN it was read (`st`), not with the
+    // read result: a .gitkeep, for one, reads as empty whatever is on
+    // disk (GITKEEP I5a).
+    const editedSinceRead = async (): Promise<boolean> => {
+      const now = await deps.vaultFiles.stat(path);
+      if (st === null) return now !== null;
+      return now === null || now.size !== st.size || now.mtime !== st.mtime;
+    };
+    const leaveForNextDrain = async (): Promise<void> => {
+      deps.logger?.warn("Vault-step: the file changed while the drain was writing it — left for the next sync", { path });
+      state.trackedFiles.delete(path);
+      await noteRecheck(path);
+    };
     if (v.mode === DELETED || v.sha === DELETED_SHA_HASH) {
+      if (await editedSinceRead()) {
+        await leaveForNextDrain();
+        continue;
+      }
       sweepFrom.push(path);
       if (vaultEntry !== null && (await deps.vaultFiles.remove(path))) {
         vaultStepRemoves.push(path);
@@ -3058,6 +3081,10 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         });
       }
       writePath = target;
+    }
+    if (writePath === path && (await editedSinceRead())) {
+      await leaveForNextDrain();
+      continue;
     }
     await deps.vaultFiles.write(writePath, bytes);
     vaultStepWrites.push(writePath);

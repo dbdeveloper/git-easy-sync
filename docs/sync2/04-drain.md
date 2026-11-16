@@ -776,12 +776,14 @@ reason other than the network (a version that should exist is missing): such a f
 is removed from the tracked files, so no false baseline is written, and noted in the
 recheck list (§4.5).
 
-The overview says the drain "looks at the file again just before writing" it. In
-precise terms, that look is the read described above: the drain reads the file once,
-at the start of its turn in this phase, and decides with what it read. A download
-or a merge can come between that read and the write; an edit saved in exactly that
-interval is overwritten. The interval is short for a note and longer for a large
-file on a slow connection (see §4.14.4).
+The overview says the drain "looks at the file again just before writing" it. It does
+so twice: it reads the file at the start of its turn in this phase and decides with
+what it read; then, right before writing or removing it — after any download or merge
+in between — it checks the file's size and modification time again. If they changed,
+the person saved the file meanwhile: the drain leaves it alone in this drain. The file
+leaves the tracked files (no baseline is written for it) and is asked about again; the
+edit stays, the next Commit records it, and the next drain merges it with the remote
+version. What remains is the instant between that last check and the write itself.
 
 After the last file, the drain removes folders that the sync left empty (chapter 2).
 
@@ -1034,13 +1036,11 @@ has a base, and the newest edit wins as usual.
 
 These were found while this chapter was checked against the code. Each is a place
 where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. Item 1 was
-read in the code; item 2 is suspected from reading and not yet reproduced by
+their effect, until they are fixed or the text is changed. The item is
+suspected from reading and not yet reproduced by a test from reading and not yet reproduced by
 a test.
 
-1. **The interval in phase 5** between reading a vault file and writing it (§4.11) is
-   not checked again before the write.
-2. **A force push whose old commit GitHub still has.** Discovery switches to the full
+1. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
    after a force push, the comparison answers normally, reporting the two histories as
    diverged; discovery does not look at that and uses the list as it is, which does
