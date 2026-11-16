@@ -1034,11 +1034,10 @@ has a base, and the newest edit wins as usual.
 
 ### 4.14.4 Known gaps between this chapter and the code
 
-These were found while this chapter was checked against the code. Each is a place
-where the code does not yet do what the chapter describes; they are listed here, with
-their effect, until they are fixed or the text is changed. The item is
-suspected from reading and not yet reproduced by a test from reading and not yet reproduced by
-a test.
+Found while this chapter was checked against the code: a place where the code may not
+do what the chapter describes. It is listed here, with its effect, until it is fixed
+or the text is changed. It is suspected from reading and not yet reproduced by a
+test.
 
 1. **A force push whose old commit GitHub still has.** Discovery switches to the full
    file list only when the comparison answers 404. If GitHub still has the old anchor
