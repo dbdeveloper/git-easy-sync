@@ -46,13 +46,6 @@ export function networkErrorMarkPath(
   );
 }
 
-export async function hasNetworkErrorMark(
-  vault: Vault,
-  selfPluginId: string,
-): Promise<boolean> {
-  return vault.adapter.exists(networkErrorMarkPath(vault, selfPluginId));
-}
-
 export interface NetworkRetryDeps {
   vault: Vault;
   selfPluginId: string;

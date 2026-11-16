@@ -101,7 +101,6 @@ describe("GithubClient — the HTTP line's level", () => {
     const cases: Array<[number, (c: GithubClient) => Promise<unknown>, string]> = [
       [404, (c) => c.getBranchHeadShaByName({ branch: "git-easy-sync-conflicts-x" }), "HTTP GET branch head git-easy-sync-conflicts-x"],
       [409, (c) => c.getBranchHeadShaByName({ branch: "git-easy-sync-conflicts-x" }), "HTTP GET branch head git-easy-sync-conflicts-x"],
-      [404, (c) => c.getMatchingRefs({ prefix: "heads/x-" }), "HTTP GET matching-refs"],
       [404, (c) => c.getBranchHeadSha({}), "HTTP GET branch head "],
       [409, (c) => c.getBranchHeadSha({}), "HTTP GET branch head "],
     ];

@@ -5,7 +5,6 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import NetworkRetry, {
-  hasNetworkErrorMark,
   networkErrorMarkPath,
   readNetworkErrorMark,
   writeNetworkErrorMark,
@@ -65,7 +64,7 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     await writeNetworkErrorMark(vault as never, PLUGIN_ID, { kind: "network", message: "socket died", at: 1_234_567, retryAt: null });
     const mark = JSON.parse(fs.readFileSync(markAbs(), "utf8"));
     expect(mark).toEqual({ kind: "network", message: "socket died", at: 1_234_567, retryAt: null });
-    expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(true);
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).not.toBeNull();
     expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toEqual({ kind: "network", message: "socket died", at: 1_234_567, retryAt: null });
   });
 
@@ -117,10 +116,10 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
     await makeRetry().run(async () => {
       throw new NetworkError("still down");
     });
-    expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(true);
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).not.toBeNull();
 
     await makeRetry().run(async () => "recovered");
-    expect(await hasNetworkErrorMark(vault as never, PLUGIN_ID)).toBe(false);
+    expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toBeNull();
   });
 
   it("a torn or foreign mark reads as no mark, never as an error", async () => {

@@ -1404,55 +1404,6 @@ export default class GithubClient {
   }
 
   /**
-   * List refs whose names start with the given prefix. Pseudo-merge
-   * uses this to enumerate active conflict branches during the
-   * recovery sweep — e.g. `getMatchingRefs("heads/git-easy-sync-conflicts-")`.
-   * Returns an empty array on 404 (no matches).
-   */
-  async getMatchingRefs({
-    prefix,
-    retry = false,
-    maxRetries = 5,
-  }: {
-    prefix: string;
-    retry?: boolean;
-    maxRetries?: number;
-  }): Promise<Array<{ ref: string; sha: string }>> {
-    const response = await this.retryUntil(
-      async () => {
-        return this.timed(
-          {
-            url: `https://api.github.com/repos/${this.settings.githubOwner}/${this.settings.githubRepo}/git/matching-refs/${prefix}`,
-            headers: this.headers(),
-            throw: false,
-          },
-          `matching-refs ${prefix}`,
-          [404], // no matches
-        );
-      },
-      (res) => !isRetriableStatus(res.status),
-      retry ? maxRetries : 0,
-    );
-
-    if (response.status === 404) return [];
-    if (response.status < 200 || response.status >= 400) {
-      this.logger.error(
-        `Failed to get matching refs for ${prefix}`,
-        response,
-      );
-      throw makeGithubAPIError(
-        response.status,
-        `Failed to get matching refs ${prefix}, status ${response.status}`,
-      );
-    }
-    const arr = response.json as Array<{ ref: string; object: { sha: string } }>;
-    return arr.map((r) => ({
-      ref: r.ref.replace(/^refs\//, ""),
-      sha: r.object.sha,
-    }));
-  }
-
-  /**
    * Gets the SHA of the branch head.
    *
    * @param retry Whether to retry the request on failure (default: false)
