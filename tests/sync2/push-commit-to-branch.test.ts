@@ -97,8 +97,11 @@ describe("pushCommitToBranch + getBranchHeadShaByName (Phase 5.5 step 2a)", () =
 
   // ── pushCommitToBranch ─────────────────────────────────────────────
 
-  it("parent=null: the fresh branch is ROOTED AT MAIN HEAD (unrelated histories 404 GitHub's compare — gate finding), then createReference", async () => {
-    queue.push(ok({ object: { sha: "mainhead" } })); // getBranchHeadSha (main)
+  // Owner, 2026-11-17: a fresh branch is rooted at the main head the
+  // DRAIN already knows (`root`). The client reads nothing about main
+  // itself — an unguarded read of main could come back stale (GitHub's
+  // reads are eventually consistent) or simply cost a request.
+  it("🔑 parent=null: the fresh branch is ROOTED AT the given root (related history — unrelated ones 404 GitHub's compare), main is NOT read, then createReference", async () => {
     queue.push(ok({ tree: { sha: "maintree" }, committer: { date: "" } })); // getCommit(mainhead)
     queue.push(created({ sha: "tree1" })); // createTree
     queue.push(created({ sha: "commit1" })); // createCommit
@@ -106,19 +109,32 @@ describe("pushCommitToBranch + getBranchHeadShaByName (Phase 5.5 step 2a)", () =
     const r = await makeClient().pushCommitToBranch({
       branch: "cb",
       parent: null,
+      root: "mainhead",
       entries: [{ path: "note.md", sha: "blob1" }],
       message: "Sync at test (dev)",
     });
     expect(r).toEqual({ sha: "commit1" });
-    expect(seen[0].url).toMatch(/\/git\/refs\/heads\/main\?ts=\d+$/); // main head read
-    expect(seen[1].url).toMatch(/\/git\/commits\/mainhead$/);
-    expect(body(2)).toEqual({
+    expect(seen.some((q) => /\/git\/refs?\/heads\/main\b/.test(q.url))).toBe(false);
+    expect(seen[0].url).toMatch(/\/git\/commits\/mainhead$/);
+    expect(body(1)).toEqual({
       tree: [{ path: "note.md", mode: "100644", type: "blob", sha: "blob1" }],
       base_tree: "maintree", // ON TOP of main's tree
     });
-    expect(body(3).parents).toEqual(["mainhead"]); // related history
-    expect(seen[4].url).toMatch(/\/git\/refs$/);
-    expect(body(4)).toEqual({ ref: "refs/heads/cb", sha: "commit1" });
+    expect(body(2).parents).toEqual(["mainhead"]); // related history
+    expect(seen[3].url).toMatch(/\/git\/refs$/);
+    expect(body(3)).toEqual({ ref: "refs/heads/cb", sha: "commit1" });
+  });
+
+  it("parent=null with no root → refuses before any request (a fresh branch never guesses its root)", async () => {
+    await expect(
+      makeClient().pushCommitToBranch({
+        branch: "cb",
+        parent: null,
+        entries: [{ path: "a.md", sha: "b" }],
+        message: "m",
+      }),
+    ).rejects.toThrow(/root/);
+    expect(seen).toHaveLength(0);
   });
 
   it("parent set: getCommit for base_tree, commit chained on parent, non-force PATCH of the branch ref", async () => {
@@ -161,7 +177,6 @@ describe("pushCommitToBranch + getBranchHeadShaByName (Phase 5.5 step 2a)", () =
   });
 
   it("parent=null raced by another creator → createReference 422 'already exists' is ALSO ValidationError", async () => {
-    queue.push(ok({ object: { sha: "mainhead" } }));
     queue.push(ok({ tree: { sha: "maintree" }, committer: { date: "" } }));
     queue.push(created({ sha: "t" }));
     queue.push(created({ sha: "c" }));
@@ -170,6 +185,7 @@ describe("pushCommitToBranch + getBranchHeadShaByName (Phase 5.5 step 2a)", () =
       makeClient().pushCommitToBranch({
         branch: "cb",
         parent: null,
+        root: "mainhead",
         entries: [{ path: "a.md", sha: "b" }],
         message: "m",
       }),

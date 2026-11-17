@@ -189,6 +189,9 @@ export interface DrainGithubClient {
   pushCommitToBranch(args: {
     branch: string;
     parent: string | null;
+    // A fresh branch (parent null) is rooted here: the main head the
+    // drain already holds. The client reads nothing about main itself.
+    root?: string;
     entries: Array<{ path: string; sha: string | null }>;
     message: string;
     author?: { name: string; email: string; date: string };

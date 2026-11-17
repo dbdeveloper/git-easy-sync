@@ -672,7 +672,9 @@ device sent (§0.4). Its local version goes to this device's **conflict branch**
 instead, as a separate commit made right after the batch's commit on `main` (if
 every file of a batch is in conflict, `main` gets no commit at all — the batch's
 file list did not change). The conflict branch is created the first time it is
-needed. If that push fails three times, the drain stops without saving: the batch
+needed, starting from the head of `main` the drain already holds (after the batch's
+own commit, if there was one) — no extra read of `main`, and the branch shares
+`main`'s history, which GitHub needs to compare the two. If that push fails three times, the drain stops without saving: the batch
 stays in the queue, and the next drain redoes it. Its files that already reached
 `main` are then found on GitHub — a file that was merged is merged again and gives
 the version already there — so `main` gets no second commit, and only the

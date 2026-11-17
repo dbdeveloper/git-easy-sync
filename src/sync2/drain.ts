@@ -203,6 +203,9 @@ export interface DrainClient {
   pushCommitToBranch(args: {
     branch: string;
     parent: string | null;
+    // A fresh branch (parent null) is rooted here: the main head the
+    // drain already holds. The client reads nothing about main itself.
+    root?: string;
     // sha null = tree DELETION entry (ours-side deletion, 4.6.b).
     entries: Array<{ path: string; sha: string | null }>;
     message: string;
@@ -2297,6 +2300,9 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           deps.client.pushCommitToBranch({
             branch: state.conflictBranchName!,
             parent: conflictHeadHash,
+            // A fresh branch grows from the main head this drain holds
+            // (rolled after this batch's own push, if any).
+            root: headHash ?? undefined,
             entries: conflictCommitEntries,
             message: (deps.conflictMessage ?? deps.commitMessage)(deps.now()),
             author: authorAt(deps.now()),

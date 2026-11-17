@@ -220,14 +220,18 @@ export class FakeWorld {
         this.head = commitSha;
         return { commitSha, treeSha };
       },
-      pushCommitToBranch: async ({ branch, parent, entries }) => {
+      pushCommitToBranch: async ({ branch, parent, root, entries }) => {
         const cur = this.branchHeads.get(branch) ?? null;
         if (parent !== cur) {
           throw new ValidationError("422: conflict branch head moved");
         }
-        // Fresh branch is ROOTED AT MAIN HEAD (SWITCH gate finding:
-        // unrelated histories 404 GitHub's compare) — same as prod.
-        const effParent = cur ?? this.head;
+        // Fresh branch is ROOTED AT the main head the drain hands in
+        // (`root`; SWITCH gate finding: unrelated histories 404 GitHub's
+        // compare) — same as prod, which reads nothing about main itself.
+        if (cur === null && root === undefined) {
+          throw new Error("pushCommitToBranch: a fresh branch needs a root");
+        }
+        const effParent = cur ?? root ?? null;
         const baseTree =
           effParent === null ? undefined : this.commitTrees.get(effParent);
         const treeSha = applyEntries(

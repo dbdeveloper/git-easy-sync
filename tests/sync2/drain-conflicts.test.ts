@@ -2041,6 +2041,31 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     return [...world.branchHeads.keys()][0];
   };
 
+  // Owner, 2026-11-17: the fresh conflict branch is rooted at the main
+  // head THIS drain already holds; the client is handed it and reads
+  // nothing about main on its own.
+  it("🔑 a fresh conflict branch is rooted at the drain's own main head (handed to the client as `root`)", async () => {
+    await setup();
+    await world.commitFiles({ [NOTE2]: REMOTE_B });
+    await stage({ [NOTE2]: LOCAL_B });
+    vaultFiles.files.set(NOTE2, { content: LOCAL_B, mtime: 100 });
+    const d = deps();
+    const seenArgs: Array<{ parent: string | null; root?: string; headThen: string | null }> = [];
+    const realPush = d.client.pushCommitToBranch.bind(d.client);
+    d.client.pushCommitToBranch = async (
+      args: Parameters<DrainDeps["client"]["pushCommitToBranch"]>[0],
+    ) => {
+      seenArgs.push({ parent: args.parent, root: args.root, headThen: world.head });
+      return realPush(args);
+    };
+    const r = await drainOnce(d);
+    expect(r.status).toBe("ok");
+    expect(seenArgs).toHaveLength(1);
+    expect(seenArgs[0].parent).toBeNull(); // the branch is new
+    expect(seenArgs[0].headThen).not.toBeNull();
+    expect(seenArgs[0].root).toBe(seenArgs[0].headThen);
+  });
+
   // ── §VIII D — the two RECONCILE windows ──────────────────────────
   //
   // Phase 6, crash matrix. Both are about the pair (journal flag,

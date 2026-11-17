@@ -603,11 +603,13 @@ export default class GithubClient {
    * content. Units of files, so no rate-limit pressure.
    *
    * `parent: null` = the branch doesn't exist yet → the commit is made
-   * on top of the CURRENT MAIN HEAD (its tree as base_tree), so the
-   * branch is born related to main, then createReference. `parent`
+   * on top of `root` (its tree as base_tree), so the branch is born
+   * related to main, then createReference. `root` is the main head the
+   * CALLER already holds (owner, 2026-11-17): this method reads nothing
+   * about main itself, and refuses a fresh branch without one. `parent`
    * non-null → on top of the branch's own head (its tree as base_tree)
-   * + non-force PATCH. FINALIZE's merge commit (parents [main,
-   * conflict]) later joins the histories.
+   * + non-force PATCH; `root` is ignored. FINALIZE's merge commit
+   * (parents [main, conflict]) later joins the histories.
    *
    * Throws ValidationError (422) when `parent` is stale: PATCH
    * "not a fast forward", or createReference "Reference already
@@ -618,6 +620,7 @@ export default class GithubClient {
   async pushCommitToBranch({
     branch,
     parent,
+    root,
     entries,
     message,
     author,
@@ -626,6 +629,8 @@ export default class GithubClient {
   }: {
     branch: string;
     parent: string | null;
+    // The commit a FRESH branch (parent null) is rooted at.
+    root?: string;
     // sha null = tree DELETION entry (drain: ours-side deletion, 4.6.b
     // conflict). Not filtered here: deleting a path the base tree lacks
     // is the documented 422 BadObjectState, and the drain's
@@ -639,9 +644,13 @@ export default class GithubClient {
     maxRetries?: number;
   }): Promise<{ sha: string }> {
     // Resolve the effective parent: the branch's own head, or (fresh
-    // branch) the CURRENT MAIN HEAD — the branch is born related.
-    const effectiveParent =
-      parent ?? (await this.getBranchHeadSha({ retry, maxRetries }));
+    // branch) the caller's `root` — the branch is born related to main.
+    const effectiveParent = parent ?? root;
+    if (effectiveParent === undefined) {
+      throw new Error(
+        `pushCommitToBranch: a fresh branch (${branch}) needs a root commit`,
+      );
+    }
     const parentCommit = await this.getCommit({
       sha: effectiveParent,
       retry,
