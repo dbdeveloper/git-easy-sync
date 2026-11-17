@@ -203,6 +203,16 @@ export class UnknownRepoError extends SyncError {
   }
 }
 
+// The branch in Settings does not exist in the repository (which has
+// other branches), this device never synced it, and creating it was not
+// confirmed (owner, 2026-11-17). A click asks the person once; automatic
+// runs only log it.
+export class BranchMissingError extends SyncError {
+  constructor(readonly branch: string) {
+    super(`branch ${branch} does not exist on GitHub`);
+  }
+}
+
 // ── platform-level ────────────────────────────────────────────────
 
 // Failure from the host platform's filesystem / WebView, not from

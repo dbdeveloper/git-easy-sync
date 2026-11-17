@@ -175,7 +175,8 @@ import { setCommitStepSink } from "./diff2/exit-commit";
 import { writePreservingOpenViews } from "./preserve-open-views";
 import { TokenExpiredModal } from "./sync2/views/token-expired-modal";
 import { CancelSyncModal } from "./sync2/views/cancel-sync-modal";
-import { AuthError } from "./errors";
+import { AuthError, BranchMissingError } from "./errors";
+import { CreateBranchModal } from "./ui/create-branch-modal";
 import { TokenExpiredFlag } from "./token-expired-flag";
 import {
   runSelfUpdateBootloader,
@@ -2109,6 +2110,10 @@ export default class GitHubSyncPlugin extends Plugin {
         // 401" toast — the modal/notice is the feedback (field-reported bug).
         if (background) new Notice("Sync skipped: token expired", SYNC_SKIPPED_NOTICE_MS);
         else this.showTokenExpiredModal();
+      } else if (err instanceof BranchMissingError) {
+        // Owner, 2026-11-17: a new branch is created only when the person
+        // says so — on a click, once. Automatic runs only log it (above).
+        if (!background) void this.confirmCreateBranch(err.branch);
       } else {
         new Notice(syncFailedNoticeText(err));
       }
@@ -2121,6 +2126,12 @@ export default class GitHubSyncPlugin extends Plugin {
     // counter recomputes and the subscribe → refreshConflictUI()
     // path fires when the badge value actually changes.
     this.conflictAnalyzer?.invalidate();
+  }
+
+  private async confirmCreateBranch(branch: string): Promise<void> {
+    if (!(await new CreateBranchModal(this.app, branch).ask())) return;
+    this.sync2Manager.allowBranchCreation(branch);
+    await this.sync();
   }
 
   // Background drain — entry point for the interval timer when
@@ -2148,6 +2159,9 @@ export default class GitHubSyncPlugin extends Plugin {
       // as it did, ends in "Sync done" — is a lie.
       if (err instanceof AuthError) {
         new Notice("Sync skipped: token expired", SYNC_SKIPPED_NOTICE_MS);
+      } else if (err instanceof BranchMissingError) {
+        // Owner, 2026-11-17: a missing branch is created only on a click
+        // the person confirms; an automatic run just logs it (above).
       } else {
         new Notice(syncFailedNoticeText(err));
       }

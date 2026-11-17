@@ -132,6 +132,16 @@ import { sweepEmptyFolders } from "./folder-sweep";
 
 export interface DrainClient {
   getGuardedHead(): Promise<string | null>;
+  // Why the head of main is missing (owner, 2026-11-17), asked only when
+  // getGuardedHead() returned null: "empty" — the repository has no
+  // commits (409); "branch-missing" — the repository exists, the branch
+  // does not; "unknown-repo" — GitHub does not know the repository (or
+  // the token cannot see it); "present" — the head is there after all (a
+  // stale answer). Absent (older fakes) = "empty".
+  explainMissingHead?(): Promise<"empty" | "branch-missing" | "unknown-repo" | "present">;
+  // Put the branch back at a commit this device knows (a branch deleted
+  // on GitHub, owner 2026-11-17). Throws when GitHub no longer has it.
+  restoreBranch?(sha: string): Promise<void>;
   getCommit(args: {
     sha: string;
     retry?: boolean;
@@ -307,6 +317,9 @@ export interface DrainDeps {
       }>,
     ): Promise<void>;
     removeMany(paths: string[]): Promise<void>;
+    // Does the device hold any baseline at all? — "has this device
+    // synced this branch before?" (asked only when the head is missing).
+    hasAny?(): Promise<boolean>;
     // Every baseline under a prefix — what a hold has to rescue before
     // the change detector erases it (§5.4). Folder-shaped on purpose:
     // the unit of holding is the plugin, and the paths in the incoming
@@ -369,6 +382,9 @@ export interface DrainDeps {
   // records the EDIT moment — §III annotation); conflict pushes and
   // the FINALIZE merge stamp now(). null/undefined → GitHub identity.
   gitAuthor?: () => { name: string; email: string } | null;
+  // The person confirmed creating the branch from this vault (or the
+  // manager is sending the whole vault again after "rebuild-needed").
+  mayCreateBranch?: () => boolean;
   vaultFiles: VaultFileReader;
   mergeBlobs: Diff3Deps["mergeBlobs"];
   computeSha(bytes: ArrayBuffer): Promise<string>;
@@ -392,6 +408,8 @@ export interface DrainDeps {
   logger?: {
     info(message: string, data?: unknown): void;
     warn(message: string, data?: unknown): void;
+    // For what the person must hear about (a branch deleted on GitHub).
+    error?(message: string, data?: unknown): void;
   };
   // A conflict copy was REPLACED by a newer server version (STEP3): the
   // host forgets the OLD copy at once — closes its editor tabs and wipes its
@@ -426,7 +444,17 @@ export type DrainStatus =
   | "conflict-push-failed"
   // GitHub's request limit is used up (owner, 2026-11-15): wait, then
   // sync again — see rateLimitRetryAt.
-  | "rate-limited";
+  | "rate-limited"
+  // Owner, 2026-11-17 — the head of main is missing and:
+  // GitHub does not know the repository (or the token cannot see it);
+  | "unknown-repo"
+  // the branch does not exist, this device never synced it, and creating
+  // it was not confirmed (the person is asked once, on a click);
+  | "branch-missing"
+  // this device synced the branch before but it cannot be put back (the
+  // repository was recreated, or GitHub no longer has the old commit):
+  // the manager clears the sync state, and the whole vault is sent again.
+  | "rebuild-needed";
 
 export interface DrainResult {
   status: DrainStatus;
@@ -1174,6 +1202,9 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
 
   let restartBatch = true;
   let error422Count = 0;
+  // The branch is new and its creation was confirmed (see the restart
+  // block): no Contents-API seed, a root commit instead.
+  let newBranch = false;
   let state: DrainState = emptyDrainState();
   let headHash: string | null = null;
   let conflictHeadHash: string | null = null;
@@ -1275,6 +1306,62 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         const r = await deps.retry.run(() => deps.client.getGuardedHead());
         if (r.error !== null) return statusFromError(r.error, result);
         headHash = r.result;
+      }
+
+      // No head (owner, 2026-11-17): WHY decides what to do.
+      if (headHash === null && deps.client.explainMissingHead) {
+        const why = await deps.retry.run(() => deps.client.explainMissingHead!());
+        if (why.error !== null) return statusFromError(why.error, result);
+        if (why.result === "unknown-repo") return result("unknown-repo");
+        if (why.result === "present") {
+          const r = await deps.retry.run(() => deps.client.getGuardedHead());
+          if (r.error !== null) return statusFromError(r.error, result);
+          headHash = r.result;
+        } else {
+          // Has this device synced this branch before? Its anchor says so;
+          // baselines say so too (they are written before the anchor, and
+          // the progress log writes them as well).
+          const knows =
+            baseHash !== null || (await deps.baselines.hasAny?.()) === true;
+          if (!knows) {
+            if (why.result === "branch-missing") {
+              // A new branch for this vault — only when the person said so
+              // (a mistyped branch name must not create one).
+              if (!deps.mayCreateBranch?.()) return result("branch-missing");
+              newBranch = true;
+            }
+            // "empty": an empty repository — seeded from the first batch.
+          } else if (why.result === "branch-missing" && baseHash !== null) {
+            // The branch was deleted on GitHub: put it back where this
+            // device last saw it, then sync as usual.
+            const restored = await deps.retry.run(() => deps.client.restoreBranch!(baseHash));
+            if (restored.error !== null) {
+              if (
+                restored.error instanceof NetworkError ||
+                restored.error instanceof AuthError ||
+                restored.error instanceof RateLimitError ||
+                restored.error instanceof CancelledError
+              ) {
+                return statusFromError(restored.error, result);
+              }
+              deps.logger?.error?.("The branch was deleted on GitHub and its last commit is gone — sending the whole vault again", {
+                err: String(restored.error),
+              });
+              return result("rebuild-needed");
+            }
+            deps.logger?.error?.("The branch was deleted on GitHub — restored it at this device's last synced commit", {
+              commit: baseHash,
+            });
+            headHash = baseHash;
+          } else {
+            // Synced before, but nothing to put back: the repository was
+            // recreated empty, or there is no anchor.
+            deps.logger?.error?.("This device synced the branch before, but GitHub no longer has it — sending the whole vault again", {
+              repositoryEmpty: why.result === "empty",
+            });
+            return result("rebuild-needed");
+          }
+        }
       }
 
       // §5.12.3 — BEFORE discovery, deliberately: discovery answers
@@ -1472,7 +1559,11 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // deletion-only batch against an empty repo has nothing to
     // create — deletions there are no-ops, so the seed is skipped and
     // the batch drops out through the normal empty-tree check.
-    if (headHash === null) {
+    // A NEW branch in a repository that has others (owner, 2026-11-17):
+    // the Contents API cannot create a branch there (404 "Branch not
+    // found"), so no seed — the batch becomes a root commit and the
+    // branch is created on it (pushCommitFromTree, parent null).
+    if (headHash === null && !newBranch) {
       const seedEntry = claimed.meta.entries.find((e) => e.sha !== null);
       if (seedEntry !== undefined) {
         const bytes = await deps.syncStore.getBlobFromSyncStore(

@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
+import { AuthError, BranchMissingError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
 import { readNetworkErrorMark } from "../../src/sync2/retry-network";
 import manifest from "../../manifest.json";
 
@@ -818,6 +818,61 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       const err = await manager.resumeQueue().catch((e) => e);
       expect(err).toBeInstanceOf(UnknownRepoError);
       await untouched();
+    });
+  });
+
+  // Owner, 2026-11-17 — what the manager does with the drain's answers
+  // about a missing head of main.
+  describe("a missing head of main", () => {
+    it("🔑 unknown-repo → UnknownRepoError naming the repo + the red-icon mark", async () => {
+      (deps as never as { remoteIdentity: () => unknown }).remoteIdentity = () => ({ owner: "me", repo: "gone", branch: "main" });
+      deps.drainFn = async () => okResult({ status: "unknown-repo" });
+      const err = await manager.syncAll().catch((e) => e);
+      expect(err).toBeInstanceOf(UnknownRepoError);
+      expect((err as UnknownRepoError).repo).toBe("me/gone");
+      const mark = await readNetworkErrorMark(vault as never, PLUGIN_ID);
+      expect(mark?.kind).toBe("unknown-repo");
+    });
+
+    it("🔑 branch-missing → BranchMissingError (the click asks the person); nothing marked red", async () => {
+      deps.drainFn = async () => okResult({ status: "branch-missing" });
+      const err = await manager.syncAll().catch((e) => e);
+      expect(err).toBeInstanceOf(BranchMissingError);
+      expect(await readNetworkErrorMark(vault as never, PLUGIN_ID)).toBeNull();
+    });
+
+    it("🔑 the person said Yes → the next drain may create the branch; once it exists, no longer", async () => {
+      const seen: boolean[] = [];
+      deps.drainFn = async (d) => {
+        seen.push(d.mayCreateBranch?.() ?? false);
+        return okResult();
+      };
+      await manager.syncAll();
+      manager.allowBranchCreation(deps.mainBranch());
+      await manager.syncAll();
+      await manager.syncAll();
+      expect(seen).toEqual([false, true, false]);
+    });
+
+    it("🔑 rebuild-needed → sync state cleared (vault and queue kept), and the SAME Sync records and sends everything again", async () => {
+      await hotMetaRef.update({ lastSyncCommitSha: "old-anchor" });
+      await baselinesRef.setMany([{ path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 }]);
+      let scans = 0;
+      deps.detector.findChanges = async () => {
+        scans += 1;
+        return [];
+      };
+      const drains: Array<{ mayCreate: boolean }> = [];
+      deps.drainFn = async (d) => {
+        drains.push({ mayCreate: d.mayCreateBranch?.() ?? false });
+        return okResult({ status: drains.length === 1 ? "rebuild-needed" : "ok" });
+      };
+      await manager.syncAll();
+      expect(drains).toHaveLength(2);
+      expect(scans).toBe(2); // the second Commit pass records the whole vault
+      expect(drains[1].mayCreate).toBe(true); // no question asked: this device had synced the branch
+      expect(await baselinesRef.allPaths()).toEqual([]);
+      expect(hotMetaRef.getLastSyncCommitSha()).toBeNull();
     });
   });
 

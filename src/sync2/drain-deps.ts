@@ -220,6 +220,8 @@ export interface DrainGithubClient {
     retry?: boolean;
   }): Promise<void>;
   deleteReference(args: { ref: string; retry?: boolean }): Promise<void>;
+  createReference(args: { ref: string; sha: string; retry?: boolean }): Promise<void>;
+  repoExists(args: { retry?: boolean }): Promise<boolean>;
   compare(args: {
     base: string;
     head: string;
@@ -262,6 +264,25 @@ export interface MakeDrainClientDeps {
 export function makeDrainClient(deps: MakeDrainClientDeps): DrainClient {
   const { client, headGuard } = deps;
   return {
+    // Owner, 2026-11-17: asked only when getGuardedHead() said "no head".
+    async explainMissingHead() {
+      try {
+        await client.getBranchHeadSha({ retry: true });
+        return "present" as const; // a stale "not found"
+      } catch (err) {
+        if (err instanceof ConflictError) return "empty" as const; // 409: no commits at all
+        if (!(err instanceof NotFoundError)) throw err;
+      }
+      return (await client.repoExists({ retry: true }))
+        ? ("branch-missing" as const)
+        : ("unknown-repo" as const);
+    },
+
+    async restoreBranch(sha: string) {
+      await client.createReference({ ref: `refs/heads/${deps.mainBranch()}`, sha, retry: true });
+      headGuard.noteConfirmedHead(sha);
+    },
+
     async getGuardedHead() {
       try {
         return await headGuard.guardedRead(() =>
@@ -437,6 +458,7 @@ export interface BuildDrainDepsArgs {
     ): Promise<void>;
     removeMany(paths: string[]): Promise<void>;
     allPaths(): Promise<string[]>;
+    allPaths(): Promise<string[]>;
     getMany(
       paths: string[],
     ): Promise<Map<string, { baselineSha: string; mtime: number; size: number }>>;
@@ -455,6 +477,8 @@ export interface BuildDrainDepsArgs {
   // S1: git identity thunk (settings gitAuthor) — drainOnce stamps
   // main pushes with batch.createdAt, conflict/merge with now().
   gitAuthor?: () => { name: string; email: string } | null;
+  // The person confirmed creating the branch (owner, 2026-11-17).
+  mayCreateBranch?: () => boolean;
   // S1: cooperative cancel (manager's abort flag).
   cancelRequested?: () => boolean;
   // The drain's retries (NetworkRetry) stop on "Cancel sync".
@@ -514,6 +538,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
       getMany: (paths) => args.baselines.getMany(paths),
       setMany: (entries) => args.baselines.setMany(entries),
       removeMany: (paths) => args.baselines.removeMany(paths),
+      hasAny: async () => (await args.baselines.allPaths()).length > 0,
       listUnder: async (prefix: string) => {
         // §5.4 — every baseline under a plugin folder, so a hold can
         // put them back after the change detector erases them. Built
@@ -620,6 +645,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     mergeMessage: (whenMs) =>
       formatMergeConflictBranchMessage(args.deviceLabel(), whenMs),
     gitAuthor: args.gitAuthor,
+    mayCreateBranch: args.mayCreateBranch,
     cancelRequested: args.cancelRequested,
     now,
     onProgress: args.onProgress,

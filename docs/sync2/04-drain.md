@@ -321,9 +321,9 @@ written.
 The remote side is found once, at the start (and again after each 422 restart,
 §4.8). It is called *discovery*. The drain reads the head of `main`; if the head is
 the anchor — the commit the last completed drain ended on — nothing has changed
-remotely and no comparison is needed. If the branch does not exist (GitHub answers
-404 or 409), the drain treats the repository as empty and only sends (§4.7). Otherwise it asks which
-files changed between the anchor and the head.
+remotely and no comparison is needed. If there is no head, the drain first finds out
+why (§4.7, "No head of main"). Otherwise it asks which files changed between the
+anchor and the head.
 
 ### Two ways to ask
 
@@ -553,12 +553,32 @@ If GitHub refuses with 422, §4.8 applies.
 
 ### Two special cases
 
-- **An empty repository.** GitHub's API for building trees and commits does not
-  work in a repository with no commits at all; every request is refused. So the first
-  drain into an empty repository creates the branch with the first file of its first
-  batch through the simpler file API (one request, a commit with the message
-  `Init at …`, dated and signed by GitHub), and the rest of the batch follows as an
-  ordinary commit.
+- **No head of main.** When GitHub has no head for the branch, the drain asks why
+  (reading the head again, then whether the repository exists) and whether this device
+  has synced this branch before (it has an anchor or baselines):
+  - **The repository has no commits at all** (409), and the device never synced it:
+    GitHub's API for building trees and commits does not work in such a repository,
+    so the drain creates the branch with the first file of its first batch through
+    the simpler file API (one request, a commit with the message `Init at …`, dated
+    and signed by GitHub), and the rest of the batch follows as an ordinary commit.
+    This works for any branch name; the new branch becomes the repository's default.
+  - **The repository exists, the branch does not, and the device never synced it** — a
+    new branch for this vault, or a mistyped name. The plugin creates it only when the
+    person says so: a Sync they started asks once, *"Branch "notes2" does not exist on
+    GitHub. Create it from this vault?"* [Yes] [Cancel]; an automatic run only logs it.
+    After [Yes] the first batch becomes a commit with no parent (the file API cannot
+    create a branch in a repository that has others), and the branch is created on it.
+  - **The branch was deleted on GitHub, but this device synced it:** the drain puts it
+    back at the anchor (one request) and logs an error that it did; then the sync goes
+    on as usual, and every device sees the history it knew.
+  - **It cannot be put back** — GitHub no longer has that commit, or the repository was
+    recreated empty: the plugin clears its sync state (baselines, anchor, journal,
+    conflict records; the vault and the queued batches stay) and sends the whole
+    vault again — within the same Sync, as a new device would. A device that syncs
+    while the files are still arriving may briefly see the ones not yet sent as
+    deleted; it gets them back on its next sync.
+  - **GitHub does not know the repository** (or the token cannot see it): "unknown
+    repo", §4.12.
 - **Entries left out of a batch.** A few entries are left out while the rest of the
   batch is sent — among them a file whose merge needs a version GitHub cannot
   deliver: it leaves the tracked files (no baseline is written for it), its edit
@@ -835,6 +855,8 @@ A drain ends with one of these results:
 | rate limited | GitHub's request limit is used up (a 429, or a 403 whose headers say so). | "Sync failed: GitHub request limit. Try again after 11:15"; the sync icon turns red. |
 | too many pushes | Five refusals in a row (§4.8). | "Sync failed: other devices are syncing. Try again in a minute"; the sync icon turns red. |
 | conflict push failed | The conflict branch could not be updated three times (§4.9). | "Sync failed - see Settings". |
+| unknown repo | GitHub does not know the repository, or the token cannot see it (§4.7). | "Sync failed - unknown repo. See Settings for details"; the sync icon turns red. |
+| branch missing | The branch does not exist and creating it was not confirmed (§4.7). | A Sync the person started asks whether to create it; an automatic run only logs it. |
 
 Every other error ends the drain with that error and "Sync failed - see Settings" —
 for example, a repository too large for the file list (§4.5). Nothing is half-saved:

@@ -39,6 +39,14 @@ export class FakeWorld {
   truncateTrees = false;
   readonly commitParents = new Map<string, string[]>();
   committedAt = 1_700_000_000_000;
+  // Why there is no head (owner, 2026-11-17): "empty" — no commits at
+  // all; "branch-missing" — the repo has other branches, not this one;
+  // "unknown-repo" — GitHub does not know the repository.
+  missingHead: "empty" | "branch-missing" | "unknown-repo" = "empty";
+  // Can a deleted branch be put back at an old commit? (GitHub keeps
+  // unreferenced commits for a while.)
+  restorable = true;
+  restoreCalls: string[] = [];
 
   // Reachability over recorded parents (BFS) — powers compareStatus.
   isReachable(ancestor: string, from: string): boolean {
@@ -127,6 +135,14 @@ export class FakeWorld {
 
     return {
       getGuardedHead: async () => this.head,
+      explainMissingHead: async () => (this.head !== null ? "present" : this.missingHead),
+      restoreBranch: async (sha: string) => {
+        this.restoreCalls.push(sha);
+        if (!this.restorable || !this.commitTrees.has(sha)) {
+          throw new ValidationError("422: Object does not exist");
+        }
+        this.head = sha;
+      },
       getCommit: async ({ sha: commitSha }) => ({
         tree: { sha: this.commitTrees.get(commitSha)! },
       }),

@@ -242,6 +242,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       removeMany: async (paths) => {
         for (const p of paths) baselines.delete(p);
       },
+      hasAny: async () => baselines.size > 0,
     },
     discoverChangedFiles: (base, head) =>
       (discoveryOverride ?? honestDiscovery)(base, head),
@@ -308,7 +309,13 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     // `headHash !== null` guard covers the case where seeding could not
     // happen (seed blob missing) — reachable by reasoning, not by this
     // fake; this test pins the end result: the file reaches the server.
-    it("…and in an EMPTY repo the entry still reaches the server (seeded; no crash)", async () => {
+    // Since 2026-11-17 (owner): baselines + an EMPTY repository mean the
+    // repository was recreated — the drain no longer seeds it from the
+    // queue alone (the rest of the vault would never be sent) but asks
+    // for the whole vault to be sent again; the manager clears the sync
+    // state and the next Commit + drain send everything, this file
+    // included (sync2-manager.test.ts, "rebuild").
+    it("…and in an EMPTY repo the entry is not lost: the drain asks to send the whole vault again (no crash)", async () => {
       baselines.set("note.md", {
         baselineSha: await sha(V0),
         mtime: 50,
@@ -317,8 +324,8 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       vaultFiles.files.set("note.md", { content: V0, mtime: 50 });
       await stageBatch({ "note.md": V0 });
       const r = await drainOnce(makeDeps());
-      expect(r.status).toBe("ok");
-      expect(world.headFiles().get("note.md")?.sha).toBe(await sha(V0));
+      expect(r.status).toBe("rebuild-needed");
+      expect(batches[0].removed).toBe(false);
     });
   });
 
@@ -1889,6 +1896,94 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       expect(r.status).toBe("ok");
       expect(vaultFiles.files.get("note.md")?.content).toBe("MY EDIT\n");
       expect(r.vaultStepRemoves).not.toContain("note.md");
+    });
+  });
+
+  // Owner, 2026-11-17 — no head of main: WHY decides.
+  describe("the head of main is missing", () => {
+    it("🔑 GitHub does not know the repository → unknown-repo, nothing sent", async () => {
+      world.missingHead = "unknown-repo";
+      await stageBatch({ "a.md": "a\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("unknown-repo");
+      expect(batches[0].removed).toBe(false);
+      expect(world.commits).toEqual([]);
+    });
+
+    it("🔑 a NEW branch (never synced here), not confirmed → branch-missing, nothing created", async () => {
+      world.missingHead = "branch-missing";
+      await stageBatch({ "a.md": "a\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("branch-missing");
+      expect(batches[0].removed).toBe(false);
+      expect(world.head).toBeNull();
+    });
+
+    it("🔑 a NEW branch, confirmed → a root commit with the whole batch (no Contents-API seed)", async () => {
+      world.missingHead = "branch-missing";
+      await stageBatch({ "a.md": "a\n", "b.md": "b\n" });
+      const client = world.makeClient();
+      let seeded = false;
+      client.seedBareRepoWithFile = async () => {
+        seeded = true;
+        throw new Error("404 Branch not found"); // what GitHub answers here
+      };
+      const r = await drainOnce(makeDeps({ client, mayCreateBranch: () => true }));
+      expect(r.status).toBe("ok");
+      expect(seeded).toBe(false);
+      expect(world.head).not.toBeNull();
+      expect(world.commitParents.get(world.head!)).toEqual([]); // a root commit
+      expect([...world.headFiles().keys()].sort()).toEqual(["a.md", "b.md"]);
+    });
+
+    it("🔑 a branch this device synced, deleted on GitHub → put back at the anchor, then sync as usual", async () => {
+      await setupAligned();
+      const anchor = baseCommit!;
+      world.head = null; // someone deleted the branch on GitHub
+      world.missingHead = "branch-missing";
+      await stageBatch({ "note.md": "edited\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(world.restoreCalls).toEqual([anchor]);
+      expect(world.commitParents.get(world.head!)).toEqual([anchor]); // our batch on top of the restored head
+      expect(dec(world.headFiles().get("note.md")!.bytes)).toBe("edited\n");
+    });
+
+    it("🔑 …and if GitHub no longer has that commit → rebuild-needed, batch kept", async () => {
+      await setupAligned();
+      world.head = null;
+      world.missingHead = "branch-missing";
+      world.restorable = false;
+      await stageBatch({ "note.md": "edited\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("rebuild-needed");
+      expect(batches[0].removed).toBe(false);
+    });
+
+    it("🔑 an EMPTY repository on a device that synced it (recreated) → rebuild-needed, not a partial seed", async () => {
+      await setupAligned();
+      world.head = null;
+      world.missingHead = "empty";
+      await stageBatch({ "note.md": "edited\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("rebuild-needed");
+      expect(world.commits.filter((c) => c.startsWith("seed-"))).toEqual([]);
+    });
+
+    it("a device known only by its baselines (no anchor yet — they are written first) still counts as having synced", async () => {
+      baselines.set("note.md", { baselineSha: "sha-x", mtime: 1, size: 1 });
+      world.missingHead = "empty";
+      await stageBatch({ "note.md": "edited\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("rebuild-needed");
+    });
+
+    it("an empty repository on a device that never synced → the seed, as before", async () => {
+      world.missingHead = "empty";
+      await stageBatch({ "a.md": "a\n" });
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(world.commits.some((c) => c.startsWith("seed-"))).toBe(true);
     });
   });
 

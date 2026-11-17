@@ -63,7 +63,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
+import { AuthError, BranchMissingError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./retry-network";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -582,8 +582,17 @@ export class Sync2Manager {
     this.deps.onSyncStarted?.();
     try {
       this.lastDrainWasCancelled = false;
+      this.rebuildPending = false;
       await this.runCommitPass(null);
       await this.drainUnlessCancelled();
+      if (this.rebuildPending) {
+        // The state was cleared: this Commit records the whole vault,
+        // this drain sends it (once — a second "rebuild" waits for the
+        // next Sync).
+        this.rebuildPending = false;
+        await this.runCommitPass(null);
+        await this.drainUnlessCancelled();
+      }
       ok = !this.lastDrainWasCancelled;
     } finally {
       this.deps.onSyncCompleted?.({
@@ -841,6 +850,36 @@ export class Sync2Manager {
       if (mode === "sync") await this.markNetworkFailure("unknown-repo", repo);
       throw new UnknownRepoError(repo);
     }
+  }
+
+  // The person confirmed creating this branch from the vault (owner,
+  // 2026-11-17) — or a rebuild is under way. Cleared when a drain ends ok.
+  private branchCreationAllowedFor: string | null = null;
+  // A drain asked for the whole vault to be sent again (rebuild-needed).
+  private rebuildPending = false;
+
+  allowBranchCreation(branch: string): void {
+    this.branchCreationAllowedFor = branch;
+  }
+
+  // What reconcileRemoteIdentity clears on a switch, minus the queue
+  // (its batches are this device's own commits and go out first) and
+  // minus the identity (unchanged).
+  private async clearSyncStateForRebuild(): Promise<void> {
+    await clearProgress(
+      this.deps.vault.adapter,
+      `${this.deps.vault.configDir}/plugins/${this.deps.selfPluginId}`,
+    );
+    await this.deps.journal.clear();
+    await this.deps.baselines.clear();
+    const conflicts = await this.deps.conflictStore.load();
+    conflicts.entries.clear();
+    await this.deps.conflictStore.save(conflicts);
+    await this.deps.hotMeta.update({
+      lastSyncCommitSha: null,
+      conflictBranch: null,
+      heldPluginUpdates: {},
+    });
   }
 
   private async markNetworkFailure(
@@ -1495,6 +1534,7 @@ export class Sync2Manager {
       switch (r.status) {
         case "ok": {
           this.lastDrainFailed = false;
+          this.branchCreationAllowedFor = null; // the branch exists now
           this.emitDrainStatus({ lastError: null });
           // §5.2.1 retention (owner, 2026-09-21): a fully successful
           // drain drops every bin record that predates it — the
@@ -1545,6 +1585,25 @@ export class Sync2Manager {
             undefined,
             { retryAt: r.rateLimitRetryAt ?? null },
           );
+        case "unknown-repo": {
+          const id = this.deps.remoteIdentity?.();
+          const repo = id ? `${id.owner}/${id.repo}` : "?";
+          await this.markNetworkFailure("unknown-repo", repo);
+          throw new UnknownRepoError(repo);
+        }
+        case "branch-missing":
+          throw new BranchMissingError(this.deps.mainBranch());
+        case "rebuild-needed":
+          // Owner, 2026-11-17: the branch (or the whole repository) this
+          // device synced is gone from GitHub and cannot be put back.
+          // Start over as a new device would: clear the sync state (the
+          // vault is untouched; queued batches stay), and send everything
+          // again — a Sync does it right away (syncAllInner), otherwise
+          // the next Commit records the whole vault.
+          await this.clearSyncStateForRebuild();
+          this.rebuildPending = true;
+          this.branchCreationAllowedFor = this.deps.mainBranch();
+          return;
         case "conflict-push-failed":
           throw new Error(
             "Sync failed: the conflict-branch push kept failing (anomaly — the branch is device-owned)",
@@ -1586,6 +1645,7 @@ export class Sync2Manager {
       deviceLabel: this.deps.deviceLabel,
       maxAutoMergeFileSize: this.deps.maxAutoMergeFileSize,
       gitAuthor: this.deps.gitAuthor,
+      mayCreateBranch: () => this.branchCreationAllowedFor === this.deps.mainBranch(),
       autoCanonicalize: this.deps.autoCanonicalize,
       cancelRequested: () => this.abortRequested,
       cancelSignal: this.deps.cancelSignal,

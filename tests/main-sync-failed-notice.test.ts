@@ -147,3 +147,11 @@ describe("a failed BACKGROUND drain (interval tick, commit off)", () => {
     expect(messages.some((m) => String(m).includes("Sync done"))).toBe(false);
   });
 });
+
+// Owner, 2026-11-17: asked once, on a click, before a new branch is made.
+import { createBranchQuestion } from "../src/ui/create-branch-modal";
+describe("the create-branch question", () => {
+  it("names the branch", () => {
+    expect(createBranchQuestion("notes2")).toBe('Branch "notes2" does not exist on GitHub. Create it from this vault?');
+  });
+});
