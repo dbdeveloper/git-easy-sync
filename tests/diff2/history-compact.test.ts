@@ -12,7 +12,7 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import type { TransactionSpec } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
@@ -239,6 +239,25 @@ describe("compactHistoryV2 — REAL bug-31 log (428 blocks) stress", () => {
 
   it("replay-equivalent BOTH directions on the real base/sibling", () => {
     assertReplayEquivalent(base, sibling, jsonl);
+  });
+
+  // 2026-11-17: the replay grouped coalescing edits into undo steps by
+  // the WALL CLOCK (CM6 history's newGroupDelay, 500 ms): a pause of the
+  // process between two replayed edits — a busy machine, a slow phone —
+  // split a group, and the replay ended with one undo step more than the
+  // session it reproduces (21 vs 20 under a load average of 276). The
+  // groups must come from the log alone.
+  it("🔑 a slow clock during replay changes no undo step", () => {
+    const steady = replayInto(base, sibling, jsonl);
+    let t = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => (t += 2000)); // every look: 2 s later
+    try {
+      const slow = replayInto(base, sibling, jsonl);
+      expect(undoDepth(slow.state)).toBe(undoDepth(steady.state));
+      expect(dcs(slow)).toEqual(dcs(steady));
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("the corrected metric is net-invariant under compaction (conservative check)", () => {

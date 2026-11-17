@@ -167,6 +167,15 @@ export interface ReplayResultV2 {
 // `cursor.json` (§2.9), NOT from replay.
 export function replayHistoryV2(view: EditorView, jsonl: string): ReplayResultV2 {
   const { blocks, stoppedAtCorrupt } = scanHistoryV2(jsonl);
+  // ONE time for every replayed edit (2026-11-17). CM6 history joins a
+  // coalescing edit to the previous group only within newGroupDelay
+  // (500 ms) of it, by the transaction's time — the wall clock by
+  // default. A pause of the process between two replayed edits (a busy
+  // machine, a slow phone) then split a group, and the replay ended with
+  // more undo steps than the session it reproduces. With a shared time
+  // the groups come from the log alone: `newGroup` blocks isolate, the
+  // others coalesce — as they did live.
+  const replayTime = Date.now();
   let stoppedAtError: ReplayResultV2["stoppedAtError"] = null;
   let i = 0;
   for (; i < blocks.length; i++) {
@@ -200,8 +209,8 @@ export function replayHistoryV2(view: EditorView, jsonl: string): ReplayResultV2
       });
     }
     const annotations = b.newGroup
-      ? [Transaction.userEvent.of("input.type"), isolateHistory.of("before"), replayDispatch.of(true)]
-      : [Transaction.userEvent.of("input.type"), replayDispatch.of(true)];
+      ? [Transaction.userEvent.of("input.type"), isolateHistory.of("before"), replayDispatch.of(true), Transaction.time.of(replayTime)]
+      : [Transaction.userEvent.of("input.type"), replayDispatch.of(true), Transaction.time.of(replayTime)];
     // `change` is stored as ChangeSet.toJSON() (what the Phase-6 updateListener
     // reads from `tr.changes`); reconstruct the ChangeSet before re-dispatch.
     view.dispatch({
