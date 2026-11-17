@@ -105,6 +105,19 @@ describe("_diff3 (§VIII A + A.1 + P.20-22)", () => {
     expect(r).toEqual({ kind: "file", file: local });
   });
 
+  // 2026-11-17, found by integration A7 after the owner's "rebuild" rule:
+  // a queued DELETION of a path nobody has (no base, nothing on GitHub)
+  // went out as a tree deletion — and GitHub refuses to delete a path its
+  // tree lacks (422 BadObjectState), five times, every sync. A deletion
+  // with no base and no remote change is not "only local has the file":
+  // neither side has it. The result is the remote side (nothing to push).
+  it("A.1b: base=null, local DELETED, remote unknown → nothing to send (not a deletion)", async () => {
+    const r = await _diff3(makeDeps(), t(emptyFileInfo(), emptyFileInfo()), deletedSide("n.md"), HEAD);
+    expect(r.kind).toBe("file");
+    expect((r as { file: FileInfo }).file.mode).not.toBe(DELETED);
+    expect((r as { file: FileInfo }).file.sha).toBeNull();
+  });
+
   it("A.2: base=null, only remote → remote (4.1.b)", async () => {
     const remote = side("n.md", "R");
     const r = await _diff3(makeDeps(), t(emptyFileInfo(), remote), null, HEAD);

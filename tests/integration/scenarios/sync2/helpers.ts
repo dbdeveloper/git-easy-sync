@@ -286,6 +286,15 @@ export async function createSync2Client(
 
   conflictAnalyzerRef = conflictAnalyzer;
   const manager = new Sync2Manager({
+    // As the plugin wires them (main.ts): the identity read LIVE from the
+    // settings, and GitHub's confirmation before it is recorded or
+    // switched (owner, 2026-11-17, variant "в").
+    remoteIdentity: () => ({
+      owner: settings.githubOwner ?? "",
+      repo: settings.githubRepo ?? "",
+      branch: settings.githubBranch ?? "main",
+    }),
+    repoExists: (o: { retry: boolean }) => client.repoExists(o),
     conflictAnalyzer,
     cancelSignal: opts.cancelSignal,
     vault,

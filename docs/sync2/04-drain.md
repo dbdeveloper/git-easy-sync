@@ -197,7 +197,10 @@ Some explanations:
   cost is small: on a first sync almost every file is identical on both sides and
   ends at row 1.
 - **Rows 3 and 4 without a base.** Row 3 means one side has the file and the other
-  knows nothing of it — a new file on one device. Row 4 means one side has it and the
+  knows nothing of it — a new file on one device. A local *deletion* does not count as
+  "having the file": a deletion with no base and no remote version is a deletion of a
+  file nobody has, and nothing is sent (GitHub refuses to delete a path its tree
+  lacks). Row 4 means one side has it and the
   other reports it deleted: for example, this device created a note, while another
   device created and then deleted a note with the same name before syncing. Both
   rows keep the side that has the file.

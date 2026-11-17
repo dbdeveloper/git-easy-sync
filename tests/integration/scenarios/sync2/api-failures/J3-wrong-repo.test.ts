@@ -20,6 +20,7 @@ import {
   Sync2TestClient,
   sync2AllAndAssertNoErrors,
 } from "../helpers";
+import { UnknownRepoError } from "../../../../../src/errors";
 
 // J3 — wrong repo (typo in settings). GitHub answers every API call
 // with 404. 404 is NOT retriable (isRetriableStatus). Sync2 fails
@@ -63,10 +64,10 @@ describe.skipIf(!integrationEnabled())(
         await client.manager.syncAll().catch((e) => {
           thrown = e;
         });
-        expect(thrown).not.toBeNull();
-        // Match the body shape of GithubAPIError or any 404-ish
-        // surfacing — sync2 surfaces a few different shapes here.
-        expect(String(thrown)).toMatch(/404|not found|Failed/i);
+        // Owner, 2026-11-17: GitHub is asked first — the unknown
+        // repository is named, and nothing of the local state is touched.
+        expect(thrown).toBeInstanceOf(UnknownRepoError);
+        expect((thrown as unknown as UnknownRepoError).repo).toBe(`${client.settings.githubOwner}/${client.settings.githubRepo}`);
 
         // Restore — same batch drains onto the real repo.
         client.settings.githubRepo = goodRepo;

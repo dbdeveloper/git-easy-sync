@@ -431,7 +431,11 @@ export async function _diff3(
 
   // ── §II.1 п.4 — standard resolution ─────────────────────────────
   if (base.sha === null) {
-    if (local.sha !== null && remote.sha === null) {
+    // A local DELETION is not "the local side has the file" (2026-11-17):
+    // with no base and no remote change, neither side has it — it falls
+    // to 4.1.d, nothing to send. Sent, it was a tree deletion of a path
+    // GitHub never had: 422 BadObjectState, every sync.
+    if (local.sha !== null && local.mode !== DELETED && remote.sha === null) {
       return { kind: "file", file: local }; // 4.1.a
     }
     if (local.sha === null && remote.sha !== null) {
