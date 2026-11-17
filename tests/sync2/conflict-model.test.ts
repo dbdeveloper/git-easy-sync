@@ -138,6 +138,21 @@ describe("buildConflictModel", () => {
     expect(m.filesInConflict).toBe(1);
   });
 
+  // Re-homed 2026-11-17 from conflict-live.test.ts (isConflictInForce was
+  // removed): the model is where "in force while ANY copy differs" lives.
+  it("several copies: in force while ANY one still differs; one equal to the base does not hold it", async () => {
+    put(BASE, "ours\n");
+    const equal = await tracked("theirs!!\n", "ours\n", 2000);
+    const differs = await tracked("laptop!!!\n", "laptop!!!\n", 5000, "laptop");
+    let m = await buildConflictModel(deps(), ledger([equal, differs]), []);
+    expect(stateOf(m, copyPath(2000))).toBe("equals-base");
+    expect(m.entries.get(BASE)!.inForce).toBe(true);
+    fs.rmSync(path.join(dir, copyPath(5000, "laptop")));
+    m = await buildConflictModel(deps(), ledger([equal, differs]), []);
+    expect(m.entries.get(BASE)!.inForce).toBe(false);
+    expect(m.filesInConflict).toBe(0);
+  });
+
   it("every copy gone → not in force (until the user puts one back, or the drain prunes)", async () => {
     put(BASE, "ours\n");
     const m = await buildConflictModel(deps(), ledger([await tracked("theirs!!\n", null)]), []);

@@ -18,10 +18,12 @@ import { processConflicts } from "../../src/sync2/process-conflicts";
 // "Is this conflict still in force?" — the owner's rule (2026-10-11), READ
 // ONLY: a tracked copy exists on disk AND differs from the base. A copy
 // that is gone, or byte-equal to the base, no longer holds the conflict.
-// Base deleted while a copy exists: still in force. Every reader — the
-// drain's reconcile, the synthetic detector, the conflict model — asks
-// copyMatchesBase per copy, so they can never disagree. (The aggregate
-// isConflictInForce had no production caller and was removed 2026-11-17.)
+// Base deleted while a copy exists: still in force. The drain's reconcile
+// and the synthetic detector ask copyMatchesBase per copy; the conflict
+// model applies the same rule in its own code (conflict-model.test.ts).
+// (The aggregate isConflictInForce had no production caller and was
+// removed 2026-11-17; its "any of several copies" case lives in
+// conflict-model.test.ts now.)
 
 const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const sha = (s: string) => calculateGitBlobSHA(enc(s));

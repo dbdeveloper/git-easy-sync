@@ -21,9 +21,12 @@
 // stat alone; a copy whose size+mtime still match its record uses the
 // record's sha (the content cache the drain keeps); only an edited copy of
 // the base's size is read and hashed — and so is the base, once. RAW bytes
-// throughout. Every reader asks per copy — the drain's reconcile (rule
-// 2.3), the synthetic detector and cleanup, the conflict model, the
-// editor-close check in main.ts — so none of them can disagree.
+// throughout. The drain's reconcile (rule 2.3), the synthetic detector and
+// cleanup, and the editor-close check in main.ts ask per copy through
+// copyMatchesBase / copyAtPathMatchesBase. The conflict model
+// (conflict-model.ts, what the Commit and the badge read) takes only
+// baseFacts from here and compares the copies itself — the same rule
+// (gone, or the base's size and sha), written a second time.
 //
 // READ-ONLY: nothing here writes a record or a file.
 
