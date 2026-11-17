@@ -2301,7 +2301,11 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
             branch: state.conflictBranchName!,
             parent: conflictHeadHash,
             // A fresh branch grows from the main head this drain holds
-            // (rolled after this batch's own push, if any).
+            // (rolled after this batch's own push, if any). It is never
+            // null here when the branch is new: a conflict is born only
+            // against a remote version, and that came from a main head.
+            // A null would reach the client as a plain Error and stop
+            // the drain loudly (statusFromError rethrows it).
             root: headHash ?? undefined,
             entries: conflictCommitEntries,
             message: (deps.conflictMessage ?? deps.commitMessage)(deps.now()),

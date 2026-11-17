@@ -2047,8 +2047,12 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
   it("🔑 a fresh conflict branch is rooted at the drain's own main head (handed to the client as `root`)", async () => {
     await setup();
     await world.commitFiles({ [NOTE2]: REMOTE_B });
-    await stage({ [NOTE2]: LOCAL_B });
+    const headBefore = world.head;
+    // An ordinary file in the SAME batch: main gets a commit first, so
+    // the root must be that new commit, not the head the drain started at.
+    await stage({ [NOTE2]: LOCAL_B, "plain.md": "plain\n" });
     vaultFiles.files.set(NOTE2, { content: LOCAL_B, mtime: 100 });
+    vaultFiles.files.set("plain.md", { content: "plain\n", mtime: 100 });
     const d = deps();
     const seenArgs: Array<{ parent: string | null; root?: string; headThen: string | null }> = [];
     const realPush = d.client.pushCommitToBranch.bind(d.client);
@@ -2063,6 +2067,7 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     expect(seenArgs).toHaveLength(1);
     expect(seenArgs[0].parent).toBeNull(); // the branch is new
     expect(seenArgs[0].headThen).not.toBeNull();
+    expect(seenArgs[0].headThen).not.toBe(headBefore); // main moved in this batch
     expect(seenArgs[0].root).toBe(seenArgs[0].headThen);
   });
 
