@@ -24,7 +24,7 @@ import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
 import { AuthError, BranchMissingError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
-import { readNetworkErrorMark } from "../../src/sync2/retry-network";
+import { readNetworkErrorMark } from "../../src/sync2/network-boundary";
 import manifest from "../../manifest.json";
 
 // THE SWITCH shell (Phase 5.5 step 4): the manager is a thin

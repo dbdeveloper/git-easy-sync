@@ -87,7 +87,7 @@ import {
   saveConflictSiblingFile,
 } from "./conflict-siblings";
 import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError, RateLimitError, RemoteFileNotInRepoError, LocalFileNotFoundError } from "../errors";
-import NetworkBoundary from "./retry-network";
+import NetworkBoundary from "./network-boundary";
 import SyncStore from "./sync-store";
 import {
   appendProgress,
@@ -293,7 +293,11 @@ export interface DrainDeps {
   client: DrainClient;
   syncStore: SyncStore;
   journal: DrainJournal;
-  retry: NetworkBoundary;
+  // Every network call of the drain goes through network.run(): the
+  // error comes back as a value (the drain ends with a status), the
+  // .sync_network_error mark is cleared on the run's first success, a
+  // cancelled run starts nothing. Retries are the GitHub client's.
+  network: NetworkBoundary;
   claimBatch(): Promise<ClaimedBatch | null>;
   removeBatchDir(dir: string): Promise<void>;
   // §12.5 sweep source №1 (queue metafile shas). Optional — when
@@ -634,7 +638,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     }
     let bytes = await deps.syncStore.getBlobFromSyncStore(remoteSha, verifiedShas);
     if (bytes === null) {
-      const r = await deps.retry.run(() => deps.client.getBlobFromRepo(remoteSha));
+      const r = await deps.network.run(() => deps.client.getBlobFromRepo(remoteSha));
       if (r.error !== null) return { abort: statusFromError(r.error, result), same: false };
       bytes = r.result;
       if (bytes === null) return { abort: null, same: false };
@@ -739,12 +743,12 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         // on this device forever.
         if (headHash === null) continue;
         const manifestPath = `${configDir}/plugins/${id}/manifest.json`;
-        const meta = await deps.retry.run(() =>
+        const meta = await deps.network.run(() =>
           deps.client.getContentsMetadataAtRef(manifestPath, headHash!),
         );
         if (meta.error !== null) return statusFromError(meta.error, result);
         if (meta.result === null) continue; // no manifest at head — keep waiting
-        const blob = await deps.retry.run(() => deps.client.getBlobFromRepo(meta.result!.sha));
+        const blob = await deps.network.run(() => deps.client.getBlobFromRepo(meta.result!.sha));
         if (blob.error !== null) return statusFromError(blob.error, result);
         if (blob.result === null) continue;
         const decision = decideHold(new TextDecoder().decode(blob.result));
@@ -784,7 +788,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       //    `head` versus the baselines we just restored answers every
       //    shape at once — modified, added, and REMOVED — and has no
       //    base that can become unreachable after months of holding.
-      const tree = await deps.retry.run(() =>
+      const tree = await deps.network.run(() =>
         deps.client.getRepoTreeAtCommit(headHash),
       );
       if (tree.error !== null) return statusFromError(tree.error, result);
@@ -820,7 +824,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         if (isSelf && (await deps.vaultFiles.isSelfUpdateStaged(f.path, f.sha))) {
           continue;
         }
-        const blob = await deps.retry.run(() =>
+        const blob = await deps.network.run(() =>
           deps.client.getBlobFromRepo(f.sha),
         );
         if (blob.error !== null) return statusFromError(blob.error, result);
@@ -923,7 +927,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         // after downloading a megabyte would still be correct and
         // still be wasteful, and on a phone that waste is the user's
         // data plan.
-        const blob = await deps.retry.run(() =>
+        const blob = await deps.network.run(() =>
           deps.client.getBlobFromRepo(manifestTracked.remote.sha!),
         );
         if (blob.error !== null) return statusFromError(blob.error, result);
@@ -973,7 +977,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     tracked: TrackedFile,
   ): Promise<DrainResult | null> => {
     if (tracked.remote.mtime !== null || headHash === null) return null;
-    const info = await deps.retry.run(() =>
+    const info = await deps.network.run(() =>
       deps.client.getCommitInfoForPath(path, headHash!),
     );
     if (info.error !== null) return statusFromError(info.error, result);
@@ -1032,7 +1036,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // winner is not.
     let remoteManifestSha = state.trackedFiles.get(manifestPath)?.remote.sha ?? null;
     if (remoteManifestSha === null && headHash !== null) {
-      const meta = await deps.retry.run(() =>
+      const meta = await deps.network.run(() =>
         deps.client.getContentsMetadataAtRef(manifestPath, headHash!),
       );
       if (meta.error !== null) return { abort: statusFromError(meta.error, result) };
@@ -1040,7 +1044,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     }
     let remoteVersion: string | null = null;
     if (remoteManifestSha !== null && remoteManifestSha !== DELETED_SHA_HASH) {
-      const blob = await deps.retry.run(() =>
+      const blob = await deps.network.run(() =>
         deps.client.getBlobFromRepo(remoteManifestSha!),
       );
       if (blob.error !== null) return { abort: statusFromError(blob.error, result) };
@@ -1310,18 +1314,18 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       }
 
       {
-        const r = await deps.retry.run(() => deps.client.getGuardedHead());
+        const r = await deps.network.run(() => deps.client.getGuardedHead());
         if (r.error !== null) return statusFromError(r.error, result);
         headHash = r.result;
       }
 
       // No head (owner, 2026-11-17): WHY decides what to do.
       if (headHash === null && deps.client.explainMissingHead) {
-        const why = await deps.retry.run(() => deps.client.explainMissingHead!());
+        const why = await deps.network.run(() => deps.client.explainMissingHead!());
         if (why.error !== null) return statusFromError(why.error, result);
         if (why.result === "unknown-repo") return result("unknown-repo");
         if (why.result === "present") {
-          const r = await deps.retry.run(() => deps.client.getGuardedHead());
+          const r = await deps.network.run(() => deps.client.getGuardedHead());
           if (r.error !== null) return statusFromError(r.error, result);
           headHash = r.result;
         } else {
@@ -1341,7 +1345,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           } else if (why.result === "branch-missing" && baseHash !== null) {
             // The branch was deleted on GitHub: put it back where this
             // device last saw it, then sync as usual.
-            const restored = await deps.retry.run(() => deps.client.restoreBranch!(baseHash));
+            const restored = await deps.network.run(() => deps.client.restoreBranch!(baseHash));
             if (restored.error !== null) {
               if (
                 restored.error instanceof NetworkError ||
@@ -1382,7 +1386,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
 
       let remoteFiles: RemoteFileChange[] = [];
       if (headHash !== null && headHash !== baseHash) {
-        const r = await deps.retry.run(() =>
+        const r = await deps.network.run(() =>
           deps.discoverChangedFiles(baseHash, headHash!),
         );
         if (r.error !== null) return statusFromError(r.error, result);
@@ -1456,7 +1460,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
               // already in conflict (§III pull-folding): each new
               // pull during a live conflict may come from a different
               // device, and this remote becomes the next sibling.
-              const info = await deps.retry.run(() =>
+              const info = await deps.network.run(() =>
                 deps.client.getCommitInfoForPath(file.path, headHash!),
               );
               if (info.error !== null) {
@@ -1500,7 +1504,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       if (headHash !== null) {
         for (const p of requestedRecheck.paths) {
           if (state.trackedFiles.has(p)) continue; // the delta brought it anyway
-          const meta = await deps.retry.run(() =>
+          const meta = await deps.network.run(() =>
             deps.client.getContentsMetadataAtRef(p, headHash!),
           );
           if (meta.error !== null) return statusFromError(meta.error, result);
@@ -1578,7 +1582,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           verifiedShas,
         );
         if (bytes !== null) {
-          const r = await deps.retry.run(() =>
+          const r = await deps.network.run(() =>
             deps.client.seedBareRepoWithFile({
               path: seedEntry.path,
               contentBase64: encodeBase64(bytes),
@@ -1602,7 +1606,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // without base_tree.
     let parentTreeSha: string | null = null;
     if (headHash !== null) {
-      const r = await deps.retry.run(() =>
+      const r = await deps.network.run(() =>
         deps.client.getCommit({ sha: headHash!, retry: true }),
       );
       if (r.error !== null) return statusFromError(r.error, result);
@@ -1635,7 +1639,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       if (treeFetchAttemptedForHead === headHash) return null;
       treeFetchAttemptedForHead = headHash;
 
-      const r = await deps.retry.run(() =>
+      const r = await deps.network.run(() =>
         deps.client.getRepoTreeAtCommit(headHash!),
       );
       if (r.error !== null) return statusFromError(r.error, result);
@@ -1705,7 +1709,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         await deps.journal.persist(state);
       }
       // Always LIVE, never persisted (§II.7); null = no branch yet.
-      const r = await deps.retry.run(() =>
+      const r = await deps.network.run(() =>
         deps.client.getBranchHeadSha(state.conflictBranchName!),
       );
       if (r.error !== null) return statusFromError(r.error, result);
@@ -1755,7 +1759,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         // conflictBase (sha null) still records the ours-side absence.
         return { should: sha !== null, abort: null };
       }
-      const r = await deps.retry.run(() =>
+      const r = await deps.network.run(() =>
         deps.client.getContentsMetadataAtRef(path, conflictHeadHash!),
       );
       if (r.error !== null) {
@@ -1778,7 +1782,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         local.mtime = deps.now();
         return null;
       }
-      const r = await deps.retry.run(() =>
+      const r = await deps.network.run(() =>
         deps.client.createBlob({
           content: encodeBase64(local.blob!),
           encoding: "base64",
@@ -1933,7 +1937,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
               ? null
               : { sha: hit.sha, size: hit.size };
         } else {
-          const r = await deps.retry.run(() =>
+          const r = await deps.network.run(() =>
             deps.client.getContentsMetadataAtRef(entry.path, headHash!),
           );
           if (r.error !== null) return statusFromError(r.error, result);
@@ -2107,7 +2111,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         // what becomes the first sibling in STEP3, and its name needs
         // both fields (§VII.4/§VII.5).
         if (headHash !== null) {
-          const info = await deps.retry.run(() =>
+          const info = await deps.network.run(() =>
             deps.client.getCommitInfoForPath(entry.path, headHash!),
           );
           if (info.error !== null) {
@@ -2135,7 +2139,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           );
           if (D.blob !== null) D.size = D.blob.byteLength;
           if (D.blob === null) {
-            const r = await deps.retry.run(() =>
+            const r = await deps.network.run(() =>
               deps.client.getBlobFromRepo(D.sha!),
             );
             if (r.error !== null) return statusFromError(r.error, result);
@@ -2241,7 +2245,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // Chained empty-commit check: final tree vs the ORIGINAL base
     // tree, never the previous link (§II.15 / Q.11-12).
     if (treeChanged(acc)) {
-      const r = await deps.retry.run(() =>
+      const r = await deps.network.run(() =>
         deps.client.pushCommitFromTree({
           treeSha: acc.treeSha!,
           parent: headHash,
@@ -2284,12 +2288,12 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     if (conflictCommitEntries.length > 0) {
       let pushed = false;
       for (let cnt = 0; cnt < 3 && !pushed; cnt++) {
-        const h = await deps.retry.run(() =>
+        const h = await deps.network.run(() =>
           deps.client.getBranchHeadSha(state.conflictBranchName!),
         );
         if (h.error !== null) return statusFromError(h.error, result);
         conflictHeadHash = h.result;
-        const p = await deps.retry.run(() =>
+        const p = await deps.network.run(() =>
           deps.client.pushCommitToBranch({
             branch: state.conflictBranchName!,
             parent: conflictHeadHash,
@@ -2369,7 +2373,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // refuses the ref move (422) and the merge DEFERS below; the anchor
     // stays at the known head, and the next drain pulls the other
     // device's commit before it finalizes.
-    const ch = await deps.retry.run(() =>
+    const ch = await deps.network.run(() =>
       deps.client.getBranchHeadSha(state.conflictBranchName!),
     );
     if (ch.error !== null) return statusFromError(ch.error, result);
@@ -2381,7 +2385,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       state.conflictBranchName = null;
       await deps.journal.persist(state);
     } else {
-      const cmp = await deps.retry.run(() =>
+      const cmp = await deps.network.run(() =>
         deps.client.compareStatus(conflictTip, headHash!),
       );
       if (cmp.error !== null) return statusFromError(cmp.error, result);
@@ -2391,20 +2395,20 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         // Idempotency: the tip is already reachable from main (a
         // previous merge succeeded, the crash hit after it) — no
         // second merge, just the delete.
-        const del = await deps.retry.run(() =>
+        const del = await deps.network.run(() =>
           deps.client.deleteBranch(state.conflictBranchName!),
         );
         if (del.error !== null) return statusFromError(del.error, result);
         state.conflictBranchName = null;
         await deps.journal.persist(state);
       } else {
-        const headCommit = await deps.retry.run(() =>
+        const headCommit = await deps.network.run(() =>
           deps.client.getCommit({ sha: headHash!, retry: true }),
         );
         if (headCommit.error !== null) {
           return statusFromError(headCommit.error, result);
         }
-        const merge = await deps.retry.run(() =>
+        const merge = await deps.network.run(() =>
           deps.client.createMergeCommit({
             treeSha: headCommit.result!.tree.sha, // ⚠️ THE MAIN TREE — this line is what makes the merge safe
             parents: [headHash!, conflictTip], // §4.3 order: main FIRST
@@ -2413,7 +2417,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           }),
         );
         if (merge.error !== null) return statusFromError(merge.error, result);
-        const upd = await deps.retry.run(() =>
+        const upd = await deps.network.run(() =>
           deps.client.updateMainRef(merge.result!.sha),
         );
         if (upd.error !== null) {
@@ -2435,7 +2439,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           // this the epilogue would record the PRE-merge commit.
           headHash = merge.result!.sha;
           finalizedMergeSha = merge.result!.sha;
-          const del = await deps.retry.run(() =>
+          const del = await deps.network.run(() =>
             deps.client.deleteBranch(state.conflictBranchName!),
           );
           if (del.error !== null) return statusFromError(del.error, result);
@@ -2475,7 +2479,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       proveSize();
       return { abort: null, found: true };
     }
-    const r = await deps.retry.run(() =>
+    const r = await deps.network.run(() =>
       deps.client.getBlobFromRepo(tracked.remote.sha!),
     );
     if (r.error !== null) {
@@ -2730,7 +2734,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           if (b !== null) {
             merged.blob = b;
           } else {
-            const r = await deps.retry.run(() =>
+            const r = await deps.network.run(() =>
               deps.client.getBlobFromRepo(merged.sha!),
             );
             // The SAME rule as every other network call in the
@@ -2984,7 +2988,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       }
       if (tracked.remote.deviceLabel === null && headHash !== null) {
         // The third (and last) lazy device_label site.
-        const info = await deps.retry.run(() =>
+        const info = await deps.network.run(() =>
           deps.client.getCommitInfoForPath(path, headHash!),
         );
         if (info.error !== null) return statusFromError(info.error, result);
@@ -3079,7 +3083,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     if (bytes === null) {
       bytes = await deps.syncStore.getBlobFromSyncStore(v.sha!, verifiedShas);
       if (bytes === null) {
-        const r = await deps.retry.run(() =>
+        const r = await deps.network.run(() =>
           deps.client.getBlobFromRepo(v.sha!),
         );
         if (r.error !== null) return statusFromError(r.error, result);

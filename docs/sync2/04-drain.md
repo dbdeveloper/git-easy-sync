@@ -961,7 +961,7 @@ Commit, so a Commit makes a network request only in this one case.
 | Finalize | `drain.ts`, after the batch loop; `createMergeCommit`, `updateMainRef` |
 | Vault phase | `drain.ts`, the loop over `state.trackedFiles`; writes through `VaultFileReader` (`src/sync2/vault-file-reader.ts`) |
 | Wrap-up | end of `drainOnce`; baseline stats `vault-step-progress.ts` (`keepProvenStats`) |
-| Network failures | classified in `GithubClient.timed` (`asTransportError`, `src/github/client.ts`); retried by the client's `retryUntil` (`src/utils.ts`); the drain's boundary `NetworkBoundary` (`src/sync2/retry-network.ts`) only returns the error and clears the mark; the mark is written by `Sync2Manager.drain` and read by `main.ts` (`refreshNetworkErrorUI`) |
+| Network failures | classified in `GithubClient.timed` (`asTransportError`, `src/github/client.ts`); retried by the client's `retryUntil` (`src/utils.ts`); the drain's boundary `NetworkBoundary` (`src/sync2/network-boundary.ts`) only returns the error and clears the mark; the mark is written by `Sync2Manager.drain` and read by `main.ts` (`refreshNetworkErrorUI`) |
 
 Commit messages are built in `src/sync2/commit-message.ts`: `Sync at …` for a batch,
 `Conflict at …` for the conflict branch, `Merge conflict-branch at …` for finalize,

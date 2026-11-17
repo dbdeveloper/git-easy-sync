@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { CancelSignal } from "../src/cancel-signal";
 import { CancelledError, NetworkError } from "../src/errors";
 import { retryUntil } from "../src/utils";
-import NetworkBoundary from "../src/sync2/retry-network";
+import NetworkBoundary from "../src/sync2/network-boundary";
 
 describe("CancelSignal", () => {
   it("sleep() ends at once when cancelled; reset() re-arms it", async () => {

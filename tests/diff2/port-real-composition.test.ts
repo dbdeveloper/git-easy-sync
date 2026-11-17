@@ -6,7 +6,7 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkBoundary from "../../src/sync2/retry-network";
+import NetworkBoundary from "../../src/sync2/network-boundary";
 import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import SiblingTx from "../../src/sync2/sibling-tx";
 import { drainOnce, DrainDeps } from "../../src/sync2/drain";
@@ -153,7 +153,7 @@ describe("diff2 port real composition (drainOnce → conflicts.json → findAllC
     client: world.makeClient(),
     syncStore,
     journal,
-    retry: new NetworkBoundary({
+    network: new NetworkBoundary({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
     }),

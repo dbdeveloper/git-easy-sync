@@ -67,7 +67,7 @@ import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
 import { AuthError, BranchMissingError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
-import { writeNetworkErrorMark, type SyncFailureKind } from "./retry-network";
+import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, replayProgress } from "./vault-step-progress";

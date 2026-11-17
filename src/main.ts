@@ -105,7 +105,7 @@ import {
   syncRibbonTooltip,
   type MenuActionKey,
 } from "./status-bar-model";
-import { readNetworkErrorMark } from "./sync2/retry-network";
+import { readNetworkErrorMark } from "./sync2/network-boundary";
 import type { SyncFailure } from "./status-bar-model";
 import {
   commitWaitsNoticeText,

@@ -177,7 +177,7 @@ const localYmd = (ms: number): string => {
 };
 
 // Why the last sync could not reach GitHub — the `.sync_network_error`
-// mark (src/sync2/retry-network.ts), null when there is none.
+// mark (src/sync2/network-boundary.ts), null when there is none.
 export interface SyncFailure {
   kind: "network" | "busy" | "rate-limit" | "unknown-repo";
   at: number;

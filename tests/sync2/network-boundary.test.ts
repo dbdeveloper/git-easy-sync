@@ -8,7 +8,7 @@ import NetworkBoundary, {
   networkErrorMarkPath,
   readNetworkErrorMark,
   writeNetworkErrorMark,
-} from "../../src/sync2/retry-network";
+} from "../../src/sync2/network-boundary";
 import { NetworkError, AuthError, ValidationError } from "../../src/errors";
 
 // §VIII category E п.6-8 — the drain's network boundary (NEW-DRAIN
@@ -39,7 +39,7 @@ describe("NetworkBoundary (§VIII E.6-E.8)", () => {
     });
 
   beforeEach(() => {
-    dir = mkdtempSync(path.join(tmpdir(), "retry-network-test-"));
+    dir = mkdtempSync(path.join(tmpdir(), "network-boundary-test-"));
     vault = new Vault(dir);
   });
 

@@ -45,7 +45,7 @@ import { makeWorkerMergeBlobs } from "./diff3";
 import { makeVaultFileReader } from "./vault-file-reader";
 import BatchClaimer from "./get-batch";
 import { collectQueueReferencedShas } from "./queue-sha-index";
-import NetworkBoundary from "./retry-network";
+import NetworkBoundary from "./network-boundary";
 import SyncStore from "./sync-store";
 import type { HeldPluginUpdates } from "./held-plugins";
 import DrainJournal from "./drain-journal";
@@ -523,7 +523,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     journal: args.journal,
     // Fresh per build: NetworkBoundary scope belongs to the CALLER
     // (per-drain), never module-global — Phase 2 Group A design fact.
-    retry: new NetworkBoundary({
+    network: new NetworkBoundary({
       vault: args.vault,
       selfPluginId: args.selfPluginId,
       cancelSignal: args.cancelSignal,

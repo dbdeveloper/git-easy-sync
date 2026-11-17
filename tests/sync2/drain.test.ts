@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkBoundary from "../../src/sync2/retry-network";
+import NetworkBoundary from "../../src/sync2/network-boundary";
 import {
   drainOnce,
   DrainDeps,
@@ -200,7 +200,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     client: world.makeClient(),
     syncStore,
     journal,
-    retry: new NetworkBoundary({
+    network: new NetworkBoundary({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
     }),
@@ -2168,7 +2168,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkBoundary({
+        network: new NetworkBoundary({
           vault: vault as never,
           selfPluginId: PLUGIN_ID,
         }),
@@ -2548,7 +2548,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkBoundary({ vault: vault as never, selfPluginId: PLUGIN_ID }),
+        network: new NetworkBoundary({ vault: vault as never, selfPluginId: PLUGIN_ID }),
       }),
     );
     expect(r.status).toBe("network-error");
@@ -3119,7 +3119,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r1 = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkBoundary({
+        network: new NetworkBoundary({
           vault: vault as never,
           selfPluginId: PLUGIN_ID,
         }),
@@ -4108,7 +4108,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       const r = await drainOnce(
         makeDeps({
           client,
-          retry: new NetworkBoundary({
+          network: new NetworkBoundary({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
           }),

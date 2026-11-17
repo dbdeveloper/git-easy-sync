@@ -252,7 +252,7 @@ src/
     ├── vault-file-reader.ts         # The drain's live vault surface: stat/readBinary/atomicWriteFile
     │                                #  (+ pull-side canonicalize, and the same canonicalize the drain's
     │                                #  samePulledForm compares with — §II.20) / bin-capturing remove
-    ├── retry-network.ts             # §II.10 bounded backoff + the .sync_network_error mark
+    ├── network-boundary.ts             # §II.10 bounded backoff + the .sync_network_error mark
     ├── reset.ts                     # RESET-PLUGIN core: drain guard → marker → rmdir .runtime
     ├── hot-metadata.ts              # 2-slot ping-pong metadata-{a,b}.json (monotonic seq)
     ├── file-baselines.ts            # 64 FNV-1a cold buckets + MRU; group ops are the PRIMARY API

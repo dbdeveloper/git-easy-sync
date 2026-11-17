@@ -23,7 +23,7 @@ import {
   sync2AllAndAssertNoErrors,
 } from "../helpers";
 import { NetworkError } from "../../../../../src/errors";
-import { readNetworkErrorMark } from "../../../../../src/sync2/retry-network";
+import { readNetworkErrorMark } from "../../../../../src/sync2/network-boundary";
 import manifest from "../../../../../manifest.json";
 
 // J4 — no network. Every GitHub request throws a plain transport error

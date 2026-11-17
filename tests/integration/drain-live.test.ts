@@ -9,7 +9,7 @@ import GithubClient from "../../src/github/client";
 import { DEFAULT_SETTINGS } from "../../src/settings/settings";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkBoundary from "../../src/sync2/retry-network";
+import NetworkBoundary from "../../src/sync2/network-boundary";
 import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import SiblingTx from "../../src/sync2/sibling-tx";
 import FileBaselinesStore from "../../src/sync2/file-baselines";
@@ -280,7 +280,7 @@ describe.skipIf(!integrationEnabled())(
           client: drainClient,
           syncStore,
           journal,
-          retry: new NetworkBoundary({
+          network: new NetworkBoundary({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
           }),
@@ -490,7 +490,7 @@ describe.skipIf(!integrationEnabled())(
           client: adaptClient(client),
           syncStore,
           journal,
-          retry: new NetworkBoundary({
+          network: new NetworkBoundary({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
           }),
