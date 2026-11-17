@@ -7,7 +7,7 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkRetry from "../../src/sync2/retry-network";
+import NetworkBoundary from "../../src/sync2/retry-network";
 import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import SiblingTx, {
   SIBLING_TX_MARKER,
@@ -170,7 +170,7 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       client,
       syncStore,
       journal,
-      retry: new NetworkRetry({
+      retry: new NetworkBoundary({
         vault: vault as never,
         selfPluginId: PLUGIN_ID,
       }),
@@ -1945,7 +1945,7 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     client: world.makeClient(),
     syncStore,
     journal,
-    retry: new NetworkRetry({
+    retry: new NetworkBoundary({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
     }),

@@ -87,7 +87,7 @@ import {
   saveConflictSiblingFile,
 } from "./conflict-siblings";
 import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError, RateLimitError, RemoteFileNotInRepoError, LocalFileNotFoundError } from "../errors";
-import NetworkRetry from "./retry-network";
+import NetworkBoundary from "./retry-network";
 import SyncStore from "./sync-store";
 import {
   appendProgress,
@@ -293,7 +293,7 @@ export interface DrainDeps {
   client: DrainClient;
   syncStore: SyncStore;
   journal: DrainJournal;
-  retry: NetworkRetry;
+  retry: NetworkBoundary;
   claimBatch(): Promise<ClaimedBatch | null>;
   removeBatchDir(dir: string): Promise<void>;
   // §12.5 sweep source №1 (queue metafile shas). Optional — when

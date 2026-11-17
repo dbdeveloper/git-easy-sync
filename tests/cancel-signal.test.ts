@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { CancelSignal } from "../src/cancel-signal";
 import { CancelledError, NetworkError } from "../src/errors";
 import { retryUntil } from "../src/utils";
-import NetworkRetry from "../src/sync2/retry-network";
+import NetworkBoundary from "../src/sync2/retry-network";
 
 describe("CancelSignal", () => {
   it("sleep() ends at once when cancelled; reset() re-arms it", async () => {
@@ -69,7 +69,7 @@ describe("retryUntil honours the cancel signal (GitHub client retries)", () => {
   });
 });
 
-describe("NetworkRetry honours the cancel signal (the drain's retries)", () => {
+describe("NetworkBoundary honours the cancel signal (the drain's retries)", () => {
   const vault = {
     adapter: {
       exists: async () => false,
@@ -84,7 +84,7 @@ describe("NetworkRetry honours the cancel signal (the drain's retries)", () => {
     // and its pauses honour the same signal) — what it owes Cancel is to
     // start nothing once the person has pressed it.
     const s = new CancelSignal();
-    const retry = new NetworkRetry({
+    const retry = new NetworkBoundary({
       vault: vault as never,
       selfPluginId: "git-easy-sync",
       cancelSignal: s,

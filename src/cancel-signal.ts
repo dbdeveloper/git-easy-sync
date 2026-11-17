@@ -7,7 +7,7 @@
 // growing pauses, and the cancel checks sat only between the drain's own
 // steps. The owner had asked for a cancel exit from EVERY loop. The drain's
 // step loops read `cancelRequested`; the loops below them — the GitHub
-// client's retries (retryUntil), the drain's retries (NetworkRetry) and a
+// client's retries (retryUntil), the drain's retries (NetworkBoundary) and a
 // request in flight (WorkerClient → the network worker's fetch) — listen
 // to this object.
 //

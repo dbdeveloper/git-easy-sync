@@ -1469,7 +1469,7 @@ export class Sync2Manager {
       // 2026-11-15): whatever kept this sync from GitHub — no network,
       // other devices syncing at the same time, GitHub's request limit —
       // the sync icon turns red and Settings says why; the next run's
-      // first successful request removes it (NetworkRetry).
+      // first successful request removes it (NetworkBoundary).
       if (r.status === "network-error") {
         await this.markNetworkFailure("network", r.networkErrorMessage ?? "network error");
       } else if (r.status === "too-many-concurrent-pushes") {

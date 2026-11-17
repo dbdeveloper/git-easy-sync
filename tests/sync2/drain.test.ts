@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import DrainJournal from "../../src/sync2/drain-journal";
-import NetworkRetry from "../../src/sync2/retry-network";
+import NetworkBoundary from "../../src/sync2/retry-network";
 import {
   drainOnce,
   DrainDeps,
@@ -37,7 +37,7 @@ import {
 // (Layer 2 + the lying-discovery model) + L (sequential per-file,
 // stat short-circuit read counts) + E п.1-5 (one wrapper test) —
 // drainOnce() against a fake GitHub WORLD with real trees/commits/422
-// semantics and the REAL SyncStore / DrainJournal / NetworkRetry.
+// semantics and the REAL SyncStore / DrainJournal / NetworkBoundary.
 //
 // The world has TWO independent eyes (§VIII P prologue): `truth` —
 // what really sits at head (Layer 2 / blobs read it), and
@@ -200,7 +200,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     client: world.makeClient(),
     syncStore,
     journal,
-    retry: new NetworkRetry({
+    retry: new NetworkBoundary({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
     }),
@@ -2168,7 +2168,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkRetry({
+        retry: new NetworkBoundary({
           vault: vault as never,
           selfPluginId: PLUGIN_ID,
         }),
@@ -2548,7 +2548,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkRetry({ vault: vault as never, selfPluginId: PLUGIN_ID }),
+        retry: new NetworkBoundary({ vault: vault as never, selfPluginId: PLUGIN_ID }),
       }),
     );
     expect(r.status).toBe("network-error");
@@ -3119,7 +3119,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const r1 = await drainOnce(
       makeDeps({
         client,
-        retry: new NetworkRetry({
+        retry: new NetworkBoundary({
           vault: vault as never,
           selfPluginId: PLUGIN_ID,
         }),
@@ -4108,7 +4108,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       const r = await drainOnce(
         makeDeps({
           client,
-          retry: new NetworkRetry({
+          retry: new NetworkBoundary({
             vault: vault as never,
             selfPluginId: PLUGIN_ID,
           }),

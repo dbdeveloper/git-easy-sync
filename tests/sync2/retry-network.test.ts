@@ -4,7 +4,7 @@ import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
-import NetworkRetry, {
+import NetworkBoundary, {
   networkErrorMarkPath,
   readNetworkErrorMark,
   writeNetworkErrorMark,
@@ -18,7 +18,7 @@ import { NetworkError, AuthError, ValidationError } from "../../src/errors";
 
 const PLUGIN_ID = "git-easy-sync";
 
-describe("NetworkRetry (§VIII E.6-E.8)", () => {
+describe("NetworkBoundary (§VIII E.6-E.8)", () => {
   let dir: string;
   let vault: Vault;
 
@@ -32,8 +32,8 @@ describe("NetworkRetry (§VIII E.6-E.8)", () => {
       ".sync_network_error",
     );
 
-  const makeRetry = (): NetworkRetry =>
-    new NetworkRetry({
+  const makeRetry = (): NetworkBoundary =>
+    new NetworkBoundary({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
     });

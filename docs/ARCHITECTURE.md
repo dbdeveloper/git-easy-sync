@@ -156,7 +156,7 @@ src/
 │                                    #  Uint8Array.toBase64 or chunked btoa; Obsidian's arrayBufferToBase64
 │                                    #  builds one string per byte and dies above 128 MiB
 ├── cancel-signal.ts                 # CancelSignal: ONE per plugin load (main.ts), fired by cancelDrain,
-│                                    #  reset at every drain start. Listened to by retryUntil, NetworkRetry
+│                                    #  reset at every drain start. Listened to by retryUntil, NetworkBoundary
 │                                    #  and WorkerClient.httpRequest (aborts the request in flight)
 ├── explorer-click.ts                # File-tree click while one of OUR tabs is active: focus the main-area
 │                                    #  tab that already shows the file (sidebars excluded)

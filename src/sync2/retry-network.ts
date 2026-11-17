@@ -46,7 +46,7 @@ export function networkErrorMarkPath(
   );
 }
 
-export interface NetworkRetryDeps {
+export interface NetworkBoundaryDeps {
   vault: Vault;
   selfPluginId: string;
   // "Cancel sync" (owner, 2026-10-11): no call starts once cancelled,
@@ -91,14 +91,14 @@ export type RetryOutcome<T> =
   | { result: T; error: null }
   | { result: null; error: unknown };
 
-export default class NetworkRetry {
+export default class NetworkBoundary {
   private readonly vault: Vault;
   private readonly selfPluginId: string;
   private readonly cancelSignal: CancelSignal | undefined;
   // Clear-once-per-run latch (see header).
   private clearedThisRun = false;
 
-  constructor(deps: NetworkRetryDeps) {
+  constructor(deps: NetworkBoundaryDeps) {
     this.vault = deps.vault;
     this.selfPluginId = deps.selfPluginId;
     this.cancelSignal = deps.cancelSignal;
@@ -131,7 +131,7 @@ export default class NetworkRetry {
 // Record why the last sync could not reach GitHub (owner, 2026-11-15):
 // the mark behind the red sync icon and the Settings line. Written by the
 // manager when a drain ends that way; removed by the next run's first
-// successful request (NetworkRetry).
+// successful request (NetworkBoundary).
 export async function writeNetworkErrorMark(
   vault: Vault,
   selfPluginId: string,

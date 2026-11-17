@@ -45,7 +45,7 @@ import { makeWorkerMergeBlobs } from "./diff3";
 import { makeVaultFileReader } from "./vault-file-reader";
 import BatchClaimer from "./get-batch";
 import { collectQueueReferencedShas } from "./queue-sha-index";
-import NetworkRetry from "./retry-network";
+import NetworkBoundary from "./retry-network";
 import SyncStore from "./sync-store";
 import type { HeldPluginUpdates } from "./held-plugins";
 import DrainJournal from "./drain-journal";
@@ -298,7 +298,7 @@ export function makeDrainClient(deps: MakeDrainClientDeps): DrainClient {
     },
 
     // ⚠️ EVERY adapter method forces `retry: true` (gate finding
-    // 2026-08-31, H2): the drain's NetworkRetry wrapper only retries
+    // 2026-08-31, H2): the drain's NetworkBoundary wrapper only retries
     // NetworkError, so a RETRIABLE HTTP status (503/502/429 on a ref
     // PATCH) must be retried by the client's own retryUntil — exactly
     // as the old engine did. Without it a transient 503 aborted the
@@ -480,7 +480,7 @@ export interface BuildDrainDepsArgs {
   mayCreateBranch?: () => boolean;
   // S1: cooperative cancel (manager's abort flag).
   cancelRequested?: () => boolean;
-  // The drain's retries (NetworkRetry) stop on "Cancel sync".
+  // The drain's retries (NetworkBoundary) stop on "Cancel sync".
   cancelSignal?: CancelSignal;
   trashHooks?: TrashHooks | null;
   // Pull-side canonicalize toggle (autoCanonicalizeTextFiles) — the
@@ -521,9 +521,9 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     }),
     syncStore: args.syncStore,
     journal: args.journal,
-    // Fresh per build: NetworkRetry scope belongs to the CALLER
+    // Fresh per build: NetworkBoundary scope belongs to the CALLER
     // (per-drain), never module-global — Phase 2 Group A design fact.
-    retry: new NetworkRetry({
+    retry: new NetworkBoundary({
       vault: args.vault,
       selfPluginId: args.selfPluginId,
       cancelSignal: args.cancelSignal,
