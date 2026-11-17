@@ -21,8 +21,9 @@
 // stat alone; a copy whose size+mtime still match its record uses the
 // record's sha (the content cache the drain keeps); only an edited copy of
 // the base's size is read and hashed — and so is the base, once. RAW bytes
-// throughout, exactly like the drain's reconcile (rule 2.3), which asks
-// copyMatchesBase too: the commit pass and the drain can never disagree.
+// throughout. Every reader asks per copy — the drain's reconcile (rule
+// 2.3), the synthetic detector and cleanup, the conflict model, the
+// editor-close check in main.ts — so none of them can disagree.
 //
 // READ-ONLY: nothing here writes a record or a file.
 
@@ -83,16 +84,4 @@ export async function copyAtPathMatchesBase(
       ? cache.sha
       : await deps.computeSha(await deps.adapter.readBinary(copyPath));
   return copySha === (await base.sha());
-}
-
-export async function isConflictInForce(
-  deps: ConflictLiveDeps,
-  basePath: string,
-  trackedCopies: FileInfo[],
-): Promise<boolean> {
-  const base = await baseFacts(deps, basePath);
-  for (const copy of trackedCopies) {
-    if ((await copyMatchesBase(deps, basePath, copy, base)) === false) return true;
-  }
-  return false;
 }

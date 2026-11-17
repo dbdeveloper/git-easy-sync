@@ -8,7 +8,7 @@ import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
-import { isConflictInForce, copyMatchesBase } from "../../src/sync2/conflict-live";
+import { baseFacts, copyMatchesBase } from "../../src/sync2/conflict-live";
 import { buildSiblingFilePath } from "../../src/sync2/conflict-siblings";
 import { FileInfo, emptyFileInfo } from "../../src/sync2/diff3";
 import { calculateGitBlobSHA } from "../../src/utils";
@@ -18,14 +18,15 @@ import { processConflicts } from "../../src/sync2/process-conflicts";
 // "Is this conflict still in force?" — the owner's rule (2026-10-11), READ
 // ONLY: a tracked copy exists on disk AND differs from the base. A copy
 // that is gone, or byte-equal to the base, no longer holds the conflict.
-// Base deleted while a copy exists: still in force. Synthetic copies never
-// hold a tracked conflict. The commit pass, the .gitignore gate and the
-// drain's own reconcile ask THIS — so they can never disagree.
+// Base deleted while a copy exists: still in force. Every reader — the
+// drain's reconcile, the synthetic detector, the conflict model — asks
+// copyMatchesBase per copy, so they can never disagree. (The aggregate
+// isConflictInForce had no production caller and was removed 2026-11-17.)
 
 const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const sha = (s: string) => calculateGitBlobSHA(enc(s));
 
-describe("isConflictInForce", () => {
+describe("copyMatchesBase — one tracked copy against its base", () => {
   let dir: string;
   let vault: Vault;
   const reads: string[] = [];
@@ -59,6 +60,8 @@ describe("isConflictInForce", () => {
       originSha: await sha("born as this\n"),
     };
   };
+  const verdict = async (c: FileInfo) =>
+    copyMatchesBase(deps(), "note.md", c, await baseFacts(deps(), "note.md"));
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "conflict-live-"));
@@ -67,41 +70,32 @@ describe("isConflictInForce", () => {
   });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("a copy that differs from the base → in force", async () => {
+  it("a copy that differs from the base → false (in force)", async () => {
     put("note.md", "ours\n");
-    expect(await isConflictInForce(deps(), "note.md", [await copy("theirs\n")])).toBe(true);
+    expect(await verdict(await copy("theirs\n"))).toBe(false);
   });
 
-  it("🔑 the copy made byte-equal to the base → NOT in force", async () => {
+  it("🔑 the copy made byte-equal to the base → true (no longer in force)", async () => {
     put("note.md", "ours\n");
-    expect(await isConflictInForce(deps(), "note.md", [await copy("ours\n")])).toBe(false);
+    expect(await verdict(await copy("ours\n"))).toBe(true);
   });
 
-  it("the copy gone from disk → NOT in force", async () => {
+  it("the copy gone from disk → 'gone'", async () => {
     put("note.md", "ours\n");
-    expect(await isConflictInForce(deps(), "note.md", [await copy(null)])).toBe(false);
+    expect(await verdict(await copy(null))).toBe("gone");
   });
 
-  it("base deleted, copy present → in force (the conflict goes on)", async () => {
-    expect(await isConflictInForce(deps(), "note.md", [await copy("theirs\n")])).toBe(true);
+  it("base deleted, copy present → false (the conflict goes on)", async () => {
+    expect(await verdict(await copy("theirs\n"))).toBe(false);
   });
 
-  it("both files gone → NOT in force", async () => {
-    expect(await isConflictInForce(deps(), "note.md", [await copy(null)])).toBe(false);
-  });
-
-  it("several copies: in force while ANY one still differs", async () => {
-    put("note.md", "ours\n");
-    const equal = await copy("ours\n", 2000);
-    const differs = await copy("other\n", 5000, "laptop");
-    expect(await isConflictInForce(deps(), "note.md", [equal, differs])).toBe(true);
-    fs.rmSync(path.join(dir, buildSiblingFilePath("note.md", 5000, "laptop")));
-    expect(await isConflictInForce(deps(), "note.md", [equal, differs])).toBe(false);
+  it("both files gone → 'gone'", async () => {
+    expect(await verdict(await copy(null))).toBe("gone");
   });
 
   it("a copy of another size than the base is decided WITHOUT reading anything", async () => {
     put("note.md", "o\n");
-    expect(await isConflictInForce(deps(), "note.md", [await copy("a much longer copy\n")])).toBe(true);
+    expect(await verdict(await copy("a much longer copy\n"))).toBe(false);
     expect(reads).toEqual([]);
   });
 
@@ -112,7 +106,7 @@ describe("isConflictInForce", () => {
     c.sha = await sha("SAME SIZE!\n");
     c.size = st.size;
     c.mtime = st.mtimeMs;
-    expect(await isConflictInForce(deps(), "note.md", [c])).toBe(true);
+    expect(await verdict(c)).toBe(false);
     expect(reads).not.toContain(buildSiblingFilePath("note.md", 2000, "phone"));
   });
 
@@ -120,20 +114,12 @@ describe("isConflictInForce", () => {
     put("note.md", "ours\n");
     const c = await copy("ours\n");
     const before = { ...c };
-    await isConflictInForce(deps(), "note.md", [c]);
+    await verdict(c);
     expect(c).toEqual(before);
   });
 
-  it("copyMatchesBase: 'gone' / true / false per copy", async () => {
-    put("note.md", "ours\n");
-    const base = await import("../../src/sync2/conflict-live").then((m) => m.baseFacts(deps(), "note.md"));
-    expect(await copyMatchesBase(deps(), "note.md", await copy(null), base)).toBe("gone");
-    expect(await copyMatchesBase(deps(), "note.md", await copy("ours\n", 3000), base)).toBe(true);
-    expect(await copyMatchesBase(deps(), "note.md", await copy("theirs\n", 4000), base)).toBe(false);
-  });
-
   // The drain must agree with every reader: the same fixture through the
-  // drain's reconcile prunes exactly when the predicate says "not in force".
+  // drain's reconcile keeps the entry exactly when the copy still differs.
   it("🔑 agrees with the drain's reconcile on the same files", async () => {
     const store = new ConflictStoreV2({ vault: vault as never, selfPluginId: "git-easy-sync" });
     for (const [label, files] of [
@@ -148,7 +134,7 @@ describe("isConflictInForce", () => {
         conflictBase: { ...emptyFileInfo(), path: "note.md", sha: "cb" },
         siblings: [c],
       });
-      const inForce = await isConflictInForce(deps(), "note.md", [c]);
+      const inForce = (await verdict(c)) === false;
       const after = await processConflicts(
         { vault: vault as never, store, computeSha: calculateGitBlobSHA },
         state,
