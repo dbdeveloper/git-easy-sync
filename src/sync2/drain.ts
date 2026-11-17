@@ -22,14 +22,17 @@
 //   push as its remote (§II.3/II.4);
 // - Layer 2 (§II.13) BEFORE the short-circuit, with the
 //   layer2Corrections counter (§VIII P.27-29);
-// - the mtime invariant: tracked.remote.mtime is ALWAYS the date
-//   GitHub actually assigned — pull-folding carries the discovery
-//   value, our own push stamps committed_at onto main_push_tracked
-//   AFTER the confirmed push, one date per batch;
+// - the mtime invariant: tracked.remote.mtime is ALWAYS a date stored IN
+//   a GitHub commit — pull-folding carries the remote commit's, our own
+//   push stamps committed_at onto main_push_tracked AFTER the confirmed
+//   push, one date per batch (= the batch's createdAt: the author identity
+//   is injected with that date, so it is the moment of the Commit);
 // - Vault-step for NON-conflict paths (§II.3/II.4/II.5 endings +
 //   B.7-9): live vault read, deletion-while-drain = DELETED (not
 //   null), merged result written back / deleted; a conflict born here
-//   goes through STEP1 like any other;
+//   gets its conflict copy and record (conflictBase = remote) but is
+//   pushed nowhere in this drain — the next drain treats it as an
+//   existing conflict;
 // - the conflict machinery (Phase 5, §II.6/II.7/II.11/II.14): STEP1-3,
 //   the sibling replace-transaction + its recovery, process_conflicts()
 //   dedup, seeding/RECONCILE and FINALIZE;
@@ -372,10 +375,11 @@ export interface DrainDeps {
   siblingTx: SiblingTx;
   tokenExpired(): Promise<boolean>;
   // S1: cooperative cancellation (Settings [Stop sync], reset O3).
-  // Checked at batch boundaries only — the D.16 rule verbatim: a
-  // cancelled exit persists NOTHING (indistinguishable from a crash
-  // before the current batch), or the journal-poisoning class returns
-  // through a new door. FINALIZE/Vault-step are not interrupted.
+  // Checked before each batch, before each file of a batch, before the
+  // push, before FINALIZE and before each Vault-step file. The D.16 rule
+  // verbatim: a cancelled exit persists NOTHING of its own
+  // (indistinguishable from a crash at that point), or the
+  // journal-poisoning class returns through a new door.
   cancelRequested?: () => boolean;
   // S1: git author identity (owner decision, THE SWITCH п.1). Main
   // pushes stamp date=batch.createdAt (the mtime invariant then
@@ -958,9 +962,12 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
 
   // Discovery leaves `remote.mtime` null; the §II.1 п.3.b.e tiebreak
   // and the plugin resolver's fallback both need it, and only the
-  // network has it. Hoisted to the run's scope so BOTH callers use the
-  // same one — two hand-copied versions of a lazy fill is how only one
-  // of them ends up correct (the 2026-09-23 field finding).
+  // network has it. The ONE lazy fill: the batch loop, the Vault-step
+  // and the plugin resolver all call THIS — two hand-copied versions of
+  // a lazy fill is how only one of them ends up correct (the 2026-09-23
+  // field finding; the Vault-step had none until 2026-11-15). No-op when
+  // the mtime is already known or the repo is empty; returns an abort
+  // result on a network failure, null on success.
   const fillRemoteMtime = async (
     path: string,
     tracked: TrackedFile,
@@ -1606,11 +1613,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       deps.vault,
       claimed.dir,
     );
-    // conflict_commit — the plain blob-list for the conflict branch
-    // (§II.15 scope boundary: NO inline, NO accumulator here).
-    // sha:null = ours-side DELETION (4.6.b conflict born from a batch
-    // deletion entry) — lands on the conflict branch as a tree
-    // deletion, never as a blob.
     // §II.13.2 — acquire Layer 2's bulk answer source OURSELVES when
     // discovery did not happen to leave one.
     //
@@ -1671,15 +1673,11 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       return null;
     };
 
-    // The ONE lazy remote-mtime fill, shared by every site that can
-    // reach an mtime comparison (§II.1 п.3.b.e and the plugin-core
-    // dispatch). Having two of these — one filled, one forgotten — is
-    // the defect this consolidates; a third site must call THIS, not
-    // copy it.
-    //
-    // No-ops when the mtime is already known or the repo is empty, so
-    // callers may ask freely. Returns an abort result on a network
-    // failure, null on success.
+    // conflict_commit — the plain blob-list for the conflict branch
+    // (§II.15 scope boundary: NO inline, NO accumulator here).
+    // sha:null = ours-side DELETION (4.6.b conflict born from a batch
+    // deletion entry) — lands on the conflict branch as a tree
+    // deletion, never as a blob.
     const conflictCommitEntries: Array<{ path: string; sha: string | null }> =
       [];
     const mainPushTracked: TrackedFile[] = [];
@@ -2333,8 +2331,8 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // the benign one. The invariant every consumer can now rely on:
     // a flag readable from the journal implies a durable record.
     //
-    // This is the ONLY paired site, deliberately: the `:532` branch-name
-    // mint persists a CLEAN state (D.16) and the CAP / cancel exits
+    // This is the ONLY paired site, deliberately: the branch-name mint
+    // (ensureConflictBranch) persists a CLEAN state (D.16) and the CAP / cancel exits
     // persist nothing at all — both must stay unpaired. A conflict born
     // on the Vault-step needs no pairing either: nothing persists the
     // journal after the Vault-step, so its flag never outlives the run.
@@ -3331,11 +3329,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   return result("ok");
 }
 
-// Batch entry → local FileInfo, §III "for each local in batch" prologue:
-// mtime from the batch METAFILE (enqueue-time, canonical-writeback-safe;
-// 0 = owner's ambiguity-loses-to-remote fallback), bytes from
-// sync_store with the live-vault repair fallback (§12.5.B: changed or
-// gone → skip, next detection re-emits).
 // §12.5 rearangeSyncStore — both drain boundaries call this. A sweep
 // failure never aborts a drain (it is hygiene, not correctness): warn
 // and continue.
@@ -3381,6 +3374,11 @@ export async function sweepSyncStore(deps: DrainDeps): Promise<void> {
   }
 }
 
+// Batch entry → local FileInfo, §III "for each local in batch" prologue:
+// mtime from the batch METAFILE (enqueue-time, canonical-writeback-safe;
+// 0 = owner's ambiguity-loses-to-remote fallback), bytes from
+// sync_store with the live-vault repair fallback (§12.5.B: changed or
+// gone → skip, next detection re-emits).
 async function loadLocalFromBatch(
   deps: DrainDeps,
   entry: BatchEntry,

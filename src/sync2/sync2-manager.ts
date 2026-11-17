@@ -21,13 +21,16 @@
 // channel the Settings tab subscribes to, and the queue-sha index the
 // change-detector's dedup reads through `peekLatestPathSha`.
 //
+// Also here: reconcileRemoteIdentity — a change of owner / repository /
+// branch in Settings clears the old repository's records, but only after
+// GitHub confirmed the new one exists (owner, 2026-11-17); every Commit,
+// Sync and drain passes it.
+//
 // Deliberately ABSENT (each by a recorded decision):
 // - bootstrapFromRemote / bootstrapIfNeeded — cold start is discovery
-//   with base=null (MASTER-PLAN §6.4/§6.6); a bare repo is
-//   pushCommitFromTree's parentless root commit.
-// - reconcileRemoteIdentity — a repo switch reads as the
-//   force-push class (§6.4): compare 404 → full-tree diff → per-path
-//   rules; "конфлікт-шторм тут не вада, а особлива feature".
+//   with base=null (MASTER-PLAN §6.4/§6.6); an empty repository is
+//   seeded by the drain through the Contents API, a new branch in a
+//   non-empty one is a parentless commit (drain.ts, "No head of main").
 // - pull-side sanitize + pending-deletions — the vault-step writes
 //   the canonical name; the honest baseline completes the remote
 //   rename via the next findChanges (THE SWITCH п.3).

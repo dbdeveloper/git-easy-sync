@@ -2082,10 +2082,10 @@ export default class GitHubSyncPlugin extends Plugin {
         // A user's drain-only Sync ends in the full summary (owner,
         // 2026-10-31); a background one keeps the short "Sync done".
         await this.sync2Manager.resumeQueue({ summary: !background });
-        // E1: resumeQueue is drain-only — an empty queue makes NO authed call
-        // (drain only does bootstrapIfNeeded, O(1) no-op once adopted), so a
-        // success here does NOT prove auth. Never clear on a drain-only path,
-        // or an empty interval tick would wipe a real expired marker.
+        // E1: never CLEAR the token latch on a drain-only path: an empty
+        // drain makes one head read and nothing else, so its success is
+        // weak evidence — and an empty interval tick must not wipe a real
+        // expired marker.
       }
       // DOT-FILES §8.1.6 — the FIRST successful drain removes from the
       // remote the nested `.gitignore` files the migration consolidated.

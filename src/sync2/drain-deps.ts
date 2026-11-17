@@ -1,16 +1,16 @@
-// Production DrainDeps builder (Phase 5.5 step 2c) — composes the real
-// engine surfaces into the DrainDeps contract drainOnce was built and
-// tested against. NOTHING live calls this yet: the wiring into
-// syncAll happens at THE SWITCH (step 4). Until then this module is
-// the one place that knows how every seam maps onto production:
+// Production DrainDeps builder — composes the real engine surfaces into
+// the DrainDeps contract drainOnce was built and tested against.
+// Sync2Manager.buildDeps calls it for every drain; this module is the one
+// place that knows how every seam maps onto production:
 //
 //   DrainClient        ← GithubClient (+ worker base64) via
 //                        makeDrainClient below
 //   getGuardedHead     ← MainHeadGuard, the SYNC2 §7.10 monotonic-head
-//                        guard ported out of sync2-manager (which dies
-//                        at THE SWITCH); guard STATE outlives a drain
-//                        (replica lag is a session concern), so the
-//                        caller owns the instance
+//                        guard; its STATE outlives a drain (replica lag
+//                        is a session concern), so the manager owns the
+//                        instance
+//   explainMissingHead ← why there is no head: empty repo / missing
+//                        branch / unknown repo (owner, 2026-11-17)
 //   baselines          ← FileBaselinesStore group ops (§2.2.1)
 //   hot                ← HotMetadataStore (the conflict branch is
 //                        stored by NAME only; its head is always read
@@ -22,11 +22,10 @@
 //   Layer-2 transport  ← getContentsMetadataAtRef with the
 //                        sync_store as blobSink (§II.13)
 //
-// ⚠️ Deliberately NOT decided here (step-4 items, recorded in
-// MASTER-PLAN §5.5.0): git author identity + per-batch commit
-// messages — commitMessage() is per-drain for now, and no author is
-// injected (author.date would change what the mtime invariant's
-// committedAt means).
+// Commit messages and the author come from the manager: one message per
+// batch from its createdAt, and the author identity from Settings
+// (gitAuthor) with date = batch.createdAt on main pushes — so the
+// committedAt the mtime invariant reads is the moment of the Commit.
 
 import type { CancelSignal } from "../cancel-signal";
 import { type Vault } from "obsidian";

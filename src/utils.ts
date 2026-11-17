@@ -172,9 +172,9 @@ export function isWriteRetriableStatus(status: number): boolean {
  * bad-ref-state variant): the remote head moved between the push's
  * head-read and the PATCH, so the commit we built no longer
  * fast-forwards. Re-issuing the IDENTICAL PATCH cannot help — the
- * head won't move back; recovery requires reconciling the batch
- * against the new head, which the next drain does (processBatch
- * Case 4). The old behaviour (422 treated as transient via
+ * head won't move back; recovery requires deciding the batch again
+ * against the new head, which the drain's 422 restart does (SYNC2
+ * chapter 4, §4.8). The old behaviour (422 treated as transient via
  * `isWriteRetriableStatus`) retried the doomed PATCH ~6 times over
  * ~33 s of exponential backoff, which the user experienced as a
  * hang before the push failed (field report 2026-05-31). Fail fast

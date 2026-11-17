@@ -300,10 +300,11 @@ function deletedChange(path: string): RemoteFileChange {
 
 // (device_label, committed_at) for the commit that last touched
 // `path` at/before `atSha` — ONE request for BOTH fields. Called
-// ONLY at the three conflict-birth sites (§VII.4): discovery never
-// carries dates (verified live — neither compare() nor the tree
-// has them), and for non-conflict paths nobody reads mtime, so one
-// lazy call per conflict is the whole cost.
+// lazily, only where a value is needed: at the conflict-birth sites
+// (§VII.4, the device label and date of a conflict copy) and by the
+// drain's fillRemoteMtime when the configDir newest-edit rule or the
+// plugin resolver needs the remote date. Discovery never carries dates
+// (verified live — neither compare() nor the tree has them).
 export interface CommitInfoClient {
   listCommitsForPath(args: {
     path: string;

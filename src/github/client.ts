@@ -461,8 +461,11 @@ export default class GithubClient {
    * committed_at onto every pushed path, and the response is parsed
    * for the sha anyway.
    *
-   * `parent: null` = bare repo: a parentless commit + createReference
-   * (the ref doesn't exist yet). Otherwise a plain non-force PATCH —
+   * `parent: null` = the branch does not exist yet in a repository
+   * that has others (a new branch the person confirmed, owner
+   * 2026-11-17): a parentless commit + createReference. (An EMPTY
+   * repository is seeded through the Contents API first, so it never
+   * comes here.) Otherwise a plain non-force PATCH —
    * its 422 ("not a fast forward") throws ValidationError, which the
    * drain's 422-restart path catches.
    */
@@ -477,15 +480,12 @@ export default class GithubClient {
     treeSha: string;
     parent: string | null;
     message: string;
-    // Optional git identity, sent as BOTH author and committer (same
-    // contract as createCommit). ⚠️ Injecting a `date` here CHANGES
-    // what the returned `committedAt` means: it is parsed from the
-    // response's committer.date, and the drain stamps it onto every
-    // pushed path's tracked.remote.mtime (§III mtime invariant) — so
-    // with an injected date the invariant records YOUR date, not
-    // GitHub's push time. Wiring this up is a Phase 5.5 step-4 (THE
-    // SWITCH) decision, together with per-batch commit messages; no
-    // caller passes it yet.
+    // Git identity, sent as BOTH author and committer (same contract as
+    // createCommit). The drain always passes it, with date =
+    // batch.createdAt: the returned `committedAt` (parsed from the
+    // response's committer.date, stamped onto every pushed path's
+    // tracked.remote.mtime — §III mtime invariant) is therefore the
+    // moment of the Commit, not the push time.
     author?: { name: string; email: string; date: string };
     retry?: boolean;
     maxRetries?: number;
@@ -602,12 +602,12 @@ export default class GithubClient {
    * uploaded by the caller), one commit, no accumulator, no inline
    * content. Units of files, so no rate-limit pressure.
    *
-   * `parent: null` = the branch doesn't exist yet → a PARENTLESS root
-   * commit whose tree holds ONLY `entries` (no base_tree), then
-   * createReference. FINALIZE's merge commit (parents
-   * [main, conflict]) later joins the histories, so main's
-   * reachability is never affected. `parent` non-null → chain on the
-   * parent's tree (base_tree) + non-force PATCH.
+   * `parent: null` = the branch doesn't exist yet → the commit is made
+   * on top of the CURRENT MAIN HEAD (its tree as base_tree), so the
+   * branch is born related to main, then createReference. `parent`
+   * non-null → on top of the branch's own head (its tree as base_tree)
+   * + non-force PATCH. FINALIZE's merge commit (parents [main,
+   * conflict]) later joins the histories.
    *
    * Throws ValidationError (422) when `parent` is stale: PATCH
    * "not a fast forward", or createReference "Reference already
@@ -626,14 +626,14 @@ export default class GithubClient {
   }: {
     branch: string;
     parent: string | null;
-    // sha null = tree DELETION entry (drain: ours-side deletion,
-    // 4.6.b conflict). On a PARENTLESS root commit deletion entries
-    // are FILTERED — deleting a path the tree never had is the
-    // documented 422 BadObjectState (SYNC2 §7 postmortems).
+    // sha null = tree DELETION entry (drain: ours-side deletion, 4.6.b
+    // conflict). Not filtered here: deleting a path the base tree lacks
+    // is the documented 422 BadObjectState, and the drain's
+    // shouldPushToConflictBranch already skips a deletion the branch
+    // does not need.
     entries: Array<{ path: string; sha: string | null }>;
     message: string;
-    // Same pass-through contract (and the same step-4 wiring note) as
-    // pushCommitFromTree.
+    // Same contract as pushCommitFromTree (the drain stamps now() here).
     author?: { name: string; email: string; date: string };
     retry?: boolean;
     maxRetries?: number;
@@ -649,9 +649,8 @@ export default class GithubClient {
     });
     const baseTree = parentCommit.tree.sha;
     // A deletion entry for a path the base tree does not carry would
-    // 422 (BadObjectState) — the drain's shouldPush guard already
-    // skips fresh-branch deletions, this filter is belt-and-braces
-    // for direct callers.
+    // 422 (BadObjectState) — the drain's shouldPushToConflictBranch
+    // already skips such deletions; nothing is filtered here.
     const treeSha = await this.createTree({
       tree: {
         tree: entries.map((e) => ({
@@ -686,12 +685,6 @@ export default class GithubClient {
     return { sha };
   }
 
-  /**
-   * Fetch a single commit's metadata (we only need its tree SHA).
-   * Sync2 uses this during conflict reconciliation: after a HEAD
-   * drift, we re-target the in-flight batch onto the new head, which
-   * requires the head's tree SHA as `base_tree`.
-   */
   // The authenticated account, for the one-time git-identity default
   // (git-identity.ts). Returns null on ANY failure — a missing default is
   // not an error, because the fallback identity is already valid, and this
@@ -719,6 +712,12 @@ export default class GithubClient {
     }
   }
 
+  /**
+   * Fetch a single commit's metadata (we only need its tree SHA): the
+   * drain reads the head's tree as the base of a batch's tree (and of
+   * FINALIZE's merge commit), and the conflict-branch push reads its
+   * parent's.
+   */
   async getCommit({
     sha,
     retry = false,

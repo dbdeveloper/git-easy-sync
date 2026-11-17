@@ -167,8 +167,8 @@ export interface GitHubSyncSettings {
   // 2026-10-30, docs/tasks/DIFF3-MYERS.md) and (b) the multi-MB base64 decode
   // bridge stalls observed in the May 2026 field investigation.
   //
-  // Defaults to 1_000_000 (1 MB), matching the Stage 8 perf-test
-  // recommendation. Conservative on purpose — the Stage 4 Worker
+  // Defaults to 2048 KB (DEFAULT_AUTO_MERGE_KB in auto-merge-size.ts;
+  // the Stage 8 perf test first recommended 1 MB). Conservative on purpose — the Stage 4 Worker
   // offload keeps the UI responsive during merge, but the
   // wall-clock at 5 MB on a phone is still 30-80 s extrapolated
   // from Node baselines. Tune up only if the corpus genuinely

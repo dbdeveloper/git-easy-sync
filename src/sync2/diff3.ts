@@ -3,14 +3,14 @@
 // Faithful to the spec's control flow; comments cite rule numbers.
 //
 // Outcome model: the winning/merged FileInfo, MANUAL_CONFLICT (a
-// VERDICT, not an error), or PLUGIN_DISPATCH (§II.1 п.3.a — the
-// plugins-core-files branch is a dispatch STUB in Phase 4; the real
-// rules arrive with PLUGIN-UPDATE-COMPAT in Phase 7). The four
+// VERDICT, not an error), or PLUGIN_DISPATCH (§II.1 п.3.a — a plugin's
+// core files changed on both sides; the drain decides them by the
+// plugin's version, resolvePluginCollision in drain.ts). The four
 // per-path domain errors (CompareWrongFiles / LocalFileNotFound /
 // RemoteFileNotInRepo / BaseFileNotInRepo) THROW, as do
-// NetworkError/AuthError from the injected network deps — the drain
-// loop owns per-path skip semantics and the token latch; this
-// function never swallows either.
+// NetworkError/AuthError/RateLimitError from the injected network deps —
+// the drain owns per-path skip semantics and the token latch (both its
+// batch loop and its Vault-step); this function never swallows either.
 //
 // §VI.0 (decided, not new): the RULES below are cheap SHA logic and
 // run on the main thread; the BYTE merge goes through the injected
@@ -89,11 +89,13 @@ export type Diff3Result =
   // The resolved side (or the fresh merge product). The drain loop
   // decides push/pull/no-op by comparing its sha to the sides.
   | { kind: "file"; file: FileInfo }
-  // A real collision only the user can resolve (STEP1 registration —
-  // Phase 5; in Phase 4 the loop surfaces these as verdicts-as-data).
+  // A real collision only the user can resolve: the drain registers it
+  // as a conflict (STEP1 in the batch loop, a conflict copy in the
+  // Vault-step).
   | { kind: "manual-conflict" }
-  // §II.1 п.3.a: plugins/<id>/{manifest.json,main.js,styles.css} —
-  // the decision space is freeze/pass/resolve, rules land in Phase 7.
+  // §II.1 п.3.a: plugins/<id>/{manifest.json,main.js,styles.css} changed
+  // on both sides — the drain decides by the plugin's version
+  // (resolvePluginCollision), the newer edit only as a fallback.
   | { kind: "plugin-dispatch" };
 
 export interface Diff3Deps {
@@ -368,9 +370,9 @@ export async function _diff3(
       // at 2.a). One-sided cases (new plugin file, deletion, plain
       // pull/push) are ordinary 3.b traffic — the old wide seam made
       // drainOnce skip them, so plugin files never synced AT ALL
-      // (integration I2). Semver/bundle-atomicity (§28 class) returns
-      // with PLUGIN-UPDATE-COMPAT; until then the drain resolves the
-      // dispatch by pickNewestForObsidian below.
+      // (integration I2). The drain decides the dispatch by the plugin's
+      // version (resolvePluginCollision, §28), pickNewestForObsidian only
+      // when the versions are equal or unreadable.
       return { kind: "plugin-dispatch" };
     }
     // 3.b — MANUAL_CONFLICT never happens here; every collision
