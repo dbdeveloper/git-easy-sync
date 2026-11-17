@@ -73,7 +73,12 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     const make = (label: string, enabled = true) =>
       new Logger(vault as unknown as import("obsidian").Vault, PLUGIN_ID, enabled, label);
     // Appends are fire-and-forget; give the queue a moment to drain.
-    const settle = () => new Promise((r) => setTimeout(r, 20));
+    // Every file operation of the logger runs on ONE queue (Logger.onDisk),
+    // and read() joins that queue: when it returns, every append and the
+    // rename queued before it are done. (It used to sleep 20 ms, which a
+    // loaded machine did not honour — load average 60-90 failed it.) A
+    // missing file is fine here: the assertions read the files themselves.
+    const settle = (logger: { read(): Promise<string> }) => logger.read().catch(() => "");
 
     beforeEach(() => {
       tmp = mkdtempSync(path.join(tmpdir(), "logger-label-"));
@@ -90,7 +95,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       const logger = make("test");
       await logger.init();
       logger.info("hello");
-      await settle();
+      await settle(logger);
       expect(logger.logPath).toBe("git-easy-sync-test.log");
       expect(messages("git-easy-sync-test.log")).toEqual(["hello"]);
       expect(fs.existsSync(file("git-easy-sync.log"))).toBe(false);
@@ -102,7 +107,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       logger.info("before");
       await logger.setDeviceLabel("phone");
       logger.info("after");
-      await settle();
+      await settle(logger);
       expect(fs.existsSync(file("git-easy-sync-test.log"))).toBe(false);
       expect(messages("git-easy-sync-phone.log")).toEqual(["before", "after"]);
       expect(all("git-easy-sync-phone.log")).toContain("Log file renamed after the device label");
@@ -115,7 +120,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       logger.info("one");
       void logger.setDeviceLabel("phone");
       logger.info("two");
-      await settle();
+      await settle(logger);
       expect(fs.existsSync(file("git-easy-sync-test.log"))).toBe(false);
       expect(messages("git-easy-sync-phone.log")).toEqual(["one", "two"]);
     });
@@ -130,7 +135,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       logger.info("mine");
       await logger.setDeviceLabel("phone");
       logger.info("after");
-      await settle();
+      await settle(logger);
       expect(messages("git-easy-sync-test.log")).toEqual(["mine"]);
       expect(messages("git-easy-sync-phone.log")).toEqual(["phone's own", "after"]);
       expect(all("git-easy-sync-phone.log").some((m) => m.startsWith("Log continues in an existing file"))).toBe(true);
@@ -141,7 +146,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       await logger.init();
       logger.info("x");
       await logger.setDeviceLabel("test");
-      await settle();
+      await settle(logger);
       expect(messages("git-easy-sync-test.log")).toEqual(["x"]);
     });
 
@@ -152,7 +157,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       expect(fs.readdirSync(tmp).filter((n) => n.endsWith(".log"))).toEqual([]);
       await logger.enable();
       logger.info("on");
-      await settle();
+      await settle(logger);
       expect(messages("git-easy-sync-phone.log")).toEqual(["on"]);
     });
 
@@ -160,7 +165,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       const logger = make("a/b:c");
       await logger.init();
       logger.info("x");
-      await settle();
+      await settle(logger);
       expect(messages("git-easy-sync-a_b_c.log")).toEqual(["x"]);
     });
   },

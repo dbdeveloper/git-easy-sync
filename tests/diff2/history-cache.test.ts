@@ -475,24 +475,36 @@ describe("HistoryCache.readList / writeList — the saved list of versions", () 
   // that must cost about 10× — the carry-over is a map, not a search per row.
   it("scale: a list of 500 and of 5 000 versions — linear", async () => {
     const rows = (n: number) => Array.from({ length: n }, (_, i) => row(`c${i}`, i));
-    // The best of three tries: a busy machine (the full suite runs files in
-    // parallel) only ever ADDS time to a try, while a quadratic cost is in
-    // every one of them. One try failed once at the 12× bound under a load
-    // average of 70 (2026-11-15).
-    const time = async (n: number) => {
-      const r = rows(n);
-      await cache.writeList(`n${n}.md`, r, open);
-      let best = Infinity;
-      for (let t = 0; t < 3; t++) {
-        const t0 = performance.now();
-        for (let k = 0; k < 5; k++) await cache.writeList(`n${n}.md`, r, open);
-        best = Math.min(best, performance.now() - t0);
-      }
-      return best;
+    // Interleaved rounds, the best of each size (2026-11-17): a busy
+    // machine only ever ADDS time to a try, and taking turns spreads it
+    // over both sizes, while a quadratic cost is in every round. A series
+    // per size (best of three) still failed under a load average of 60-90
+    // from other programs, because a load spike could cover one size's
+    // whole series.
+    const cpuMs = (): number => {
+      const u = process.cpuUsage();
+      return (u.user + u.system) / 1000;
     };
-    await time(500);
-    const small = await time(500);
-    const big = await time(5000);
+    // CPU time of THIS process, not the wall clock (2026-11-17): vitest runs
+    // each test file in its own process, so other programs and the files
+    // running beside this one do not count — only our own work, quadratic
+    // or not. The wall clock failed these checks under a load average of
+    // 60-280 from other programs.
+    const once = async (n: number, r: ReturnType<typeof rows>) => {
+      const t0 = cpuMs();
+      for (let k = 0; k < 5; k++) await cache.writeList(`n${n}.md`, r, open);
+      return cpuMs() - t0;
+    };
+    const r500 = rows(500);
+    const r5000 = rows(5000);
+    await cache.writeList("n500.md", r500, open);
+    await cache.writeList("n5000.md", r5000, open);
+    let small = Infinity;
+    let big = Infinity;
+    for (let round = 0; round < 5; round++) {
+      small = Math.min(small, await once(500, r500));
+      big = Math.min(big, await once(5000, r5000));
+    }
     expect((await cache.readList("n5000.md"))?.length).toBe(5000);
     // Measured 2026-11-15: 3.5 ms → 13 ms (the disk dominates); a search per
     // row instead of the map: 8.6 ms → 179 ms (21×).

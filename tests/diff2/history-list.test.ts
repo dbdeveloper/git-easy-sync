@@ -46,17 +46,38 @@ describe("mergeTop — the refresh after a Sync", () => {
   // Realistic ceiling (owner, 2026-11-15): up to 500 commits per file. At
   // 10× that the cost must grow about 10× — no hidden quadratic work.
   it("scale: 500 and 5 000 versions — linear", () => {
-    const run = (n: number) => {
+    const input = (n: number) => {
       const o = Array.from({ length: n }, (_, i) => row(`o${i}`));
-      const f = [row("new"), ...o.slice(0, HISTORY_PAGE_SIZE - 1)];
-      const t0 = performance.now();
-      for (let k = 0; k < 20; k++) mergeTop(o, f, true);
-      return performance.now() - t0;
+      return { o, f: [row("new"), ...o.slice(0, HISTORY_PAGE_SIZE - 1)] };
     };
-    run(500);
-    const small = run(500);
-    const big = run(5000);
-    expect(big).toBeLessThan(Math.max(small, 1) * 40);
+    const small = input(500);
+    const big = input(5000);
+    const cpuMs = (): number => {
+      const u = process.cpuUsage();
+      return (u.user + u.system) / 1000;
+    };
+    // CPU time of THIS process, not the wall clock (2026-11-17): vitest runs
+    // each test file in its own process, so other programs and the files
+    // running beside this one do not count — only our own work, quadratic
+    // or not. The wall clock failed these checks under a load average of
+    // 60-280 from other programs.
+    const run = ({ o, f }: { o: HistoryVersion[]; f: HistoryVersion[] }) => {
+      const t0 = cpuMs();
+      for (let k = 0; k < 20; k++) mergeTop(o, f, true);
+      return cpuMs() - t0;
+    };
+    // Interleaved rounds, the best of each size (2026-11-17): a busy
+    // machine only ever ADDS time, and taking turns spreads it over both
+    // sizes, while a quadratic cost is there in every round. A single try
+    // each failed under a load average of 60-90 from other programs.
+    run(small);
+    let bestSmall = Infinity;
+    let bestBig = Infinity;
+    for (let round = 0; round < 5; round++) {
+      bestSmall = Math.min(bestSmall, run(small));
+      bestBig = Math.min(bestBig, run(big));
+    }
+    expect(bestBig).toBeLessThan(Math.max(bestSmall, 1) * 40);
   });
 });
 

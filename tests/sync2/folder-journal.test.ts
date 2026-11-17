@@ -96,10 +96,19 @@ describe("FolderJournal — cost grows with the input, not its square (I14)", ()
   // Realistic maximum 2000 folders (owner, 2026-10-28); 20 000 is the
   // 10x check. Every shape must stay linear-ish: marking N folders may
   // not scan the whole set per mark.
+  const cpuMs = (): number => {
+    const u = process.cpuUsage();
+    return (u.user + u.system) / 1000;
+  };
+  // CPU time of THIS process, not the wall clock (2026-11-17): vitest runs
+  // each test file in its own process, so other programs and the files
+  // running beside this one do not count — only our own work, quadratic
+  // or not. The wall clock failed these checks under a load average of
+  // 60-280 from other programs.
   const time = (fn: () => void): number => {
-    const t0 = performance.now();
+    const t0 = cpuMs();
     fn();
-    return performance.now() - t0;
+    return cpuMs() - t0;
   };
   const topLevel = (n: number) => () => {
     const j = new FolderJournal();
