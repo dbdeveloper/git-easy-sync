@@ -1506,11 +1506,55 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       // only for paths something already went wrong with.
       if (headHash !== null) {
         for (const p of requestedRecheck.paths) {
-          if (state.trackedFiles.has(p)) continue; // the delta brought it anyway
+          const known = state.trackedFiles.get(p);
+          // A path IN CONFLICT is tracked before this loop runs: seeding
+          // puts a placeholder with NO remote into tracking for every
+          // ledger entry. "Tracked" used to mean "the delta brought it"
+          // and skipped it — so a copy whose fold a previous run had to
+          // skip (a code fault, missing bytes) never got the version it
+          // missed, and the question was dropped (owner, 2026-11-18:
+          // "це робимо, бо це важливо"). A placeholder brought nothing:
+          // ask, and fill the remote half exactly as pull-folding does
+          // for a conflict path, so STEP3 meets the same record whether
+          // the version came by the delta or by this question.
+          const conflictPlaceholder =
+            known !== undefined &&
+            known.isManualConflict &&
+            known.remote.sha === null;
+          if (known !== undefined && !conflictPlaceholder) continue; // the delta brought it anyway
           const meta = await deps.network.run(() =>
             deps.client.getContentsMetadataAtRef(p, headHash!),
           );
           if (meta.error !== null) return statusFromError(meta.error, result);
+          if (conflictPlaceholder) {
+            // Absent at head = deleted on GitHub → STEP3's owner rule
+            // closes the conflict. The guess "absent ≠ deleted" below
+            // protects a file on disk equal to its baseline; a file in
+            // conflict is not that, and the ledger proves the path was
+            // in the repo.
+            known!.remote = {
+              ...emptyFileInfo(),
+              path: p,
+              sha: meta.result?.sha ?? DELETED_SHA_HASH,
+              size: meta.result?.size ?? null,
+              mode: meta.result === null ? DELETED : "",
+            };
+            if (meta.result !== null) {
+              // The copy's NAME is the device and the commit date of the
+              // version it holds — the same lazy refresh pull-folding
+              // makes for a conflict path.
+              const info = await deps.network.run(() =>
+                deps.client.getCommitInfoForPath(p, headHash!),
+              );
+              if (info.error !== null) return statusFromError(info.error, result);
+              known!.remote.deviceLabel = info.result?.deviceLabel ?? null;
+              known!.remote.mtime = info.result?.committedAtMs ?? null;
+            }
+            deps.logger?.info("re-asking about a previously skipped path in conflict", {
+              path: p,
+            });
+            continue;
+          }
           if (meta.result === null) {
             // Absent at head. NOT read as a deletion: this note can
             // name a path that never reached the repo at all, and

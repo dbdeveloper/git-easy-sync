@@ -29,6 +29,7 @@ import {
 } from "../../src/sync2/discovery";
 import { AuthError, NetworkError } from "../../src/errors";
 import { calculateGitBlobSHA } from "../../src/utils";
+import { addRecheckPaths } from "../../src/sync2/recheck-paths";
 import {
   FakeWorld,
   FakeVaultFiles,
@@ -2100,6 +2101,170 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
         expect(world.branchHeads.has(branch)).toBe(false);
       });
     }
+  });
+
+  // Owner, 2026-11-18 ("це робимо, бо це важливо"): a path a drain had
+  // to skip goes to `.recheck-paths`, and the next drain asks GitHub
+  // about it directly — the delta has moved past it. For a path IN
+  // CONFLICT that never happened: seeding puts a placeholder (no remote)
+  // into tracking first, the re-ask skipped every tracked path, STEP3
+  // read "no remote" as "nothing new", and the question was dropped. A
+  // fold skipped once (a code fault, missing bytes) froze the copy at an
+  // old version for good — the 2026-08-31 gate finding was exactly that.
+  describe("🔑 the re-ask reaches a path in conflict", () => {
+    const C = "REMOTE-C\ntwo\nthree\n";
+    // A second, clean world inside one test (same fields the describe's
+    // beforeEach resets) — for the discovery reference.
+    const fresh = () => {
+      world = new FakeWorld();
+      syncStore = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+      journal = new DrainJournal({ vault: vault as never, selfPluginId: PLUGIN_ID });
+      conflictStore = new ConflictStoreV2({ vault: vault as never, selfPluginId: PLUGIN_ID });
+      siblingTx = new SiblingTx({ vault: vault as never, selfPluginId: PLUGIN_ID, store: conflictStore, computeSha: calculateGitBlobSHA });
+      vaultFiles = new FakeVaultFiles();
+      baselines = new Map();
+      hotConflictBranch = null;
+      batches = [];
+      baseCommit = null;
+      seq = 0;
+      hotUpdates = [];
+    };
+    const adv = () => {
+      for (const u of hotUpdates) if (u.lastSyncCommitSha !== undefined) baseCommit = u.lastSyncCommitSha;
+    };
+    const recheckNote = () => {
+      const f = (fs.readdirSync(dir, { recursive: true }) as string[]).map(String).find((x) => x.includes("recheck"));
+      return f ? fs.readFileSync(path.join(dir, f), "utf8").trim() : "";
+    };
+    const copiesOnDisk = () =>
+      (fs.readdirSync(dir) as string[])
+        .filter((f) => f.includes("conflict-from"))
+        .map((f) => [f, fs.readFileSync(path.join(dir, f), "utf8")]);
+
+    // C reaches the copy the ordinary way (discovery) — the reference
+    // every re-asked result must equal.
+    const byDiscovery = async () => {
+      await world.commitFiles({ [NOTE2]: C });
+      const r = await drainOnce(deps());
+      adv();
+      return r;
+    };
+    // The same C, but drain 1 cannot fetch it: skipped, re-asked in drain 2.
+    const byReask = async (between?: () => Promise<void>) => {
+      await world.commitFiles({ [NOTE2]: C });
+      const cSha = await sha(C);
+      const bytes = world.blobs.get(cSha)!;
+      world.blobs.delete(cSha);
+      const r1 = await drainOnce(deps());
+      adv();
+      expect(r1.vaultStepErrors.map((e) => e.path)).toEqual([NOTE2]); // the skip happened
+      expect(recheckNote()).toContain(NOTE2);
+      world.blobs.set(cSha, bytes);
+      await between?.();
+      const r2 = await drainOnce(deps());
+      adv();
+      return r2;
+    };
+    const snapshot = async () => {
+      const rec = (await conflictStore.load()).entries.get(NOTE2);
+      return {
+        copies: copiesOnDisk(),
+        siblings: rec?.siblings.map((s) => ({
+          sha: s.sha,
+          originSha: s.originSha,
+          timeLabel: s.timeLabel,
+          deviceLabel: s.deviceLabel,
+          size: s.size,
+        })),
+        baseline: baselines.get(NOTE2)?.baselineSha,
+      };
+    };
+
+    it("🔑 a fold skipped once is done by the next drain — and equals what discovery gives", async () => {
+      await setup();
+      await birthConflict();
+      adv();
+      world.committedAt += 3_600_000;
+      const r2 = await byReask();
+      expect(r2.status).toBe("ok");
+      expect(r2.vaultStepErrors).toEqual([]);
+      expect(recheckNote()).not.toContain(NOTE2); // asked and answered
+      const viaReask = await snapshot();
+      expect(viaReask.copies.map(([, c]) => c)).toEqual([C]);
+
+      // The reference: a fresh world where C arrives by discovery.
+      rmSync(dir, { recursive: true, force: true });
+      dir = mkdtempSync(path.join(tmpdir(), "drain-conf-ref-"));
+      vault = new Vault(dir);
+      fresh();
+      await setup();
+      await birthConflict();
+      adv();
+      world.committedAt += 3_600_000;
+      await byDiscovery();
+      expect(viaReask).toEqual(await snapshot());
+    });
+
+    it("the same with a batch for that path in the re-asking drain: the branch gets the edit, the copy gets C", async () => {
+      await setup();
+      const branch = await birthConflict();
+      adv();
+      world.committedAt += 3_600_000;
+      const L2 = "LOCAL\ntwo\nthree\nmore\n";
+      const r2 = await byReask(async () => {
+        await stage({ [NOTE2]: L2 });
+        vaultFiles.files.set(NOTE2, { content: L2, mtime: 300 });
+      });
+      expect(r2.status).toBe("ok");
+      expect(r2.vaultStepErrors).toEqual([]);
+      expect(copiesOnDisk().map(([, c]) => c)).toEqual([C]);
+      const tip = world.branchHeads.get(branch)!;
+      const tree = world.trees.get(world.commitTrees.get(tip)!)!;
+      expect(dec(tree.get(NOTE2)!.bytes)).toBe(L2);
+    });
+
+    it("🔑 the re-ask finds the file GONE from main → a deletion → the conflict closes (owner rule)", async () => {
+      await setup();
+      await birthConflict();
+      adv();
+      // Deleted on GitHub, and the anchor already past it: only the re-ask
+      // can bring the news (a request left by a crash or the bootloader).
+      await world.commitFiles({ [NOTE2]: null });
+      baseCommit = world.head;
+      await addRecheckPaths(vault.adapter as never, ".obsidian/plugins/git-easy-sync", [NOTE2]);
+      const d = deps();
+      const realRemove = d.vaultFiles.remove.bind(d.vaultFiles);
+      d.vaultFiles.remove = async (p: string) => {
+        fs.rmSync(path.join(dir, p), { force: true });
+        return realRemove(p);
+      };
+      const r = await drainOnce(d);
+      expect(r.status).toBe("ok");
+      expect(r.vaultStepErrors).toEqual([]);
+      expect((await conflictStore.load()).entries.has(NOTE2)).toBe(false);
+      expect(copiesOnDisk()).toEqual([]);
+      expect(vaultFiles.files.get(NOTE2)?.content).toBe(LOCAL_B);
+    });
+
+    it("cost: an idle conflict with an empty re-ask note asks GitHub nothing extra", async () => {
+      await setup();
+      await birthConflict();
+      adv();
+      const d = deps();
+      let extra = 0;
+      const realMeta = d.client.getContentsMetadataAtRef.bind(d.client);
+      d.client.getContentsMetadataAtRef = async (p: string, ref: string) => {
+        extra++;
+        return realMeta(p, ref);
+      };
+      const realInfo = d.client.getCommitInfoForPath.bind(d.client);
+      d.client.getCommitInfoForPath = async (...a: Parameters<typeof realInfo>) => {
+        extra++;
+        return realInfo(...a);
+      };
+      expect((await drainOnce(d)).status).toBe("ok");
+      expect(extra).toBe(0);
+    });
   });
 
   // Owner, 2026-11-17: the fresh conflict branch is rooted at the main
