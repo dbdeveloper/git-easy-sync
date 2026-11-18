@@ -116,8 +116,9 @@ too.
 
 SYNC2 never touches the person's file. It writes the other version into a **conflict
 copy** (also called a *sibling*) next to it, and the rest of the sync carries on.
-If several devices disagree with this one, each contributes its own copy, told apart
-by the device name in the file name. The person can compare the two in
+The copy's name carries the name of the device the other version came from. When
+that side sends a newer version, it is carried into the existing copy; a second copy
+appears only when the two cannot be combined. The person can compare the two in
 Obsidian's own side-by-side editor, or in any other tool they like (`vimdiff`, a
 diff app on the phone). They resolve the conflict with the file operations they
 already know:
