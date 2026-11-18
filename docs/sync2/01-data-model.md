@@ -548,7 +548,10 @@ drains — a person may take a week to decide — so they need a record of their
 
 **Holds**, per file in conflict:
 
-- the version this device sent to its conflict branch;
+- the version this device sent to its conflict branch. A conflict that first
+  appears when the drain writes the vault (§4.11) has sent nothing yet; there this
+  is the version received from GitHub, until the person's next edit goes to the
+  branch;
 - the list of conflict copies in the vault, in the order they were created. The
   newest is the working copy (chapter 5). An empty list is a valid state: the
   file is still in conflict, and its version is still held on the conflict branch,
@@ -561,18 +564,24 @@ conflict branch can only be fetched from GitHub. So any code that rewrites an
 entry — for example to update the list of copies — must keep the conflict-branch
 half exactly as it was.
 
-**Written by** the drain. The only other writers are the identity check (§1.5.1),
-which empties it, and Reset, which deletes it. Everything else — the plugin's conflict views, the Commit — only
-reads it, together with the files on disk, to answer one question: *is this conflict
-still in force?* That answer comes from one place in the code, so every part of the
-plugin agrees on it (chapter 5).
+**Written by** the drain. The only other writers are the identity check (§1.5.1)
+and the recovery that sends the whole vault again when a deleted branch cannot be put
+back (§4.7), which empty it, and Reset, which deletes it.
+Everything else — the plugin's conflict views, the Commit — only reads it, together
+with the files on disk, to answer one question: *is this conflict still in force?*
+Every part of the plugin answers it by the same rule: a copy that is gone, or
+byte-equal to the person's file, no longer holds the conflict. The rule is written
+twice in the code, once for one copy at a time and once in the picture the Commit
+and the conflict counter read (chapter 5).
 
 **If lost.** The ledger is written atomically (the new content goes to a temporary
 file that then replaces the old one, chapter 6), so an interrupted write leaves
 either the old ledger or the new one. It can still be lost in rarer ways: a power
 loss right after the replacement on a device that has not yet flushed the file to
 storage, or damage from outside the plugin. A ledger that cannot be read counts as
-empty, and the plugin logs that as a real degradation.
+empty, and the plugin logs that as a real degradation. A ledger that does not exist
+also counts as empty, silently: that is the normal state of a device that has never
+had a conflict.
 
 The conflict itself does not disappear. The copies are still in the vault, and a
 copy with no ledger entry is a *synthetic* conflict: the plugin's conflict view

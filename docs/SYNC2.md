@@ -129,7 +129,9 @@ already know:
 | Edits the two files until they are identical, or edits the note and then deletes the copy | "Here is the combined version." |
 
 No button has to be pressed and no dialog answered. The engine notices the result
-on the next sync and acts on it. When the person has made the two files identical,
+on the next sync and acts on it. One conflict ends without the person: if the other device deletes
+the file on GitHub, its version is withdrawn and nothing is left to choose, so the
+person's version wins and the copy is moved to the plugin's Deleted bin (chapter 5). When the person has made the two files identical,
 the copy has nothing left to say, and the next sync removes it. A conflict copy is never synchronized itself: it is
 this device's unfinished business, and sending it to other devices would spread
 the disagreement instead of a decision.
