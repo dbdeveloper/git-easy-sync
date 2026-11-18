@@ -65,9 +65,3 @@ export function buildConflictBranchName(
   const { stamp, mmm } = formatStamp(nowMs);
   return `${CONFLICT_BRANCH_PREFIX}${label}-${stamp}-${mmm}`;
 }
-
-// Quick predicate for the recovery sweep + matching-refs caller.
-// Recognizes any name produced by buildConflictBranchName.
-export function isConflictBranchName(name: string): boolean {
-  return name.startsWith(CONFLICT_BRANCH_PREFIX);
-}

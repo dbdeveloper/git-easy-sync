@@ -156,30 +156,6 @@ describe("ConflictAnalyzer", () => {
     expect(f.analyzer.filesInConflict()).toBe(1);
   });
 
-  it("TODO #7 — injected countConflicts OVERRIDES the store-only walk", async () => {
-    // main.ts wires this to findAllConflicts().entries.length so the badge counts
-    // tracked + SYNTHETIC siblings. Here a spy returns a fixed value; the analyzer
-    // must use it and ignore the (empty) store.
-    const scheduler = makeScheduler();
-    let synthetic = 4;
-    const analyzer = new ConflictAnalyzer({
-      vault: f.vault as unknown as import("obsidian").Vault,
-      store: f.store, // empty store → store-only walk would give 0
-      scheduleMicrotask: scheduler.schedule,
-      countConflicts: () => synthetic,
-    });
-    await f.store.load();
-
-    analyzer.invalidate();
-    await analyzer.refresh();
-    expect(analyzer.filesInConflict()).toBe(4); // injected, not the store's 0
-
-    synthetic = 7; // a new synthetic sibling appeared
-    analyzer.invalidate();
-    await analyzer.refresh();
-    expect(analyzer.filesInConflict()).toBe(7);
-  });
-
   // ─── subscribe semantics ────────────────────────────────────────────
 
   it("subscribe callback fires only on a value CHANGE, never on a no-op recompute", async () => {
@@ -376,42 +352,6 @@ describe("ConflictAnalyzer", () => {
     if (calls.length === 1) expect(calls[0]).toBe(1);
   });
 
-  // ─── consumeSweepRequest (drain-side sweep skip flag) ───────────────
-
-  it("consumeSweepRequest: initial state returns true (sweep on first drain)", () => {
-    // After construction we don't know if anything changed while
-    // the plugin was off, so the first drain must run the sweep.
-    expect(f.analyzer.consumeSweepRequest()).toBe(true);
-  });
-
-  it("consumeSweepRequest: clears the flag — second call returns false until invalidate()", () => {
-    expect(f.analyzer.consumeSweepRequest()).toBe(true);
-    expect(f.analyzer.consumeSweepRequest()).toBe(false);
-    expect(f.analyzer.consumeSweepRequest()).toBe(false);
-  });
-
-  it("consumeSweepRequest: invalidate re-arms the flag", () => {
-    // Consume the initial true.
-    expect(f.analyzer.consumeSweepRequest()).toBe(true);
-    expect(f.analyzer.consumeSweepRequest()).toBe(false);
-
-    // Vault event fires → invalidate → flag re-armed.
-    f.analyzer.invalidate();
-    expect(f.analyzer.consumeSweepRequest()).toBe(true);
-    expect(f.analyzer.consumeSweepRequest()).toBe(false);
-  });
-
-  it("consumeSweepRequest: independent of microtask recompute (survives flush)", async () => {
-    // dirty/scheduled/currentRun are cleared by the recompute
-    // microtask; sweepRequested must NOT be — drain may run
-    // independently of UI recomputes.
-    f.analyzer.invalidate();
-    await f.analyzer.refresh();
-    // After flush, `dirty` is cleared but sweepRequested is still
-    // set (invalidate set it; no consumeSweepRequest ack yet).
-    expect(f.analyzer.consumeSweepRequest()).toBe(true);
-  });
-
   // ─── the conflict model (owner, 2026-10-12) ────────────────────────
   // The analyzer computes through ONE read-only model of ledger + disk, so
   // the badge counts what is really in force — and its subscribers (status
@@ -437,9 +377,7 @@ describe("ConflictAnalyzer", () => {
     f.analyzer.subscribe(() => calls++);
     writeVaultFile(f.root, a.siblingPath, "local\n"); // one copy resolved
     expect(await recount(f)).toBe(1); // still one file in conflict
-    expect(calls).toBe(1);
-    expect(f.analyzer.getModel()?.entries.get("Notes/note.md")?.copies.map((c) => c.state).sort())
-      .toEqual(["equals-base", "live"]);
+    expect(calls).toBe(1); // the copy states themselves: conflict-model.test.ts
   });
 
 

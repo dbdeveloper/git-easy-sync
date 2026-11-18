@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
   buildConflictBranchName,
-  isConflictBranchName,
-  CONFLICT_BRANCH_PREFIX,
 } from "../../src/sync2/conflict-branch";
 
 // Conflict-branch naming tests. See src/sync2/conflict-branch.ts
@@ -102,23 +100,5 @@ describe("buildConflictBranchName", () => {
         "git-easy-sync-conflicts-unknown-20260520143022-847",
       );
     });
-  });
-});
-
-describe("isConflictBranchName", () => {
-  it("recognizes names produced by buildConflictBranchName", () => {
-    const name = buildConflictBranchName("Phone", Date.UTC(2026, 0, 1));
-    expect(isConflictBranchName(name)).toBe(true);
-  });
-
-  it("rejects unrelated branch names", () => {
-    expect(isConflictBranchName("main")).toBe(false);
-    expect(isConflictBranchName("feature/foo")).toBe(false);
-    expect(isConflictBranchName("easy-sync-other")).toBe(false);
-    expect(isConflictBranchName("")).toBe(false);
-  });
-
-  it("matches the prefix exactly (not as substring)", () => {
-    expect(isConflictBranchName(`foo-${CONFLICT_BRANCH_PREFIX}bar`)).toBe(false);
   });
 });

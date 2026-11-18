@@ -6,7 +6,6 @@ import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import {
   buildSiblingFilePath,
-  siblingGlobPattern,
   saveConflictSiblingFile,
   readSiblingFileFromVault,
   findConflictSiblingFilesInVault,
@@ -77,15 +76,6 @@ describe("buildSiblingFilePath (pure)", () => {
     expect(formatTimestampForFilename(TS + 123)).toBe(
       "2026-05-08T15-30-00Z",
     );
-  });
-});
-
-describe("siblingGlobPattern (pure)", () => {
-  it("same template, any device/timestamp", () => {
-    expect(siblingGlobPattern("Notes/idea.md")).toBe(
-      "Notes/idea.conflict-from-*.md",
-    );
-    expect(siblingGlobPattern("README")).toBe("README.conflict-from-*");
   });
 });
 

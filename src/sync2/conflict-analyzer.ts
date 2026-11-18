@@ -22,8 +22,8 @@
 //     scheduler), looping until quiescent. Callers that must act on a
 //     fresh picture (the commit pass, the drain) await it.
 //
-//   - getModel() / filesInConflict(): the cached model and its count (the
-//     badge's number) — O(1).
+//   - filesInConflict(): the cached model's count (the badge's number) —
+//     O(1); conflictBaseShaFor() reads the cached model for the commit pass.
 //
 //   - subscribe(cb) fires after a recompute whenever the PICTURE changed
 //     (not only the number). Status bar, ribbon, Diff Panel and the
@@ -37,18 +37,9 @@ import { calculateGitBlobSHA } from "../utils";
 export interface ConflictAnalyzerDeps {
   vault: Vault;
   store: ConflictStoreV2;
-  // Override clock for deterministic tests.
-  now?: () => number;
   // Override microtask scheduler for deterministic tests (default
   // queueMicrotask). Tests inject a synchronous flushable scheduler.
   scheduleMicrotask?: (fn: () => void) => void;
-  // TODO #7 — override the count formula. When provided (main.ts wires it to
-  // the diff-panel's findAllConflicts), the badge/status-bar/menu count matches
-  // EXACTLY what the diff-panel lists — tracked AND SYNTHETIC siblings — instead
-  // of only the store's tracked records. Kept as an injected callback so this
-  // sync2 module never imports the diff2 detector (the sync2 ↛ diff2 rule). The
-  // default (no override) is the store-only count, used by the unit suite.
-  countConflicts?: () => number;
   // The hash the conflict model uses (production: the worker's).
   computeSha?: (bytes: ArrayBuffer) => Promise<string>;
 }
@@ -59,7 +50,6 @@ export class ConflictAnalyzer {
   private readonly vault: Vault;
   private readonly store: ConflictStoreV2;
   private readonly scheduleMicrotask: (fn: () => void) => void;
-  private readonly countConflicts?: () => number;
 
   private cachedValue: number = 0;
   // The conflict model (owner, 2026-10-12): ONE read-only picture of the
@@ -76,14 +66,6 @@ export class ConflictAnalyzer {
   // this; invalidate() does not re-schedule if it's set (the in-flight
   // run will re-arm via the post-await dirty-check loop below).
   private currentRun: Promise<void> | null = null;
-  // Separate from `dirty` — survives recompute cycles. Set by any
-  // invalidate() call (including the initial state). Cleared only by
-  // `consumeSweepRequest()`, which the drain calls at the start of
-  // each cycle. Lets the drain skip its evaluateConflictState sweep
-  // when nothing relevant changed since the last drain.
-  // Initial `true` so the first drain after onload always runs the
-  // sweep (we don't know what changed while the plugin was off).
-  private sweepRequested: boolean = true;
   private readonly subscribers: Set<ModelChangeCallback> = new Set();
 
   constructor(deps: ConflictAnalyzerDeps) {
@@ -91,13 +73,7 @@ export class ConflictAnalyzer {
     this.store = deps.store;
     this.scheduleMicrotask =
       deps.scheduleMicrotask ?? ((fn) => queueMicrotask(fn));
-    this.countConflicts = deps.countConflicts;
     this.computeSha = deps.computeSha ?? calculateGitBlobSHA;
-  }
-
-  // The latest conflict model (null before the first recompute).
-  getModel(): ConflictModel | null {
-    return this.model;
   }
 
   // The commit pass's "unchanged?" reference for a file with a conflict
@@ -115,39 +91,17 @@ export class ConflictAnalyzer {
     return this.model?.entries.get(path)?.inForce ? entry.conflictBase.sha : undefined;
   }
 
-  // O(1). Sets the dirty flag (for the model recompute) AND the
-  // sweep-requested flag (for drain). Schedules at most one debounced
+  // O(1). Sets the dirty flag. Schedules at most one debounced
   // recompute via the microtask scheduler. Back-to-back calls
   // coalesce into one scheduled callback.
   invalidate(): void {
     this.dirty = true;
-    this.sweepRequested = true;
     if (this.scheduled || this.currentRun !== null) return;
     this.scheduled = true;
     this.scheduleMicrotask(() => {
       this.scheduled = false;
       void this.runIfDirty();
     });
-  }
-
-  // Drain-side companion to invalidate(). Atomically reads the sweep-
-  // requested flag AND clears it. The drain calls this at the top of
-  // each cycle:
-  //
-  //   if (store.records.length > 0 && counter.consumeSweepRequest()) {
-  //     await evaluateConflictState(...)
-  //   }
-  //
-  // Returns true:
-  //   - on first call after construction (initial state forces sweep)
-  //   - after any invalidate() since the previous consumeSweepRequest
-  //
-  // Returns false when nothing relevant has changed since the previous
-  // drain — skips the per-record stat walk entirely on idle clicks.
-  consumeSweepRequest(): boolean {
-    const requested = this.sweepRequested;
-    this.sweepRequested = false;
-    return requested;
   }
 
   // O(1). Returns the cached count. UI surfaces (status bar, ribbon)
@@ -173,7 +127,6 @@ export class ConflictAnalyzer {
   // recompute are picked up.
   async refresh(): Promise<void> {
     this.dirty = true;
-    this.sweepRequested = true;
     while (this.dirty || this.currentRun !== null) {
       if (this.currentRun !== null) {
         await this.currentRun;
@@ -223,10 +176,6 @@ export class ConflictAnalyzer {
   }
 
   private async computeCount(): Promise<number> {
-    // TODO #7 — an optional hook to count EXACTLY what the diff-panel lists
-    // (tracked + synthetic). ⚠️ NOT wired in main.ts: the badge / status bar /
-    // menu count TRACKED files only — the store walk below is what runs.
-    if (this.countConflicts) return this.countConflicts();
     // FILES IN CONFLICT, not conflict copies (owner, 2026-10-09): the badge
     // says how many files are kept from the server until resolved — now as
     // the conflict model sees them (owner, 2026-10-12): a file counts while

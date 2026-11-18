@@ -97,19 +97,10 @@ function splitPath(vaultPath: string): {
   const dir = slash === -1 ? "" : vaultPath.slice(0, slash + 1);
   const basename = slash === -1 ? vaultPath : vaultPath.slice(slash + 1);
   const dot = basename.lastIndexOf(".");
-  // A leading dot is a hidden-file name, not an extension — same rule
-  // as conflict-store v1's extensionOf.
+  // A leading dot is a hidden-file name, not an extension.
   const ext = dot > 0 ? basename.slice(dot) : "";
   const stem = ext === "" ? basename : basename.slice(0, -ext.length);
   return { dir, stem, ext };
-}
-
-// The extension split rule (leading dot = hidden file, not an
-// extension) — v1 conflict-store's extensionOf, re-homed here for the
-// Phase 5.5 port (v1 died at THE SWITCH; trash-recovery, its other
-// consumer, died with the §5.2.1 re-platform).
-export function extensionOf(vaultPath: string): string {
-  return splitPath(vaultPath).ext;
 }
 
 // "YYYY-MM-DDTHH-MM-SSZ" — the PSEUDO-MERGE-MODE.md timestamp shape
@@ -150,14 +141,6 @@ export function buildSiblingFilePath(
     .replace(/\)/g, "]");
   const ts = formatTimestampForFilename(timeLabel);
   return `${dir}${stem}.conflict-from-${safeLabel}-${ts}${ext}`;
-}
-
-// The same naming template with ANY device/timestamp — for the
-// synthetic scan. Returned in glob form for spec parity; the scan
-// below matches with the anchored regex equivalent.
-export function siblingGlobPattern(basePath: string): string {
-  const { dir, stem, ext } = splitPath(basePath);
-  return `${dir}${stem}.conflict-from-*${ext}`;
 }
 
 function siblingNameRegex(basePath: string): RegExp {

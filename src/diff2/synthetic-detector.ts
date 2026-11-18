@@ -286,8 +286,8 @@ export async function findAllConflicts(
 //     synthetic leftovers) → the gate lets the sync proceed with no modal.
 // The modal's "Resolve" opens the diff CONFLICTS PANEL (the full list), so no specific
 // sibling path is needed here. The badge / status bar / menu count TRACKED files only
-// (ConflictAnalyzer's store walk — a file counts while ≥1 tracked copy is on disk); TODO #7's
-// countConflicts hook (tracked + synthetic) exists but is NOT wired in main.ts.
+// (ConflictAnalyzer's store walk — a file counts while ≥1 tracked copy is on disk); TODO #7
+// was closed that way (tracked only), and its unused count hook removed (2026-11-18).
 //
 // `trackedConflictCount` = total number of tracked SIBLINGS across the tracked base(s). One
 // base file can carry MORE THAN ONE tracked conflict (multiple `conflict-from-<device>-…`
