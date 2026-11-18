@@ -2549,6 +2549,43 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       // resolved a conflict, the next drain read base=conflictBase and
       // re-birthed the conflict instead of cleanly pushing the
       // resolution (found by G.9).
+      // The other side's version was DELETED on GitHub (owner,
+      // 2026-11-18): "Б видалили (відкликали) — нічого вибирати не
+      // потрібно, виграло моє А." What is left is "edited here, deleted
+      // there", which the engine always settles for the edit (4.6.a),
+      // so the conflict closes now, whatever is in the copies. Each copy
+      // goes through the ordinary remote-deletion remove, which parks it
+      // in the Deleted bin first: a copy the person wrote into is not
+      // lost. Our file is not touched; with the remote gone the epilogue
+      // drops its baseline, so the next Commit records it as new and the
+      // drain sends it back to main, after which FINALIZE joins the
+      // branch. Before this rule the fold below took the deletion as
+      // content (an unedited copy → a request for the all-zero blob, an
+      // error, a copy frozen at the withdrawn version).
+      if (
+        tracked.remote.mode === DELETED ||
+        tracked.remote.sha === DELETED_SHA_HASH
+      ) {
+        for (const s of current.siblings) {
+          await deps.vaultFiles.remove(
+            buildSiblingFilePath(path, s.timeLabel ?? 0, s.deviceLabel),
+          );
+        }
+        conflicts!.entries.delete(path);
+        tracked.isManualConflict = false;
+        // Saved NOW, like the cancel site above it: the copies are gone
+        // from disk, and a ledger still naming them would only be pruned
+        // by the next drain's scan anyway.
+        await deps.conflictStore.save(conflicts!);
+        deps.logger?.warn("Conflict resolved automatically", {
+          path,
+          how: "remote-deleted",
+          copiesRemoved: current.siblings.length,
+        });
+        conflictVerdicts.push({ path, site: "vault-step" });
+        continue;
+      }
+
       const previousSibling =
         current.siblings.length > 0
           ? current.siblings[current.siblings.length - 1]

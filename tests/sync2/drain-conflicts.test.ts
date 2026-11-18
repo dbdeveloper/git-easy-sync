@@ -2041,6 +2041,67 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     return [...world.branchHeads.keys()][0];
   };
 
+  // Owner, 2026-11-18: "A написав А, хтось у репо відправив Б, ми в
+  // конфлікті … а тут з репо прилітає — Б видалили (відкликали)! Нічого
+  // вибирати не потрібно — виграло моє А." The other side's version is
+  // withdrawn, so what is left is "edited here, deleted there", which the
+  // engine always settles for the edit (4.6.a). The conflict closes on
+  // its own, whether or not the person touched the copy; the copy goes
+  // through the ordinary remote-deletion remove, which parks it in the
+  // Deleted bin first, so nothing in it is lost.
+  describe("🔑 the other side's version is deleted on GitHub while in conflict → the conflict closes", () => {
+    for (const editedCopy of [false, true]) {
+      it(`copy ${editedCopy ? "EDITED" : "untouched"}: closed in one drain, the copy removed, our file untouched; the next Sync sends it and joins the branch`, async () => {
+        await setup();
+        const branch = await birthConflict();
+        const adv = () => {
+          for (const u of hotUpdates) if (u.lastSyncCommitSha !== undefined) baseCommit = u.lastSyncCommitSha;
+        };
+        adv();
+        const rec0 = (await conflictStore.load()).entries.get(NOTE2)!;
+        const copyRel = buildSiblingFilePath(NOTE2, rec0.siblings[0].timeLabel!, rec0.siblings[0].deviceLabel);
+        if (editedCopy) fs.writeFileSync(path.join(dir, copyRel), "REMOTE\ntwo\nthree\nMY OWN LINE\n");
+
+        world.committedAt += 3_600_000;
+        await world.commitFiles({ [NOTE2]: null }); // the other side withdraws its version
+        world.blobReads.length = 0;
+
+        const warnings: Array<{ m: string; d: unknown }> = [];
+        const d = deps({ logger: { info: () => {}, warn: (m: string, data?: unknown) => warnings.push({ m, d: data }) } } as Partial<DrainDeps>);
+        // The copy is a real file in this harness; production's vaultFiles
+        // is the same vault (and parks the file in the Deleted bin first).
+        const realRemove = d.vaultFiles.remove.bind(d.vaultFiles);
+        d.vaultFiles.remove = async (p: string) => {
+          fs.rmSync(path.join(dir, p), { force: true });
+          return realRemove(p);
+        };
+        const r = await drainOnce(d);
+        adv();
+        expect(r.status).toBe("ok");
+        expect(r.vaultStepErrors).toEqual([]);
+        expect(world.blobReads).not.toContain(DELETED_SHA_HASH); // never "download" a deletion
+        expect((await conflictStore.load()).entries.has(NOTE2)).toBe(false);
+        expect(vaultFiles.removed).toContain(copyRel); // through the ordinary remove → the bin
+        expect(fs.existsSync(path.join(dir, copyRel))).toBe(false);
+        expect(vaultFiles.removed).not.toContain(NOTE2);
+        expect(vaultFiles.files.get(NOTE2)?.content).toBe(LOCAL_B); // our version untouched
+        expect(baselines.has(NOTE2)).toBe(false); // gone from the repo → no baseline
+        expect(r.cancelledConflicts).toEqual([]); // not a "cancelled" notice
+        expect(warnings.some((w) => w.m === "Conflict resolved automatically")).toBe(true);
+
+        // The next Sync: the Commit sees our file with no baseline → a new
+        // file → the drain sends it to main, and with no conflict left
+        // FINALIZE joins the branch and deletes it.
+        await stage({ [NOTE2]: LOCAL_B });
+        const r2 = await drainOnce(deps());
+        adv();
+        expect(r2.status).toBe("ok");
+        expect(dec(world.headFiles().get(NOTE2)!.bytes)).toBe(LOCAL_B);
+        expect(world.branchHeads.has(branch)).toBe(false);
+      });
+    }
+  });
+
   // Owner, 2026-11-17: the fresh conflict branch is rooted at the main
   // head THIS drain already holds; the client is handed it and reads
   // nothing about main on its own.
