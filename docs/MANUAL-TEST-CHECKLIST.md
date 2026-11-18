@@ -176,11 +176,11 @@ Use it, and note which runs you did.
 - [ ] 🖥️📱 **The other device withdraws its version (new 2026-11-18).** Make a conflict on device A
       (copy from B next to your note). On B, DELETE the note and sync; on A, sync once: the copy is gone,
       the Diff Panel no longer lists the conflict, your note is untouched, the log has a WARN
-      *Conflict resolved automatically* (remote-deleted). The copy is in the Deleted bin until the next
-      successful sync. Sync again on A: your note is back on GitHub and the conflict branch is gone.
+      *Conflict resolved automatically* (remote-deleted). The copy's bytes are in the Deleted bin until
+      the next successful sync (the bin's view is not built yet — check the log / §5e). Sync again on A: your note is back on GitHub and the conflict branch is gone.
       Repeat with B RENAMING the note instead: on A you end up with both files — yours under the old
-      name, B's version under the new one. Repeat once with the copy edited on A first (Deleted bin
-      holds the edited text).
+      name, B's version under the new one. Repeat once with the copy edited on A first (the bin's
+      record holds the edited text; checkable only once §5e's view exists).
 - [x] 🖥️ **Multi-device rotation:** run a realistic round-trip across 2+ devices.
 
 ## 5. Diff-editor widget

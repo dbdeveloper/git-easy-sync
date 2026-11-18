@@ -35,7 +35,8 @@ chapter serves four requirements that follow from §0.4:
   is also kept on GitHub, in the device's private conflict branch, together with
   every further version a Commit records while the conflict is open. The exceptions
   are narrow and deliberate (§5.8): a copy removed because the other side deleted the
-  file is kept in the Deleted bin only until the next successful Sync, and an edit
+  file is kept only in the Deleted bin, whose restore view is not built yet, and only
+  until the next successful Sync; and an edit
   typed into a copy while the drain is updating it can be replaced.
 - **The disagreement stays on this device.** `main` keeps the other device's version
   until the person decides; no half-decided state reaches other devices, and the
@@ -252,9 +253,11 @@ conflict, its version is withdrawn, and the conflict closes in the vault phase o
 that drain, whatever the copies contain:
 
 - every copy is removed through the ordinary path for files deleted on GitHub, which
-  first puts it in the plugin's Deleted bin — from there a copy the person wrote
-  into can be restored until the next successful Sync, when the bin forgets
-  everything older. Putting it in the bin is best-effort: if that fails, the log
+  first puts it in the plugin's Deleted bin. The bin keeps the bytes of a copy the
+  person wrote into until the next successful Sync, when it forgets everything
+  older; the view that lists and restores them is not built yet (planned), so for
+  now they can be taken back only by hand from the plugin's store. Putting it in the
+  bin is best-effort: if that fails, the log
   says so and the copy is removed anyway. A copy directly in the settings folder
   (a copy of `<configDir>/.gitignore`) is never removed by a deletion from GitHub
   (chapter 2); it stays as a synthetic copy (§5.7);
@@ -415,8 +418,10 @@ tracked conflict leaves other devices waiting for a decision. One exception: a c
 of a `.gitignore` (tracked, or synthetic in the vault's top folder) that differs from
 its file stops every Commit, and every Sync that starts with one, automatic ones
 included, until the person decides — the rules decide what a Commit records at all
-(chapter 2). A Sync that only sends what is already queued still runs. Until then, the person's
-own rules apply, never the copy's.
+(chapter 2). The one run it does not stop is the automatic drain without a Commit
+(*Sync starts with commit* off: the periodic and the start-up drain), which still
+receives and sends what is queued; whether that should stop too is an open question
+(chapter 2). Until the person decides, their own rules apply, never the copy's.
 
 **Three places remove copy files, and only these:**
 
@@ -618,7 +623,8 @@ choose"). The other side's version was withdrawn, so there is nothing to
 choose between; this device's version wins, as for any file edited here and deleted
 there. An edited copy goes to the Deleted bin like any file removed by a deletion
 from GitHub, and the bin keeps it until the next successful Sync — its short
-retention is by design.
+retention is by design. The bin's restore view is not built yet (planned), which
+the owner knows; the decision does not depend on it.
 
 **Why the re-ask covers files in conflict** (owner, 2026-11-18). A copy whose update
 was skipped once stayed at an old version for good, because the conflict's own
