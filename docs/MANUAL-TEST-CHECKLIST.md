@@ -173,6 +173,14 @@ Use it, and note which runs you did.
       editor of the conflict,
       resolve it outside the editor (delete or rename the copy from a terminal / file manager), switch
       to another tab and back: the editor tab closes without a window and the Diff Panel shows.
+- [ ] 🖥️📱 **The other device withdraws its version (new 2026-11-18).** Make a conflict on device A
+      (copy from B next to your note). On B, DELETE the note and sync; on A, sync once: the copy is gone,
+      the Diff Panel no longer lists the conflict, your note is untouched, the log has a WARN
+      *Conflict resolved automatically* (remote-deleted). The copy is in the Deleted bin until the next
+      successful sync. Sync again on A: your note is back on GitHub and the conflict branch is gone.
+      Repeat with B RENAMING the note instead: on A you end up with both files — yours under the old
+      name, B's version under the new one. Repeat once with the copy edited on A first (Deleted bin
+      holds the edited text).
 - [x] 🖥️ **Multi-device rotation:** run a realistic round-trip across 2+ devices.
 
 ## 5. Diff-editor widget
