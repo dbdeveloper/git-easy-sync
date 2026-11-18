@@ -415,7 +415,11 @@ written into a small list, `.runtime/.recheck-paths` (chapter 1, §1.5.7), and t
 next drain asks GitHub about each one directly. If GitHub has the file, it is
 tracked like any other change; if it does not, the question is simply dropped — a
 file that is absent from the repository has not necessarily been deleted, it may
-never have been sent. A request is removed from the list only when a drain
+never have been sent. A file in conflict is the exception to both halves: it is
+asked about even though the conflict ledger already put it among the tracked files,
+because that entry carries no version from GitHub, and an absent answer counts as a
+deletion, because the ledger proves the file was in the repository (what a deletion
+does to a conflict: chapter 5). A request is removed from the list only when a drain
 completes without skipping that file again. It costs one
 request per skipped file, which is rare; asking once too often is cheaper than
 missing a change.
