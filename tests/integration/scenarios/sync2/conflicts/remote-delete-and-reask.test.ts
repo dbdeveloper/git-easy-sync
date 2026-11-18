@@ -81,21 +81,38 @@ describe.skipIf(!integrationEnabled())(
     };
 
     it(
-      "🔑 the other side deletes the file → the conflict closes; the next sync puts ours on main and joins the branch",
+      "🔑 the other side deletes the file → the conflict closes, the EDITED copy goes to the Deleted bin; the next sync puts ours on main and joins the branch",
       async () => {
         const copy = await intoConflict();
+        // The person had already written into the copy (e.g. a partial
+        // merge saved with ← in the diff-editor).
+        const EDITED = "theirs version\nplus my own line\n";
+        fs.writeFileSync(path.join(client!.vaultPath, copy), EDITED, "utf8");
         await removeRemoteFile(branch, "note.md", "[web] withdraw theirs");
 
         await sync2AllAndAssertNoErrors(client!);
         expect(client!.conflictStore.hasBase("note.md")).toBe(false);
         expect(fs.existsSync(path.join(client!.vaultPath, copy))).toBe(false);
         expect(fs.readFileSync(path.join(client!.vaultPath, "note.md"), "utf8")).toBe("ours version\n");
+        // The copy's bytes are in the bin (owner, 2026-11-18), readable
+        // after the drain's own sweep.
+        const captured = client!.deletedStore.list().find((r) => r.path === copy);
+        expect(captured).toBeDefined();
+        const blob = path.join(
+          client!.vaultPath,
+          ".obsidian/plugins/git-easy-sync/.runtime/sync_store",
+          captured!.sha,
+        );
+        expect(fs.readFileSync(blob, "utf8")).toBe(EDITED);
 
         // In the one-click shape the Commit ran before the drain that
         // closed the conflict, so ours goes out with the next sync.
         await sync2AllAndAssertNoErrors(client!);
         expect(await readRemoteFile(branch, "note.md")).toBe("ours version\n");
         expect(await getBranchHead(conflictBranch!)).toBeNull();
+        // DELIBERATE (owner, 2026-11-18: short retention is by design):
+        // the next successful drain prunes the record.
+        expect(client!.deletedStore.list().find((r) => r.path === copy)).toBeUndefined();
       },
       300_000,
     );

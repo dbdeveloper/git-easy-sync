@@ -2599,8 +2599,10 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       // there", which the engine always settles for the edit (4.6.a),
       // so the conflict closes now, whatever is in the copies. Each copy
       // goes through the ordinary remote-deletion remove, which parks it
-      // in the Deleted bin first: a copy the person wrote into is not
-      // lost. Our file is not touched; with the remote gone the epilogue
+      // in the Deleted bin first: a copy the person wrote into can be
+      // restored from there until the next successful sync (the bin's
+      // retention rule — short by design, owner 2026-11-18). Our file is
+      // not touched; with the remote gone the epilogue
       // drops its baseline, so the next Commit records it as new and the
       // drain sends it back to main, after which FINALIZE joins the
       // branch. Before this rule the fold below took the deletion as

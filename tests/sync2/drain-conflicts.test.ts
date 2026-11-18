@@ -30,6 +30,8 @@ import {
 import { AuthError, NetworkError } from "../../src/errors";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { addRecheckPaths } from "../../src/sync2/recheck-paths";
+import DeletedStore from "../../src/diff2/deleted-store";
+import { makeVaultFileReader } from "../../src/sync2/vault-file-reader";
 import {
   FakeWorld,
   FakeVaultFiles,
@@ -2049,7 +2051,7 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
   // engine always settles for the edit (4.6.a). The conflict closes on
   // its own, whether or not the person touched the copy; the copy goes
   // through the ordinary remote-deletion remove, which parks it in the
-  // Deleted bin first, so nothing in it is lost.
+  // Deleted bin first (kept there until the next successful sync).
   describe("🔑 the other side's version is deleted on GitHub while in conflict → the conflict closes", () => {
     for (const editedCopy of [false, true]) {
       it(`copy ${editedCopy ? "EDITED" : "untouched"}: closed in one drain, the copy removed, our file untouched; the next Sync sends it and joins the branch`, async () => {
@@ -2101,6 +2103,53 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
         expect(world.branchHeads.has(branch)).toBe(false);
       });
     }
+  });
+
+  // Owner, 2026-11-18: "як це на це немає тесту?!" — the copy a closing
+  // conflict removes must really land in the Deleted bin, with the bytes
+  // the person wrote into it. The REAL reader (its remove captures before
+  // removing), the REAL bin and sync store, and the drain's own end-of-run
+  // sweep in between: a record alone proves nothing, the bytes must read
+  // back after the drain. The bin keeps them until the next successful
+  // drain (owner's retention rule, confirmed 2026-11-18: short by design).
+  it("🔑 the copy removed by a closing conflict is in the Deleted bin, its EDITED bytes readable after the drain", async () => {
+    await setup();
+    await birthConflict();
+    for (const u of hotUpdates) if (u.lastSyncCommitSha !== undefined) baseCommit = u.lastSyncCommitSha;
+    const rec0 = (await conflictStore.load()).entries.get(NOTE2)!;
+    const copyRel = buildSiblingFilePath(NOTE2, rec0.siblings[0].timeLabel!, rec0.siblings[0].deviceLabel);
+    const EDITED = "REMOTE\ntwo\nthree\nMY OWN LINE\n";
+    fs.writeFileSync(path.join(dir, copyRel), EDITED);
+    await world.commitFiles({ [NOTE2]: null });
+
+    const bin = new DeletedStore({ vault: vault as never, selfPluginId: PLUGIN_ID, syncStore });
+    await bin.load();
+    const reader = makeVaultFileReader({
+      vault: vault as never,
+      computeSha: calculateGitBlobSHA,
+      selfPluginId: PLUGIN_ID,
+      trashHooks: { captureForDelete: async (p: string) => { await bin.captureForDelete(p); } },
+    });
+    const d = deps({ deletedBinReferencedShas: () => bin.referencedShas() } as Partial<DrainDeps>);
+    // The note lives in the fake; the copy is a real file — route every
+    // remove through the real reader as production does, keeping the
+    // fake's bookkeeping.
+    const fakeRemove = d.vaultFiles.remove.bind(d.vaultFiles);
+    d.vaultFiles.remove = async (p: string) => {
+      const real = await reader.remove(p);
+      const fake = await fakeRemove(p);
+      return real || fake;
+    };
+
+    const r = await drainOnce(d);
+    expect(r.status).toBe("ok");
+    expect(fs.existsSync(path.join(dir, copyRel))).toBe(false);
+    const record = bin.list().find((x) => x.path === copyRel);
+    expect(record).toBeDefined();
+    expect(record!.sha).toBe(await sha(EDITED));
+    const bytes = await syncStore.getBlobFromSyncStore(record!.sha, new Set());
+    expect(bytes).not.toBeNull();
+    expect(dec(bytes!)).toBe(EDITED);
   });
 
   // Owner, 2026-11-18 ("це робимо, бо це важливо"): a path a drain had
