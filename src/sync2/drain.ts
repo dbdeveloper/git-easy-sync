@@ -2616,10 +2616,18 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         tracked.remote.mode === DELETED ||
         tracked.remote.sha === DELETED_SHA_HASH
       ) {
+        // `remove` may refuse a path (a protected one) or find it gone;
+        // the log says what really left the vault. A refused copy stays
+        // as a synthetic one, which the person can still resolve.
+        let copiesRemoved = 0;
         for (const s of current.siblings) {
-          await deps.vaultFiles.remove(
-            buildSiblingFilePath(path, s.timeLabel ?? 0, s.deviceLabel),
-          );
+          if (
+            await deps.vaultFiles.remove(
+              buildSiblingFilePath(path, s.timeLabel ?? 0, s.deviceLabel),
+            )
+          ) {
+            copiesRemoved += 1;
+          }
         }
         conflicts!.entries.delete(path);
         tracked.isManualConflict = false;
@@ -2630,7 +2638,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         deps.logger?.warn("Conflict resolved automatically", {
           path,
           how: "remote-deleted",
-          copiesRemoved: current.siblings.length,
+          copiesRemoved,
         });
         conflictVerdicts.push({ path, site: "vault-step" });
         continue;

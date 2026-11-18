@@ -2090,7 +2090,8 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
         expect(vaultFiles.files.get(NOTE2)?.content).toBe(LOCAL_B); // our version untouched
         expect(baselines.has(NOTE2)).toBe(false); // gone from the repo → no baseline
         expect(r.cancelledConflicts).toEqual([]); // not a "cancelled" notice
-        expect(warnings.some((w) => w.m === "Conflict resolved automatically")).toBe(true);
+        const closed = warnings.find((w) => w.m === "Conflict resolved automatically");
+        expect(closed?.d).toMatchObject({ path: NOTE2, how: "remote-deleted", copiesRemoved: 1 });
 
         // The next Sync: the Commit sees our file with no baseline → a new
         // file → the drain sends it to main, and with no conflict left
