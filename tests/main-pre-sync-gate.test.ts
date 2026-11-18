@@ -538,6 +538,59 @@ describe("the tracked-conflict reminder is for sending, not for Commit", () => {
     expect((p.sync2Manager as { commitOnly: ReturnType<typeof vi.fn> }).commitOnly).not.toHaveBeenCalled();
   });
 
+  // Owner, 2026-11-18: the automatic drain without a Commit ("Sync starts
+  // with commit" off — the periodic and start-up drain) was the ONE run the
+  // .gitignore gate did not front, so whether a device received changes
+  // during a .gitignore dispute depended on that setting. It is gated now,
+  // like the automatic Sync with a Commit: quietly, never a window.
+  describe("🔑 the automatic drain without a Commit is fronted by the .gitignore gate", () => {
+    const background = (plugin: GateHandle) => {
+      const p = withEntryPoints(plugin) as ReturnType<typeof withEntryPoints> & { backgroundDrain(): Promise<void> };
+      return { p, resumeQueue: (p.sync2Manager as { resumeQueue: ReturnType<typeof vi.fn> }).resumeQueue };
+    };
+
+    it("a .gitignore in dispute → skipped quietly: no drain, no window", async () => {
+      writeFile(fx.root, ".gitignore", ".*\n");
+      writeFile(fx.root, ".gitignore.conflict-from-Old gitignore files-2026-09-28T10-00-00Z", "proposed\n");
+      const { plugin } = makeGate(fx.vault, fx.store);
+      const { p, resumeQueue } = background(plugin);
+      await p.backgroundDrain();
+      expect(resumeQueue).not.toHaveBeenCalled();
+      expect(giModal.constructed).toBe(0);
+      expect(modal.constructed).toBe(0);
+    });
+
+    it("the one-time analysis not finished → skipped, the analysis is started", async () => {
+      migration.done = false;
+      try {
+        const { plugin } = makeGate(fx.vault, fx.store);
+        let started = 0;
+        Object.assign(plugin, {
+          migrationDeps: () => ({}),
+          startMigrationAnalysis: () => {
+            started++;
+            return new Promise(() => {});
+          },
+        });
+        const { p, resumeQueue } = background(plugin);
+        await p.backgroundDrain();
+        expect(resumeQueue).not.toHaveBeenCalled();
+        expect(started).toBe(1);
+      } finally {
+        migration.done = true;
+      }
+    });
+
+    it("an open TRACKED conflict does not stop it (the reminder is for a person), and a clean vault runs", async () => {
+      await tracked();
+      const { plugin } = makeGate(fx.vault, fx.store);
+      const { p, resumeQueue } = background(plugin);
+      await p.backgroundDrain();
+      expect(resumeQueue).toHaveBeenCalledTimes(1);
+      expect(modal.constructed).toBe(0);
+    });
+  });
+
   it("🔑 'Pull … push stored commits' (a drain) asks first, and [Cancel] stops it", async () => {
     await tracked();
     const { plugin } = makeGate(fx.vault, fx.store);

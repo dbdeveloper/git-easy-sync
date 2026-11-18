@@ -2141,6 +2141,13 @@ export default class GitHubSyncPlugin extends Plugin {
     // §35 — automatic path: a latched token short-circuits silently (a brief
     // "Sync skipped" Notice, never the modal).
     if (this.gateOnTokenExpired("auto")) return;
+    // The .gitignore gate, quietly (owner, 2026-11-18): this was the one run
+    // it did not front, so whether a device received changes during a
+    // .gitignore dispute — or before the one-time analysis finished —
+    // depended on "Sync starts with commit". Now it stops here exactly as
+    // the automatic Sync with a Commit does. NOT the tracked-conflict
+    // reminder: that one lets an automatic run through anyway.
+    if (!(await this.gitignoreGate("auto"))) return;
     try {
       await this.sync2Manager.resumeQueue();
       // §35: drain-only path — never CLEAR here (an empty queue makes no authed
