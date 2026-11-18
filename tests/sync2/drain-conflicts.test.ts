@@ -2153,6 +2153,94 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     expect(dec(bytes!)).toBe(EDITED);
   });
 
+  // Owner, 2026-11-19 (option b'): after Reset, a repository/branch change or
+  // the full resend, the ledger, baselines, anchor and branch name are gone
+  // but the vault — with a copy the person may have written into — stays.
+  // The first drain then makes the same conflict again, for the same version
+  // from GitHub, so the new copy's name is the old copy's name. It used to
+  // OVERWRITE the old file (the person's edit gone, not even in the bin).
+  // Same name with a real commit date = same version, so the file on disk
+  // already IS that version's copy, plus the person's edit: keep it as the
+  // copy. The state is then the one before the reset.
+  describe("🔑 a leftover copy under the new copy's name is kept, not overwritten", () => {
+    const EDITED = "REMOTE\ntwo\nthree\nMY OWN LINE\n";
+    const reset = async (): Promise<void> => {
+      const st = await conflictStore.load();
+      st.entries.clear();
+      await conflictStore.save(st);
+      baselines.clear();
+      baseCommit = null;
+      hotConflictBranch = null;
+      hotUpdates = [];
+      await journal.clear();
+    };
+    const intoConflictThenReset = async (edited: string): Promise<string> => {
+      await setup();
+      await birthConflict();
+      const rec0 = (await conflictStore.load()).entries.get(NOTE2)!;
+      const copyRel = buildSiblingFilePath(NOTE2, rec0.siblings[0].timeLabel!, rec0.siblings[0].deviceLabel);
+      fs.writeFileSync(path.join(dir, copyRel), edited);
+      await reset();
+      return copyRel;
+    };
+    const adv = () => {
+      for (const u of hotUpdates) if (u.lastSyncCommitSha !== undefined) baseCommit = u.lastSyncCommitSha;
+    };
+
+    for (const viaBatch of [true, false]) {
+      it(`the first drain after a reset keeps the EDITED copy (${viaBatch ? "the file in a batch" : "born in the vault phase"}); the record measures the file, its origin is the version from GitHub`, async () => {
+        const copyRel = await intoConflictThenReset(EDITED);
+        if (viaBatch) await stage({ [NOTE2]: LOCAL_B });
+        const warnings: string[] = [];
+        const r = await drainOnce(deps({ logger: { info: () => {}, warn: (m: string) => warnings.push(m) } } as Partial<DrainDeps>));
+        expect(r.status).toBe("ok");
+        expect(fs.readFileSync(path.join(dir, copyRel), "utf8")).toBe(EDITED); // not overwritten
+        const rec = (await conflictStore.load()).entries.get(NOTE2)!;
+        expect(rec.siblings).toHaveLength(1);
+        expect(buildSiblingFilePath(NOTE2, rec.siblings[0].timeLabel!, rec.siblings[0].deviceLabel)).toBe(copyRel);
+        expect(rec.siblings[0].originSha).toBe(await sha(REMOTE_B)); // made from that version
+        expect(rec.siblings[0].sha).toBe(await sha(EDITED)); // measured on disk, not the remote's sha
+        expect(warnings.some((w) => w.includes("already had this conflict copy's name"))).toBe(true);
+      });
+    }
+
+    it("…and the state is the one before the reset: a later change on the other side is merged INTO the kept copy, the edit survives", async () => {
+      const copyRel = await intoConflictThenReset(EDITED);
+      await stage({ [NOTE2]: LOCAL_B });
+      expect((await drainOnce(deps())).status).toBe("ok");
+      adv();
+      world.committedAt += 3_600_000;
+      await world.commitFiles({ [NOTE2]: "REMOTE\nTWO-C\nthree\n" }); // another line
+      expect((await drainOnce(deps())).status).toBe("ok");
+      const rec = (await conflictStore.load()).entries.get(NOTE2)!;
+      const now = buildSiblingFilePath(NOTE2, rec.siblings[0].timeLabel!, rec.siblings[0].deviceLabel);
+      expect(rec.siblings).toHaveLength(1);
+      expect(now).not.toBe(copyRel); // replaced under the new version's name
+      expect(fs.readFileSync(path.join(dir, now), "utf8")).toBe("REMOTE\nTWO-C\nthree\nMY OWN LINE\n");
+    });
+
+    it("a leftover copy with the SAME content: kept, nothing to report", async () => {
+      const copyRel = await intoConflictThenReset(REMOTE_B);
+      const warnings: string[] = [];
+      await drainOnce(deps({ logger: { info: () => {}, warn: (m: string) => warnings.push(m) } } as Partial<DrainDeps>));
+      expect(fs.readFileSync(path.join(dir, copyRel), "utf8")).toBe(REMOTE_B);
+      expect(warnings.some((w) => w.includes("already had this conflict copy's name"))).toBe(false);
+    });
+
+    it("no real commit date in the name (1970) → the name proves nothing: written as before", async () => {
+      await setup();
+      world.committedAt = 0;
+      await birthConflict();
+      const rec0 = (await conflictStore.load()).entries.get(NOTE2)!;
+      const copyRel = buildSiblingFilePath(NOTE2, rec0.siblings[0].timeLabel!, rec0.siblings[0].deviceLabel);
+      expect(copyRel).toContain("1970-01-01");
+      fs.writeFileSync(path.join(dir, copyRel), EDITED);
+      await reset();
+      await drainOnce(deps());
+      expect(fs.readFileSync(path.join(dir, copyRel), "utf8")).toBe(REMOTE_B);
+    });
+  });
+
   // Owner, 2026-11-18 ("це робимо, бо це важливо"): a path a drain had
   // to skip goes to `.recheck-paths`, and the next drain asks GitHub
   // about it directly — the delta has moved past it. For a path IN

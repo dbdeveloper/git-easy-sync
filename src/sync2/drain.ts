@@ -85,6 +85,7 @@ import {
   buildSiblingFilePath,
   readSiblingFileFromVault,
   saveConflictSiblingFile,
+  type CopyWriteOutcome,
 } from "./conflict-siblings";
 import { NetworkError, AuthError, ValidationError, BaseFileNotInRepoError, BlobTooLargeError, CancelledError, RateLimitError, RemoteFileNotInRepoError, LocalFileNotFoundError } from "../errors";
 import NetworkBoundary from "./network-boundary";
@@ -2517,6 +2518,20 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   // stat and closest to where the size is used (owner, 2026-08-31).
   // Discovery's compare path leaves size null, and a null size later
   // trips _diff3's rule-6 assert / weakens the baseline (C.20 class).
+  // A conflict's FIRST copy found a file already under its name (owner,
+  // 2026-11-19): after Reset, a repository/branch change or the full
+  // resend, the same conflict comes back for the same version, and the old
+  // copy — perhaps written into by the person — is kept as the copy instead
+  // of being overwritten (saveConflictSiblingFile, keepExisting). The
+  // record still carries the received version as the copy's origin; the
+  // closing processConflicts pass measures the file as it is on disk.
+  const noteKeptCopy = (path: string, outcome: CopyWriteOutcome): void => {
+    if (outcome !== "kept-different") return;
+    deps.logger?.warn("A file already had this conflict copy's name — kept it as the copy (it may hold your earlier edits)", {
+      path,
+    });
+  };
+
   const ensureRemoteBlob = async (
     tracked: TrackedFile,
   ): Promise<{ abort: DrainResult | null; found: boolean }> => {
@@ -2682,12 +2697,12 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           await noteRecheck(path);
           continue;
         }
-        await saveConflictSiblingFile(deps.vault, {
+        noteKeptCopy(path, await saveConflictSiblingFile(deps.vault, {
           path,
           timeLabel: tracked.remote.mtime ?? 0, // remote commit date (§VII.5)
           deviceLabel: tracked.remote.deviceLabel,
           blob: tracked.remote.blob,
-        }, deps.conflictStore);
+        }, deps.conflictStore, { keepExisting: true }));
         conflicts!.entries.set(path, {
           conflictBase: current.conflictBase,
           siblings: [siblingInfoFrom(tracked.remote)],
@@ -3101,12 +3116,12 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         tracked.remote.mtime =
           info.result?.committedAtMs ?? tracked.remote.mtime;
       }
-      await saveConflictSiblingFile(deps.vault, {
+      noteKeptCopy(path, await saveConflictSiblingFile(deps.vault, {
         path,
         timeLabel: tracked.remote.mtime ?? 0,
         deviceLabel: tracked.remote.deviceLabel,
         blob: tracked.remote.blob,
-      }, deps.conflictStore);
+      }, deps.conflictStore, { keepExisting: true }));
       conflicts!.entries.set(path, {
         conflictBase: siblingInfoFrom(tracked.remote),
         siblings: [siblingInfoFrom(tracked.remote)],

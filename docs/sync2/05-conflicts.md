@@ -484,7 +484,13 @@ ledger on purpose, and the copies stay as synthetic. Unlike a lost ledger, they 
 clear the baselines and the branch name, so the next drain starts as on a new device:
 every file outside the settings folder that differs from the repository becomes a new
 conflict with a new tracked copy (in the settings folder the rules of §4.3 decide
-without conflicts), and the old branch is left on GitHub (§5.3).
+without conflicts), and the old branch is left on GitHub (§5.3). A conflict that was open
+before comes back for the same version from GitHub, so its new copy has the name of
+the copy still in the vault — perhaps one the person wrote into. That file is kept as
+the copy, not overwritten: a name with a real commit date names that very version,
+so the file already is its copy, with the person's edits. The state is then the one
+before the reset (owner decision, 2026-11-19). A name without a known commit date
+(1970) proves nothing, and that copy is written as usual.
 
 **The first Sync of a vault that existed before.** With no baselines, every file
 outside the settings folder that differs between the vault and the repository is a

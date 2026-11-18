@@ -206,11 +206,26 @@ export function isConflictPair(basePath: string, copyPath: string): boolean {
 // synthetic-copy cleanup may run alongside the drain, and a copy the ledger
 // does not know yet looks synthetic to it. Required, so no write site can
 // forget it.
+//
+// `keepExisting` (owner, 2026-11-19 — the FIRST copy of a conflict only):
+// after Reset, a repository/branch change or the full resend, the drain
+// makes the same conflict again for the same version from GitHub, so the
+// new copy's name is the name of a copy still in the vault — possibly one
+// the person wrote into. A name with a real commit date says "this very
+// version", so that file already IS the copy, plus the person's edit: it
+// is kept, not overwritten. A 1970 name (no commit date known) proves
+// nothing and is written as before. The check comes AFTER the
+// announcement, so the synthetic clean-up cannot take the file between
+// the decision and the ledger save. Returns what happened, so the caller
+// can log a kept file that differs.
+export type CopyWriteOutcome = "written" | "kept-same" | "kept-different";
+
 export async function saveConflictSiblingFile(
   vault: Vault,
   fileInfo: SiblingFileInfo,
   ledger: { announceCopy(copyPath: string): Promise<void> },
-): Promise<void> {
+  opts: { keepExisting?: boolean } = {},
+): Promise<CopyWriteOutcome> {
   if (fileInfo.blob == null) {
     throw new Error(
       `saveConflictSiblingFile: no blob for ${fileInfo.path}`,
@@ -222,10 +237,27 @@ export async function saveConflictSiblingFile(
     fileInfo.deviceLabel,
   );
   await ledger.announceCopy(normalizePath(siblingPath));
+  if (opts.keepExisting && fileInfo.timeLabel !== 0) {
+    const existing = await readSiblingFileFromVault(vault, fileInfo);
+    if (existing !== null) {
+      // The managed .gitignore's version lines follow the copy that stays.
+      await alignVersionLinesWithCopy(vault, normalizePath(fileInfo.path), existing);
+      return sameBytes(existing, fileInfo.blob) ? "kept-same" : "kept-different";
+    }
+  }
   // AtomicWrite — the same crash protocol as every vault write
   // (§II.11 relies on it for the STEP3 replace transaction).
   await atomicWriteFile(vault, normalizePath(siblingPath), fileInfo.blob);
   await alignVersionLinesWithCopy(vault, normalizePath(fileInfo.path), fileInfo.blob);
+  return "written";
+}
+
+function sameBytes(a: ArrayBuffer, b: ArrayBuffer): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  const x = new Uint8Array(a);
+  const y = new Uint8Array(b);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  return true;
 }
 
 // A conflict on a managed .gitignore is about RULES; our version lines are

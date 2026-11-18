@@ -396,6 +396,31 @@ describe("saveConflictSiblingFile — version lines of a managed .gitignore", ()
     expect(fs.readFileSync(path.join(dir, p), "utf8")).toBe(at("2.0.6-beta", "*.mine"));
   });
 
+  // Owner, 2026-11-19: a first copy that finds a leftover file under its
+  // name keeps it (keepExisting). The local file's version lines then follow
+  // the copy that STAYS, not the bytes that were not written.
+  it("keepExisting: a leftover copy is kept, and the local .gitignore takes ITS version lines", async () => {
+    const p = ".gitignore";
+    fs.writeFileSync(path.join(dir, p), at("2.0.5-beta", "*.mine"));
+    const leftover = at("2.0.6-beta", "*.theirs-edited");
+    const info = { path: p, timeLabel: TS, deviceLabel: "x", blob: enc(at("2.0.7-beta", "*.theirs")) };
+    fs.writeFileSync(path.join(dir, buildSiblingFilePath(p, TS, "x")), leftover);
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: true })).toBe("kept-different");
+    expect(dec((await readSiblingFileFromVault(vault as never, info))!)).toBe(leftover);
+    expect(fs.readFileSync(path.join(dir, p), "utf8")).toBe(at("2.0.6-beta", "*.mine"));
+  });
+
+  it("keepExisting: no leftover → written; the same bytes → kept-same; without the option → overwritten", async () => {
+    const p = "Notes/n.md";
+    fs.mkdirSync(path.join(dir, "Notes"), { recursive: true });
+    const info = { path: p, timeLabel: TS, deviceLabel: "x", blob: enc("theirs\n") };
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: true })).toBe("written");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: true })).toBe("kept-same");
+    fs.writeFileSync(path.join(dir, buildSiblingFilePath(p, TS, "x")), "edited\n");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER)).toBe("written");
+    expect(dec((await readSiblingFileFromVault(vault as never, info))!)).toBe("theirs\n");
+  });
+
   it("an ordinary file, or a plugin's own .gitignore, is left alone", async () => {
     for (const p of ["Notes/x.md", ".obsidian/plugins/cmdr/.gitignore"]) {
       fs.mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
