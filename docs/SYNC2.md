@@ -129,10 +129,11 @@ already know:
 | Edits the two files until they are identical, or edits the note and then deletes the copy | "Here is the combined version." |
 
 No button has to be pressed and no dialog answered. The engine notices the result
-on the next sync and acts on it. One conflict ends without the person: if the other device deletes
-the file on GitHub, its version is withdrawn and nothing is left to choose, so the
-person's version wins and the copy is moved to the plugin's Deleted bin (chapter 5). When the person has made the two files identical,
-the copy has nothing left to say, and the next sync removes it. A conflict copy is never synchronized itself: it is
+on the next sync and acts on it. When the person has made the two files identical,
+the copy has nothing left to say, and the next sync removes it. One conflict ends
+without the person: if the other device deletes the file on GitHub, its version is
+withdrawn and nothing is left to choose, so the person's version wins and the copy
+is moved to the plugin's Deleted bin (chapter 5). A conflict copy is never synchronized itself: it is
 this device's unfinished business, and sending it to other devices would spread
 the disagreement instead of a decision.
 
@@ -322,7 +323,7 @@ two terms in the table above that this overview does not use — *blob SHA* and
 | 2 | [Scope: What Is Synchronized](./sync2/02-scope.md) | Which files sync, `.gitignore`, Obsidian's settings folder | not yet written |
 | 3 | [The Commit Pass](./sync2/03-commit-pass.md) | How changes are found and recorded quickly | not yet written |
 | 4 | [The Drain](./sync2/04-drain.md) | Receiving, merging and sending | written, owner review |
-| 5 | [Conflicts](./sync2/05-conflicts.md) | Conflict copies, the conflict branch, resolution | not yet written |
+| 5 | [Conflicts](./sync2/05-conflicts.md) | Conflict copies, the conflict branch, resolution | written, owner review |
 | 6 | [Crash Safety and Recovery](./sync2/06-crash-safety.md) | Why an interruption at any point is harmless | not yet written |
 | 7 | [Plugins and Obsidian Versions](./sync2/07-plugins.md) | Syncing plugins between devices with different Obsidian versions | not yet written |
 | 8 | [Platform Contracts and Performance](./sync2/08-platform-performance.md) | Mobile constraints, threads, limits, scale | not yet written |
