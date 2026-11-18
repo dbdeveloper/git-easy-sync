@@ -267,13 +267,13 @@ export async function findAllConflicts(
 }
 
 // The pre-sync conflict gate's summary (main.ts confirmPendingConflictsBeforeSync).
-// SOURCED FROM findAllConflicts — the live vault siblings — NOT the raw ConflictStore
-// records. A conflict the user already resolved in diff2 (sibling deleted, base rewritten
-// to the merge) keeps its ConflictStore record until the NEXT drain's evaluateConflictState
-// drops it (Phase A: !siblingExists → accept-ours); reading the raw records in the gate
-// re-surfaced that already-resolved conflict in the "you still have conflicts" modal even
-// though the diff-panel no longer showed it. Going through findAllConflicts makes the gate
-// list EXACTLY what the panel / badge / status bar list.
+// SOURCED FROM the ledger's tracked entries filtered by keepLiveEntries (the conflict
+// model: in force while a copy differs on disk) — NOT the raw records. A conflict the user
+// already resolved in diff2 (copy deleted, base rewritten to the merge) keeps its record
+// until the NEXT drain prunes it; reading the raw records in the gate re-surfaced that
+// already-resolved conflict in the "you still have conflicts" modal even though the
+// diff-panel no longer showed it. Filtering by the model makes the gate agree with the
+// panel / badge / status bar.
 //
 // TODO §24 — the gate/modal is about TRACKED conflicts ONLY. Only a tracked conflict (a
 // real git conflict registered in ConflictStore) is invisible on other devices until

@@ -3,16 +3,16 @@
 // primitive; consumed by process_conflicts()/STEP1-3 in Phases 4-5.
 //
 // The on-disk NAME FORMAT is an invariant that predates this module
-// (PSEUDO-MERGE-MODE.md §4.3, produced today by conflict-store v1's
-// buildSiblingPath and pinned by the root-gitignore invariant block
-// and the diff2 strip-conflict-suffix parser):
+// (PSEUDO-MERGE-MODE.md §4.3; first produced by the conflict store
+// that died at THE SWITCH, and pinned by the root-gitignore invariant
+// block and parseSiblingFilename below):
 //
 //   <dir>/<stem>.conflict-from-<label>-<YYYY-MM-DDTHH-MM-SSZ><ext>
 //
 // buildSiblingFilePath is the SINGLE source of truth for that name —
 // write (saveConflictSiblingFile), read (readSiblingFileFromVault)
 // and scan (findConflictSiblingFilesInVault) all derive it from the
-// same (path, mtime, deviceLabel) triple, so the engine never stores
+// same (path, timeLabel, deviceLabel) triple, so the engine never stores
 // the sibling's disk name as a separate field.
 //
 // FileInfo semantics (§III): `.path` is ALWAYS the BASE file's path
@@ -49,12 +49,10 @@ export const UNKNOWN_DEVICE_LABEL = "unknown";
 // rejection: an input that equals it gets the suffix below.
 export const MIGRATION_DEVICE_LABEL = "Old gitignore files";
 
-// U+2047 DOUBLE QUESTION MARK — one char, not "??", because
-// buildSiblingFilePath does NOT run the label through sanitizeFilename
-// (it only maps parens), so a raw `?` would land in a filename where
-// FORBIDDEN_REGEX lists it as Windows FAT/NTFS-invalid. A Unicode
-// stand-in is the same trick sanitizeFilename itself uses (`?` → `？`);
-// this is the glyph the status bar already carries for "unresolved".
+// U+2047 DOUBLE QUESTION MARK — one char, not "??". A raw `?` is
+// Windows FAT/NTFS-invalid (FORBIDDEN_REGEX), and buildSiblingFilePath's
+// sanitizeFilename would turn each into a full-width `？`; this single
+// stand-in is the glyph the status bar already carries for "unresolved".
 const RESERVED_LABEL_AMENDMENT = " (What⁇)";
 
 // Keep a user-entered device label clear of the reserved one. Exact

@@ -438,7 +438,10 @@ export interface Layer2Correction {
 
 export interface ConflictVerdict {
   path: string;
-  // Where the conflict was detected — the three §III birth sites.
+  // Where the drain made a conflict decision: a birth in the batch
+  // (step1), an edit of a file already in conflict (step2-existing), or
+  // the Vault-step (a birth there, a copy folded / appended, a conflict
+  // closed by a remote deletion).
   site: "step1" | "step2-existing" | "vault-step";
 }
 
@@ -1222,7 +1225,8 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   let state: DrainState = emptyDrainState();
   let headHash: string | null = null;
   let conflictHeadHash: string | null = null;
-  // Has ensureConflictBranch() run for the CURRENT batch attempt?
+  // Has ensureConflictBranch() run since the restart block last ran (the
+  // drain start, or a 422 restart)? Reset there, not per batch.
   // `conflictHeadHash === null` cannot answer that — null is also the
   // legitimate "branch doesn't exist yet", and the two mean opposite
   // things to shouldPushToConflictBranch (§II.7.1).

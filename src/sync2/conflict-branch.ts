@@ -17,9 +17,10 @@
 //
 // The msec suffix guards against cross-device sub-second collisions
 // (two devices, both with the default `"Obsidian"` label, hitting
-// drain at the same second). On the 422 "Reference already exists"
-// edge, callers re-generate with a freshly-clocked now() — the
-// chance of a second collision is vanishingly small.
+// drain at the same second). The drain mints a name only when it holds
+// none (ensureConflictBranch) and keeps it until FINALIZE clears it; on
+// a 422 "Reference already exists" the push loop keeps the SAME name and
+// re-reads the branch head (up to three attempts), it never re-mints.
 
 import manifest from "../../manifest.json";
 

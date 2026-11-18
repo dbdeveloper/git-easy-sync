@@ -106,8 +106,8 @@ export async function isSyncable(
   // per-device markers — they sit visibly in the vault for the user
   // to reconcile, but pushing them to GitHub via main would
   // propagate one device's pending-conflict state to others. The
-  // user's "ours" copy DOES land on the conflict branch via the
-  // split-push (sync2-manager.pushConflictPathsToBranch).
+  // user's "ours" copy DOES land on the conflict branch, pushed there by
+  // the drain (STEP1 / STEP2 in drain.ts).
   if (CONFLICT_SIBLING_PATTERN.test(path)) return false;
   // D6 (DOT-FILES §3.2 step 4): a `.gitignore` is syncable only where it
   // is HONOURED. `gi` consults exactly three locations — root,
@@ -277,11 +277,12 @@ export interface ChangeDetectorDeps {
   // iff it differs from THIS (or the last queued commit) — NOT from main
   // (snapshot.remoteSha), which only tells us it's a tracked conflict. So
   // an unchanged base never re-commits, and an edited one commits once
-  // (routed to the branch). Same source as the split-push router's
-  // `hasPending`, so the two can't diverge. Wired from ConflictStore.
+  // (routed to the branch by the drain). Wired from
+  // ConflictAnalyzer.conflictBaseShaFor (main.ts).
   // The conflicted base's "unchanged?" reference: its CONFLICT BRANCH
   // version, but ONLY while the conflict is still in force (owner,
-  // 2026-10-11 — conflict-live.ts). undefined = compare with the baseline.
+  // 2026-10-11 — the conflict model, conflict-model.ts, held by
+  // ConflictAnalyzer). undefined = compare with the baseline.
   conflictBaseSha?: (path: string) => string | null | undefined | Promise<string | null | undefined>;
   // Called when a walk target could not be fully enumerated. Optional
   // because it is diagnostics — the BELT that protects the data does
@@ -872,7 +873,7 @@ export default class ChangeDetector {
     // the base differs from main by nature, so comparing against it
     // re-committed the unchanged base to the branch on EVERY sync. An
     // edited base differs from its branch value → committed once (then
-    // pushConflictPathsToBranch advances branchBaseSha).
+    // the drain's conflict-branch push makes it the entry's conflictBase).
     const conflictRef = this.conflictBaseSha
       ? await this.conflictBaseSha(file.path)
       : undefined;

@@ -9,9 +9,8 @@
 //     conflicts: { "<base path>": { conflictBase, siblings: [...] } }
 //   }
 //
-// This is NOT the old conflict-store.ts (773 lines, ConflictRecord
-// shape) — that one keeps serving the live engine until the Phase 5.5
-// cutover, when src/diff2/ ports here and v1 dies with the old drain.
+// It replaced the old conflict-store.ts (ConflictRecord shape), which
+// died with the old drain at THE SWITCH (2026-08-31).
 //
 // Semantics carried by the shape (§III process_conflicts contract):
 // - `conflictBase` is the conflict-branch half — recoverable only

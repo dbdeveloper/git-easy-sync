@@ -776,13 +776,11 @@ export default class GitHubSyncPlugin extends Plugin {
         // …and a sync that ended without a network before the restart.
         void this.refreshNetworkErrorUI();
 
-        // #7 — the conflict count comes from findAllConflicts (vault.getFiles), whose
-        // file index is only reliably populated at LAYOUT-READY. The initSync2 flush ran
-        // earlier (plugin onload), so on a cold restart it counted 0 → the ribbon badge /
-        // status bar / tooltip showed no conflicts until the next vault event. Recompute
-        // now that getFiles() is ready AND the UI surfaces exist, so persisted conflicts
-        // paint on first layout. (Before #7 the count came from the ConflictStore, which
-        // IS loaded by initSync2 — hence the regression.)
+        // Recompute now that the UI surfaces exist, so persisted conflicts paint on
+        // first layout (ribbon badge / status bar / tooltip). The count comes from the
+        // conflict model (the ledger plus the copies on disk, ConflictAnalyzer); it once
+        // came from findAllConflicts, whose vault index is only ready at layout-ready,
+        // which is why this recompute lives here.
         this.conflictAnalyzer?.invalidate();
         void this.conflictAnalyzer?.refresh();
 
@@ -1733,11 +1731,11 @@ export default class GitHubSyncPlugin extends Plugin {
     });
     conflictWatcher.start();
     this.conflictWatcher = conflictWatcher;
-    // UI reconcile site 1 of 3 (§III "ЗАУВАЖЕННЯ"): onload aligns
-    // conflicts.json with whatever happened while the plugin was off
-    // (siblings deleted/added externally). Fire-and-forget — the
-    // counter repaints when it lands; the drain re-reconciles at its
-    // own start regardless.
+    // UI point 1 of 3, READ-ONLY (owner, 2026-10-11): onload refreshes what
+    // the user sees after whatever happened while the plugin was off — the
+    // counter re-reads the disk, editor tabs whose copy is gone close. It
+    // never writes conflicts.json; the drain reconciles at its own start.
+    // Fire-and-forget — the counter repaints when it lands.
     void this.reconcileConflictsV2();
 
     this.sync2Manager = new Sync2Manager({
@@ -2905,13 +2903,12 @@ export default class GitHubSyncPlugin extends Plugin {
   // The tracked-conflict reminder before a user-started drain.
   private async confirmTrackedConflicts(origin: "user" | "auto"): Promise<boolean> {
     if (!this.conflictStoreV2) return true;
-    // Source of truth = pendingConflictSummary → findAllConflicts (live vault siblings) —
-    // the SAME source the diff-panel, badge, status bar and menu use — NOT the raw
-    // ConflictStore records. A conflict the user already resolved (sibling deleted + base
-    // rewritten to the merge) lingers as a record until the NEXT drain's
-    // evaluateConflictState drops it (Phase A: !siblingExists → accept-ours). Reading the
-    // raw records here re-surfaced that already-resolved conflict in the gate even though
-    // the panel no longer listed it. Read-only: record cleanup stays the drain's job.
+    // Source of truth = pendingConflictSummary: the ledger's tracked entries, kept only
+    // while still in force (keepLiveEntries — the conflict model) — NOT the raw records.
+    // A conflict the user already resolved (copy deleted, or made equal to the base)
+    // lingers as a record until the NEXT drain prunes it; reading the raw records here
+    // re-surfaced it in the gate although the panel no longer listed it. Read-only:
+    // record cleanup stays the drain's job.
     // §24 — summary is TRACKED-only: null means no tracked conflicts (none, or only
     // synthetic leftovers) → let the sync proceed silently, no modal over local-only echoes.
     const summary = await pendingConflictSummary(

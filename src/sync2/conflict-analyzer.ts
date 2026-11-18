@@ -110,8 +110,8 @@ export class ConflictAnalyzer {
     return this.cachedValue;
   }
 
-  // Subscribe to count changes. Callback fires after each recompute
-  // IF and only if the new value differs from the previous cache.
+  // Subscribe to changes. The callback fires after a recompute when the
+  // count OR the picture (a copy's state) changed — see runIfDirty.
   // Returns an unsubscribe function.
   subscribe(callback: ModelChangeCallback): () => void {
     this.subscribers.add(callback);

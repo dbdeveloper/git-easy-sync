@@ -244,10 +244,11 @@ export interface Sync2ManagerDeps {
     pluginsUpdated: number;
     pluginsRemoved: number;
     // TRACKED conflicts only, counted in PATHS — the unit the user's
-    // wording means ("files in conflict"). Synthetic siblings are a
-    // diff2 concern and never a drain one (§III). ⚠️ Deliberately a
-    // different unit from the status-bar badge, which counts sibling
-    // FILES: one path with two siblings is 1 here and 2 there.
+    // wording means ("files in conflict"), the same unit as the badge.
+    // Synthetic siblings are a diff2 concern and never a drain one
+    // (§III). The source differs: this counts the ledger's entries, the
+    // badge (ConflictAnalyzer) only those with a live copy on disk, so a
+    // copy resolved by hand counts here until the drain prunes it.
     conflicts: number;
     // False when the operation ended by throwing OR was cancelled —
     // the summary notice must not claim success over either.
@@ -1833,8 +1834,9 @@ export class Sync2Manager {
   private logDrainSummary(r: DrainResult): void {
     // Conflicts as the user knows them (owner, 2026-10-09) — the old
     // `conflicts:` here was the number of conflict DECISIONS this run and
-    // misled. filesInConflict = the diff badge's number (files kept from the
-    // server until resolved); trackedConflicts = all tracked copies;
+    // misled. filesInConflict = ledger entries with a copy (files kept from
+    // the server until resolved; the badge counts the same files, but only
+    // while a copy differs on disk); trackedConflicts = all tracked copies;
     // newTrackedConflicts = copies born or appended this run (a replace is
     // not new). From the records the drain just saved — no disk reads.
     let filesInConflict = 0;
