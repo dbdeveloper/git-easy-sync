@@ -44,7 +44,8 @@ chapter serves four requirements that follow from §0.4:
   whole interface (§5.6). The engine reads the result from the disk; it never asks.
 - **The rest of the vault keeps syncing.** A conflict holds back its own file, not
   the other files of its batch and not the other batches. The one exception is a
-  conflict in a `.gitignore`, which decides what is sent at all (§5.7).
+  conflict in a `.gitignore`, which decides what a Commit records at all and stops
+  the Commit until it is resolved (§5.7).
 
 What makes this hard is time. A person may leave a conflict open for a week. During
 that week the other device keeps sending new versions, this device keeps editing,
@@ -175,9 +176,9 @@ to the file itself:
 ```
 
 The device label is the one that sent the version (`unknown` for a commit not made
-by this plugin), made safe for a file name on every platform — characters a file
-system forbids are replaced, and `(` `)` become `[` `]`, so "Mac (work)" gives
-`Mac [work]`. The time is the date of the last commit that changed the file — for
+by this plugin), made safe for a file name on every platform — the characters
+Windows forbids in a name (`" < > : | ? * \`) and those that break Obsidian's links
+(`# ^ [ ]`) become look-alike Unicode characters, then `(` `)` become `[` `]`, so "Mac (work)" gives `Mac [work]`. The time is the date of the last commit that changed the file — for
 this plugin's commits, the moment the other device's Commit recorded the version
 (chapter 3) — in UTC, to the second, never the moment the copy was written. A commit
 with no date gives a 1970 name.
@@ -362,8 +363,8 @@ A file with two copies stays in conflict until every copy is gone or equal.
 **Where the engine notices.** Two places, and neither writes anything outside a drain:
 
 - **The conflict model** is recomputed whenever a file that belongs to a conflict
-  changes (Obsidian reports it — except in folders whose names start with a dot,
-  where it sends no events), after each drain, when the conflict panel opens,
+  changes (Obsidian reports it — except for files and folders whose names start
+  with a dot, for which it sends no events), after each drain, when the conflict panel opens,
   when a conflict editor closes, and before every Commit. The counter, the panel and
   the Commit see a resolution at once.
 - **The drain** applies it to the records: at its start, again each time GitHub
@@ -412,8 +413,9 @@ back the person's file, do not keep finalize waiting, and do not trigger the que
 before a Sync: only a tracked conflict holds a version back from `main`, so only a
 tracked conflict leaves other devices waiting for a decision. One exception: a copy
 of a `.gitignore` (tracked, or synthetic in the vault's top folder) that differs from
-its file stops every Sync and every Commit, automatic ones included, until the person
-decides — the rules decide what is sent at all (chapter 2). Until then, the person's
+its file stops every Commit, and every Sync that starts with one, automatic ones
+included, until the person decides — the rules decide what a Commit records at all
+(chapter 2). A Sync that only sends what is already queued still runs. Until then, the person's
 own rules apply, never the copy's.
 
 **Three places remove copy files, and only these:**
@@ -462,11 +464,12 @@ deletion and closes the conflict (§5.4). A file whose update keeps failing is a
 about on every Sync.
 
 **A copy deleted while the drain is updating it.** If the person deletes the copy
-between the drain's start and the moment it reads the copy, the update is skipped and
-the file is asked about again. The next drain sees the deletion as "my version wins"
-(§5.6) and sends the person's file — and, if the other side had sent a version the
-person never saw, that version meets the person's file again as a new conflict with a
-new copy.
+between the drain's start and the moment it reads the copy, the update is skipped, the
+file is asked about again, and the same drain's closing pass removes the conflict
+(§5.6: the copy is gone — "my version wins"). The person's file is then an ordinary
+change against a baseline that is still the older remote version, so the next drain
+decides it with the ordinary rules against the version the person never saw: a clean
+merge if they changed different lines, a new conflict with a new copy if the same.
 
 **Lost ledger.** A ledger that cannot be read counts as empty (chapter 1, §1.5.6).
 Every copy becomes synthetic; the Commit compares the person's file with its baseline
@@ -477,12 +480,13 @@ recovered without the ledger.
 **Reset, a change of repository or branch, and the full resend.** These empty the
 ledger on purpose, and the copies stay as synthetic. Unlike a lost ledger, they also
 clear the baselines and the branch name, so the next drain starts as on a new device:
-every file that differs from the repository becomes a new conflict with a new
-tracked copy, and the old branch is left on GitHub (§5.3).
+every file outside the settings folder that differs from the repository becomes a new
+conflict with a new tracked copy (in the settings folder the rules of §4.3 decide
+without conflicts), and the old branch is left on GitHub (§5.3).
 
-**The first Sync of a vault that existed before.** With no baselines, every file that
-differs between the vault and the repository is a conflict (§4.3: no common base and
-two different versions). There is no cap: each one costs a few requests (the commit
+**The first Sync of a vault that existed before.** With no baselines, every file
+outside the settings folder that differs between the vault and the repository is a
+conflict (§4.3: no common base and two different versions). There is no cap: each one costs a few requests (the commit
 date of the other version, an upload to the branch, a download for the copy). From
 then on, every Sync the person starts shows a list of the open conflicts before it
 runs (*Sync anyway* / *Resolve* / *Cancel*); an automatic Sync takes the *Sync
