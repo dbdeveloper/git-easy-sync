@@ -214,7 +214,11 @@ export function isConflictPair(basePath: string, copyPath: string): boolean {
 // the person wrote into. A name with a real commit date says "this very
 // version", so that file already IS the copy, plus the person's edit: it
 // is kept, not overwritten. A 1970 name (no commit date known) proves
-// nothing and is written as before. The check comes AFTER the
+// nothing and is written as before ("if-dated"). A conflict's SECOND copy
+// (owner, 2026-11-19) uses "always": there the name can only collide when
+// one device sent two versions within one second, and writing over the
+// existing copy destroyed the person's edits in it — so the copy that is
+// there stays, whatever the date. The check comes AFTER the
 // announcement, so the synthetic clean-up cannot take the file between
 // the decision and the ledger save. Returns what happened, so the caller
 // can log a kept file that differs.
@@ -224,7 +228,7 @@ export async function saveConflictSiblingFile(
   vault: Vault,
   fileInfo: SiblingFileInfo,
   ledger: { announceCopy(copyPath: string): Promise<void> },
-  opts: { keepExisting?: boolean } = {},
+  opts: { keepExisting?: "if-dated" | "always" } = {},
 ): Promise<CopyWriteOutcome> {
   if (fileInfo.blob == null) {
     throw new Error(
@@ -237,7 +241,10 @@ export async function saveConflictSiblingFile(
     fileInfo.deviceLabel,
   );
   await ledger.announceCopy(normalizePath(siblingPath));
-  if (opts.keepExisting && fileInfo.timeLabel !== 0) {
+  if (
+    opts.keepExisting === "always" ||
+    (opts.keepExisting === "if-dated" && fileInfo.timeLabel !== 0)
+  ) {
     const existing = await readSiblingFileFromVault(vault, fileInfo);
     if (existing !== null) {
       // The managed .gitignore's version lines follow the copy that stays.

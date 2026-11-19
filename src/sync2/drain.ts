@@ -2702,7 +2702,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           timeLabel: tracked.remote.mtime ?? 0, // remote commit date (§VII.5)
           deviceLabel: tracked.remote.deviceLabel,
           blob: tracked.remote.blob,
-        }, deps.conflictStore, { keepExisting: true }));
+        }, deps.conflictStore, { keepExisting: "if-dated" }));
         conflicts!.entries.set(path, {
           conflictBase: current.conflictBase,
           siblings: [siblingInfoFrom(tracked.remote)],
@@ -2940,12 +2940,23 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           await noteRecheck(path);
           continue;
         }
-        await saveConflictSiblingFile(deps.vault, {
+        const appended = await saveConflictSiblingFile(deps.vault, {
           path,
           timeLabel: tracked.remote.mtime ?? 0,
           deviceLabel: tracked.remote.deviceLabel,
           blob: tracked.remote.blob,
-        }, deps.conflictStore);
+        }, deps.conflictStore, { keepExisting: "always" });
+        if (appended !== "written") {
+          // The new copy's name is taken — one device sent two versions
+          // within one second (owner, 2026-11-19). The copy there stays, with
+          // the person's edits; this version is not written into a copy, the
+          // conflict stays open, and the copy keeps the origin it was made
+          // from (moving it would make the next merge read the difference
+          // between the two versions as the person's edit).
+          noteKeptCopy(path, appended);
+          conflictVerdicts.push({ path, site: "vault-step" });
+          continue;
+        }
         deps.logger?.warn("Conflict: the newer server version clashes with the edits in the conflict copy — a second conflict copy is added", {
           path,
           server: tracked.remote.sha?.slice(0, 7),
@@ -3121,7 +3132,7 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         timeLabel: tracked.remote.mtime ?? 0,
         deviceLabel: tracked.remote.deviceLabel,
         blob: tracked.remote.blob,
-      }, deps.conflictStore, { keepExisting: true }));
+      }, deps.conflictStore, { keepExisting: "if-dated" }));
       conflicts!.entries.set(path, {
         conflictBase: siblingInfoFrom(tracked.remote),
         siblings: [siblingInfoFrom(tracked.remote)],

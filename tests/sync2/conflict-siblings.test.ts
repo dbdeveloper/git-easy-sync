@@ -405,7 +405,7 @@ describe("saveConflictSiblingFile — version lines of a managed .gitignore", ()
     const leftover = at("2.0.6-beta", "*.theirs-edited");
     const info = { path: p, timeLabel: TS, deviceLabel: "x", blob: enc(at("2.0.7-beta", "*.theirs")) };
     fs.writeFileSync(path.join(dir, buildSiblingFilePath(p, TS, "x")), leftover);
-    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: true })).toBe("kept-different");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: "if-dated" })).toBe("kept-different");
     expect(dec((await readSiblingFileFromVault(vault as never, info))!)).toBe(leftover);
     expect(fs.readFileSync(path.join(dir, p), "utf8")).toBe(at("2.0.6-beta", "*.mine"));
   });
@@ -414,10 +414,21 @@ describe("saveConflictSiblingFile — version lines of a managed .gitignore", ()
     const p = "Notes/n.md";
     fs.mkdirSync(path.join(dir, "Notes"), { recursive: true });
     const info = { path: p, timeLabel: TS, deviceLabel: "x", blob: enc("theirs\n") };
-    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: true })).toBe("written");
-    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: true })).toBe("kept-same");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: "if-dated" })).toBe("written");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: "if-dated" })).toBe("kept-same");
     fs.writeFileSync(path.join(dir, buildSiblingFilePath(p, TS, "x")), "edited\n");
     expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER)).toBe("written");
+    expect(dec((await readSiblingFileFromVault(vault as never, info))!)).toBe("theirs\n");
+  });
+
+  it("keepExisting \"always\" keeps a file even under a 1970 name; \"if-dated\" writes over it there", async () => {
+    const p = "Notes/m.md";
+    fs.mkdirSync(path.join(dir, "Notes"), { recursive: true });
+    const info = { path: p, timeLabel: 0, deviceLabel: "x", blob: enc("theirs\n") };
+    fs.writeFileSync(path.join(dir, buildSiblingFilePath(p, 0, "x")), "edited\n");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: "always" })).toBe("kept-different");
+    expect(dec((await readSiblingFileFromVault(vault as never, info))!)).toBe("edited\n");
+    expect(await saveConflictSiblingFile(vault as never, info, NO_LEDGER, { keepExisting: "if-dated" })).toBe("written");
     expect(dec((await readSiblingFileFromVault(vault as never, info))!)).toBe("theirs\n");
   });
 

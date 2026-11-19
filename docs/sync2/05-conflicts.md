@@ -500,7 +500,7 @@ then on, every Sync the person starts shows a list of the open conflicts before 
 runs (*Sync anyway* / *Resolve* / *Cancel*); an automatic Sync takes the *Sync
 anyway* road, because stopping would stop all syncing for a few files.
 
-**Accepted limits.** Three narrow windows are left open on purpose (§5.10.4):
+**Accepted limits.** Three narrow cases are accepted on purpose (§5.10.4):
 
 - **An edit made in a copy while the drain is updating it.** Between reading the copy
   and replacing it, the drain does not look again, so such an edit is replaced. The
@@ -511,8 +511,12 @@ anyway* road, because stopping would stop all syncing for a few files.
   during a Sync is the person's own risk.
 - **An edit made after a crash in the middle of a replacement**, before the next
   drain: recovery may remove that copy.
-- **Two versions from the same device within the same second** give two copies with
-  the same name; the second overwrites the first.
+- **Two versions from the same device within the same second** would give two
+  copies with the same name. The copy that is already there is kept, with the
+  person's edits, and the second version is not written into a copy: the person
+  does not see it in the vault (it is in `main` and its history), and the conflict
+  stays open as before. The next version from GitHub is merged into the copy as
+  usual.
 
 ## 5.9 Which part keeps which promise
 
@@ -639,8 +643,18 @@ that froze a copy at the first version from GitHub.
 conflict editor never writes into the copy while the person works, and a newer
 version wins over an open editor anyway (2026-11-04). A guard would need repeated
 merges or retries for a case that ordinary use does not reach. The same holds for an
-edit made after a crash in the middle of a replacement, and for two versions from one
-device within one second.
+edit made after a crash in the middle of a replacement.
+
+**Why an existing copy is never written over** (owner, 2026-11-19). A copy's name
+is the file, the device and the second of the commit. After Reset, a change of
+repository or branch, or the full resend, the same conflict comes back for the same
+version under the same name — the copy in the vault is that version's copy, with the
+person's edits, and it stays (with a real commit date only; a 1970 name proves
+nothing). Two versions from one device within one second also share a name; there
+the second copy used to be written over the first, the closing pass then removed
+"the duplicate" — the same file — and the next drain closed the conflict as "my
+version wins", silently losing the edit. Keeping the existing copy costs only the
+sight of that second version.
 
 **Why Reset does not touch copies.** Renaming them (for example to
 `*.unresolved-<time>`) was considered and rejected: the files stay as they are and

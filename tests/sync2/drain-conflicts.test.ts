@@ -2219,6 +2219,35 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
       expect(fs.readFileSync(path.join(dir, now), "utf8")).toBe("REMOTE\nTWO-C\nthree\nMY OWN LINE\n");
     });
 
+    // Owner, 2026-11-19: the same rule for a SECOND copy. Two versions from
+    // one device within one second give the same copy name; the second copy
+    // used to be written over the first — over the person's edit — and the
+    // closing pass then removed "the older duplicate", i.e. the same file:
+    // no copy left, and the next drain closed the conflict as "mine wins".
+    // Now the existing copy is kept, the new version is not written into a
+    // copy, the conflict stays open, and the copy's origin stays the version
+    // it was made from.
+    it("🔑 a SECOND copy whose name is already taken (same device, same second): the edited copy is kept, the conflict stays open", async () => {
+      await setup();
+      await birthConflict();
+      adv();
+      const rec0 = (await conflictStore.load()).entries.get(NOTE2)!;
+      const copyRel = buildSiblingFilePath(NOTE2, rec0.siblings[0].timeLabel!, rec0.siblings[0].deviceLabel);
+      fs.writeFileSync(path.join(dir, copyRel), "MY-EDIT\ntwo\nthree\n"); // the line the next version changes
+      await world.commitFiles({ [NOTE2]: "REMOTE-2\ntwo\nthree\n" }); // same commit second
+      const warnings: string[] = [];
+      for (let i = 0; i < 2; i++) {
+        expect((await drainOnce(deps({ logger: { info: () => {}, warn: (m: string) => warnings.push(m) } } as Partial<DrainDeps>))).status).toBe("ok");
+        adv();
+      }
+      expect(fs.readFileSync(path.join(dir, copyRel), "utf8")).toBe("MY-EDIT\ntwo\nthree\n");
+      const rec = (await conflictStore.load()).entries.get(NOTE2);
+      expect(rec).toBeDefined(); // still in conflict
+      expect(rec!.siblings).toHaveLength(1);
+      expect(rec!.siblings[0].originSha).toBe(await sha(REMOTE_B)); // made from that version, not REMOTE-2
+      expect(warnings.some((w) => w.includes("already had this conflict copy's name"))).toBe(true);
+    });
+
     it("a leftover copy with the SAME content: kept, nothing to report", async () => {
       const copyRel = await intoConflictThenReset(REMOTE_B);
       const warnings: string[] = [];
