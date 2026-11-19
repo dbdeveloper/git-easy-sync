@@ -181,6 +181,15 @@ Use it, and note which runs you did.
       Repeat with B RENAMING the note instead: on A you end up with both files — yours under the old
       name, B's version under the new one. Repeat once with the copy edited on A first (the bin's
       record holds the edited text; checkable only once §5e's view exists).
+- [ ] 🖥️ **An edited copy survives Reset (new 2026-11-19).** Make a conflict, write a line into the copy,
+      then Reset the plugin (or switch the branch setting and back to a fresh branch from the same head)
+      and reconfigure; Sync: the copy is still there WITH your line, the Diff Panel lists the conflict,
+      the log has *A file already had this conflict copy's name — kept it as the copy*.
+- [ ] 🖥️ **A .gitignore dispute stops the background drain too (new 2026-11-19).** Turn *Sync starts with
+      commit* OFF and set a short interval; make a `.gitignore` conflict (or have the proposal pending).
+      Edit a note on another device and sync it there. On this device the interval drain does NOT pull
+      the change while the dispute is open (log: sync skipped, .gitignore in conflict) — no window; resolve
+      the `.gitignore` conflict, and the next tick pulls it.
 - [x] 🖥️ **Multi-device rotation:** run a realistic round-trip across 2+ devices.
 
 ## 5. Diff-editor widget

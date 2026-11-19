@@ -219,7 +219,10 @@ contain the person's edits and lives only in the vault.
 
 Every copy is written through one function that first tells the ledger the name is
 coming, then writes the file atomically. That order matters for the clean-up of
-synthetic copies (§5.7).
+synthetic copies (§5.7). The function never writes over a copy that is already
+under the name: a conflict's first copy keeps such a file when the name carries a
+real commit date (it is then the same version's copy, §5.8, Reset), and a second
+copy keeps it always (§5.8, accepted limits).
 
 **A newer version from GitHub.** While a conflict is open, every version the other
 side sends replaces what the drain knows of the remote side of the file (the
@@ -232,7 +235,7 @@ the new version into it, using the copy's origin as the common ancestor:
 |---|---|
 | the copy is unchanged by it (the copy already holds that version) | nothing is written; the origin moves to the new version |
 | a new content (the copy was untouched and simply becomes the new version, or the person's edits and the new changes combine) | the copy is **replaced**: the new file, with the new version's label and time in its name, takes its place (§5.5) |
-| the person edited the copy, and the merge fails (same lines edited, a binary file, a file over the merge size limit) | a **second copy** is added holding the new version as received; the first stays, with the person's edits |
+| the person edited the copy, and the merge fails (same lines edited, a binary file, a file over the merge size limit) | a **second copy** is added holding the new version as received; the first stays, with the person's edits (unless the second copy's name is already taken — §5.8) |
 
 An untouched copy is never merged: it equals its origin, so it simply becomes the new
 version, whatever its type or size. A binary copy therefore gains a second copy only
@@ -515,15 +518,17 @@ anyway* road, because stopping would stop all syncing for a few files.
   copies with the same name. The copy that is already there is kept, with the
   person's edits, and the second version is not written into a copy: the person
   does not see it in the vault (it is in `main` and its history), and the conflict
-  stays open as before. The next version from GitHub is merged into the copy as
-  usual.
+  stays open as before. If the person then decides "my version wins", their version
+  goes to `main` over that unseen version, which stays in the history. The next
+  version from GitHub is handled as usual: merged into the copy, or added as a second
+  copy if it changes the same lines.
 
 ## 5.9 Which part keeps which promise
 
 | Promise (§0.7) | Kept by |
 |---|---|
 | **I1** — no local change is lost silently | Every version of a file in conflict goes to the conflict branch (§5.3); the branch is joined into `main`'s history, never dropped (§4.10); the person's file is never written by conflict work, except the version lines of a managed `.gitignore` (§5.4); a copy removed by a deletion on GitHub goes through the Deleted bin (§5.4). |
-| **I2** — no remote change is overwritten silently | A file in conflict never goes to `main` until the person decides (§5.6); every new version from GitHub reaches the copy or a second copy (§5.4); a skipped update is asked about again (§5.8). |
+| **I2** — no remote change is overwritten silently | A file in conflict never goes to `main` until the person decides (§5.6); every new version from GitHub reaches the copy or a second copy (§5.4), except a second version from one device within the same second, which stays only in `main` and its history (§5.8); a skipped update is asked about again (§5.8). |
 | **I3** — synchronization settles | A resolution is noticed by the next Commit and drain (§5.6); finalize follows when no conflict is left (§4.10); a deletion on GitHub closes a conflict without the person (§5.4). |
 | **I5** — the bookkeeping stays consistent | Only the drain writes the ledger (§5.6); the replacement transaction keeps ledger and files in step (§5.5); every copy is announced before it is written (§5.4, §5.7). |
 | **I7** — a crash after any batch is harmless | The branch name is saved before the branch is touched (§5.3); a replacement cut off in the middle is completed or undone (§5.5); chapter 6. |
