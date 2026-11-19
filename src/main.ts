@@ -2173,40 +2173,6 @@ export default class GitHubSyncPlugin extends Plugin {
     }
   }
 
-  async syncCurrentFile(): Promise<void> {
-    const path = this.activeFilePath();
-    if (!path) {
-      new Notice("No active file to sync");
-      return;
-    }
-    if (!this.isConfigured()) {
-      this.logger?.warn("Sync plugin not configured — command ignored");
-      new Notice("Sync plugin not configured");
-      return;
-    }
-    // §35 — user path (sync-active-file command): gate before any network.
-    if (this.gateOnTokenExpired("user")) return;
-    if (!(await this.confirmPendingConflictsBeforeSync())) return;
-    try {
-      await this.sync2Manager.syncFile(path);
-      // §35: a successful sync does NOT clear the expired latch (sticky until a
-      // Remote-Repository settings edit / probe). SET on an auth error below.
-    } catch (err) {
-      // Log BEFORE the Notice — see sync() rationale above.
-      this.logger.error("syncFile click failed", { path, err: describeError(err) });
-      // "Sync failed - see Settings" must find the reason there.
-      this.sync2Manager.recordDrainError(err);
-      this.tokenExpiredFlag?.note(err); // §35: AuthError → latch the marker
-      if (err instanceof AuthError) {
-        this.showTokenExpiredModal(); // §35: user → modal, suppress the raw toast
-      } else {
-        new Notice(syncFailedNoticeText(err));
-      }
-    }
-    // See invalidate rationale in sync() above.
-    this.conflictAnalyzer?.invalidate();
-  }
-
   // ── stage 10 — pre-sync conflict gate + UI refresh ──────────────────
 
   // Show the pre-sync conflict modal when ConflictStore has any
@@ -3267,7 +3233,7 @@ export default class GitHubSyncPlugin extends Plugin {
   //                      fires however the drain ended: success, error,
   //                      cancel, throw. Covers background drains, which
   //                      produce no summary at all.
-  //   onSyncCompleted  — emitted from syncAll/syncFile's `finally`, so
+  //   onSyncCompleted  — emitted from syncAll's `finally`, so
   //                      it fires even when the COMMIT pass threw and no
   //                      drain ever started.
   //

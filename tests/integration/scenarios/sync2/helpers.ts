@@ -415,20 +415,6 @@ export async function sync2AllAndAssertNoErrors(
   }
 }
 
-export async function sync2FileAndAssertNoErrors(
-  c: Sync2TestClient,
-  vaultPath: string,
-): Promise<void> {
-  clearRecordedNotices();
-  await c.manager.syncFile(vaultPath);
-  const errors = recordedNotices
-    .map((n) => n.message)
-    .filter((m) => m.toLowerCase().includes("error"));
-  if (errors.length > 0) {
-    throw new Error(`syncFile errors: ${errors.join("; ")}`);
-  }
-}
-
 // ── v2 conflict-test helpers (THE SWITCH M-pass) ─────────────────────
 //
 // (reconcileConflictsForTest is GONE, 2026-10-12: it ran the drain's

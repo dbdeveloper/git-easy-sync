@@ -70,7 +70,7 @@ export function toGitAuthorDate(ms: number): string {
   return formatLocalTimestamp(ms).replace(" ", "T");
 }
 
-// User-driven sync batch (syncAll, syncFile). Default for any batch
+// User-driven sync batch (syncAll, commitOnly, commitFile). Default for any batch
 // the engine doesn't explicitly mark as synthetic / branch-bound /
 // merge. `whenMs` is the batch's createdAt (local commit moment).
 export function formatSyncMessage(deviceLabel: string, whenMs: number): string {

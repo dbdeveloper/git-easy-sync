@@ -27,8 +27,7 @@ import { App, Modal } from "obsidian";
 //   - "cancel"      — bail; sync skipped.
 //
 // Modal is fired before a user-started DRAIN only: manual sync() (before its
-// optional commit), syncCurrentFile() and uploadOnly() ("Pull … push stored
-// commits"). Never before a Commit — it sends nothing (owner, 2026-10-31).
+// optional commit) and uploadOnly() ("Pull … push stored commits"). Never before a Commit — it sends nothing (owner, 2026-10-31).
 // Background drains (interval tick, onload startup) skip
 // the modal — they're not user-driven and a blocking dialog would
 // surprise the user.

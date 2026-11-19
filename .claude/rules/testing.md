@@ -72,7 +72,7 @@ The bucket form takes a glob — `tests/integration/scenarios/sync2/conflicts*` 
 
 ### Sync2-specific test helpers
 
-`tests/integration/scenarios/sync2/helpers.ts`: `createSync2Client`, `Sync2TestClient`, `sync2AllAndAssertNoErrors`, `sync2FileAndAssertNoErrors`.
+`tests/integration/scenarios/sync2/helpers.ts`: `createSync2Client`, `Sync2TestClient`, `sync2AllAndAssertNoErrors`.
 
 ⚠️ **Two sync shapes, not one** (owner, 2026-10-12). `sync2AllAndAssertNoErrors` drives ONE user sync as `syncAll` by default, or — with `INT_SYNC_MODE=split` (`pnpm test:integration:split`) — as `commitOnly()` then `resumeQueue()`, the [Commit]-then-[Sync] shape with "Sync starts with commit" off. Most suites assumed the first shape only, and defects that live between the commit and the drain hid there. A test that needs a specific shape calls the manager directly. **Never do work for the plugin before a sync**: `reconcileConflictsForTest` (which ran the drain's reconcile and saved `conflicts.json`) is deleted — production has no such step outside the drain, and calling it hid the double-sync defect. `conflicts.json` is the drain's ledger: before a sync, assert it UNCHANGED; assert the resolution after the sync. The client owns its vault temp dir by default; pass `ownsVaultPath: false` (first instance) + `ownsVaultPath: true` (second) to share a vault across two test "sessions". Pass `autoCanonicalize: true` to opt into canonicalize for tests that exercise that codepath (helper default is `true` for back-compat with the C-series; production default is `false`).
 

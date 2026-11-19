@@ -11,7 +11,6 @@
 //                 (R3a singleton, SYNC2-FIX §6 «дзвоник») → drainOnce
 //   commitOnly  = the commit pass alone (the [Commit] ribbon path)
 //   commitFile  = one-path commit pass (active-tab command)
-//   syncFile    = commitFile + drain
 //   resumeQueue = drain only (onload pulse, commit-off interval tick, split mode)
 //
 // The engine itself is drainOnce (drain.ts) composed by buildDrainDeps
@@ -175,8 +174,8 @@ export interface Sync2ManagerDeps {
   // the scan, before anything can be known (owner, 2026-10-03). There
   // is no number yet and inventing one would be a lie; the point is
   // only "your click registered". Every commit path goes through
-  // `runCommitPass`, so one hook covers syncAll, syncFile, commitOnly
-  // and commitFile alike.
+  // `runCommitPass`, so one hook covers syncAll, commitOnly and
+  // commitFile alike.
   //
   // 📌 It replaced `onCommitCounted` (fired after the scan): measured
   // on desktop the scan is 0.12 s at 2k files and 0.71 s at 20k, but
@@ -597,40 +596,6 @@ export class Sync2Manager {
         await this.runCommitPass(null);
         await this.drainUnlessCancelled();
       }
-      ok = !this.lastDrainWasCancelled;
-    } finally {
-      this.deps.onSyncCompleted?.({
-        pushedFiles: this.sentThisSync.size,
-        pulledFiles: this.receivedThisSync.size,
-        pluginsUpdated: this.pluginCount("updated"),
-        pluginsRemoved: this.pluginCount("removed"),
-        conflicts: this.trackedConflictPaths(),
-        ok,
-        cancelled: this.lastDrainWasCancelled,
-      });
-    }
-  }
-
-  async syncFile(path: string): Promise<"done" | "busy"> {
-    if (!this.claimSync("syncFile")) return "busy";
-    try {
-      await this.syncFileInner(path);
-    } finally {
-      this.syncBusy = false;
-    }
-    return "done";
-  }
-
-  private async syncFileInner(path: string): Promise<void> {
-    this.deps.logger.info("Sync2 syncFile start", { path });
-    this.clearSyncCounts();
-    this.clearProgressForNewUserSync();
-    let ok = false;
-    this.deps.onSyncStarted?.();
-    try {
-      this.lastDrainWasCancelled = false;
-      await this.commitFile(path);
-      await this.drainUnlessCancelled();
       ok = !this.lastDrainWasCancelled;
     } finally {
       this.deps.onSyncCompleted?.({

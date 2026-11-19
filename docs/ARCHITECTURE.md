@@ -204,7 +204,7 @@ src/
     │  → buildDrainDeps. Canonical spec: docs/tasks/SYNC2-NEW-DRAIN.md
     │  (+ SYNC2-MASTER-PLAN.md as the routing map over all six docs).
     │
-    ├── sync2-manager.ts             # THIN SHELL (~650 lines): syncAll/syncFile/commitOnly/
+    ├── sync2-manager.ts             # THIN SHELL (~650 lines): syncAll/commitOnly/
     │                                #  commitFile/resumeQueue, the R3a commit singleton with its
     │                                #  coalescing bell (SYNC2-FIX §6), the H3 drain-collapse flag,
     │                                #  DrainStatus channel, cancelDrain (fires the CancelSignal) +

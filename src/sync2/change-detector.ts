@@ -923,14 +923,14 @@ export default class ChangeDetector {
   }
 
   // Classify a single path the same way findChanges() would, but
-  // without scanning the whole vault. Used by Sync2Manager.syncFile
-  // (Action 2/3) to build a one-file batch for the active note.
+  // without scanning the whole vault. Used by Sync2Manager.commitFile
+  // (the "Commit current file" command) to build a one-file batch.
   // Returns null when the path has no work to push: identical to
   // snapshot, missing on both sides, ignored, or hardcoded-blocked.
   async findChangeForPath(path: string): Promise<FileChange | null> {
     // GITKEEP I9: the folder journal's, never ours — in either direction.
     if (isOrdinaryFolderGitkeep(path)) return null;
-    // syncFile (the one-file ribbon action) is its own operation, so it
+    // commitFile (the one-file command) is its own operation, so it
     // establishes its own scope — otherwise it would be the fail-loud's
     // first victim rather than its beneficiary.
     await this.beginScan();

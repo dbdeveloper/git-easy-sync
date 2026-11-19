@@ -1212,25 +1212,6 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       atSyncStart[0],
       "the notice must not be able to read the previous run's counters",
     ).toBeNull();
-
-    // syncFile is the same entry shape and the same window.
-    atSyncStart.length = 0;
-    deps.drainFn = async (d) => {
-      d.onProgress?.({
-        pullDone: 0,
-        pullTotal: 0,
-        pushDone: 7,
-        pushTotal: 7,
-        conflicts: 0,
-        path: "b.md",
-      });
-      return okResult();
-    };
-    await manager.syncAll();
-    atSyncStart.length = 0;
-    deps.drainFn = async () => okResult();
-    await manager.syncFile("b.md");
-    expect(atSyncStart[0], "syncFile too").toBeNull();
   });
 
   it("§II.17: a CANCELLED sync does not report success — the summary must not say 'Sync done'", async () => {
@@ -1859,7 +1840,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       mkdir("n");
       put("a.md", "x");
       manager.markFolder("n");
-      await manager.syncFile?.("a.md").catch(() => {});
+      await manager.commitFile("a.md").catch(() => {});
       expect([...manager.markedFolders()]).toEqual(["n"]);
       expect(exists("n/.gitkeep")).toBe(false);
     });
