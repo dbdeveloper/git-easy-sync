@@ -219,10 +219,13 @@ contain the person's edits and lives only in the vault.
 
 Every copy is written through one function that first tells the ledger the name is
 coming, then writes the file atomically. That order matters for the clean-up of
-synthetic copies (§5.7). The function never writes over a copy that is already
-under the name: a conflict's first copy keeps such a file when the name carries a
-real commit date (it is then the same version's copy, §5.8, Reset), and a second
-copy keeps it always (§5.8, accepted limits).
+synthetic copies (§5.7). A new copy does not write over a file that is already
+under its name: a conflict's first copy keeps such a file when the name carries a
+real commit date (it is then normally the same version's copy, §5.8, Reset; under a
+1970 name the file is written over), and a second copy keeps it always (§5.8,
+accepted limits). Only the replacement of a copy (§5.5) writes over a file under the
+new name — normally there is none, and when the new name equals the old one the new
+file is the old copy merged with the new version.
 
 **A newer version from GitHub.** While a conflict is open, every version the other
 side sends replaces what the drain knows of the remote side of the file (the
@@ -490,10 +493,12 @@ conflict with a new tracked copy (in the settings folder the rules of §4.3 deci
 without conflicts), and the old branch is left on GitHub (§5.3). A conflict that was open
 before comes back for the same version from GitHub, so its new copy has the name of
 the copy still in the vault — perhaps one the person wrote into. That file is kept as
-the copy, not overwritten: a name with a real commit date names that very version,
-so the file already is its copy, with the person's edits. The state is then the one
-before the reset (owner decision, 2026-11-19). A name without a known commit date
-(1970) proves nothing, and that copy is written as usual.
+the copy, not overwritten: a name with a real commit date names that version (the
+exception is two versions from one device within the same second, below), so the
+file already is its copy, with the person's edits. The copy and its edits are then as
+before the reset; the ledger entry and the conflict branch start anew (owner
+decision, 2026-11-19). A name without a known commit date (1970) proves nothing, and
+that copy is written as usual.
 
 **The first Sync of a vault that existed before.** With no baselines, every file
 outside the settings folder that differs between the vault and the repository is a
@@ -518,8 +523,8 @@ anyway* road, because stopping would stop all syncing for a few files.
   copies with the same name. The copy that is already there is kept, with the
   person's edits, and the second version is not written into a copy: the person
   does not see it in the vault (it is in `main` and its history), and the conflict
-  stays open as before. If the person then decides "my version wins", their version
-  goes to `main` over that unseen version, which stays in the history. The next
+  stays open as before. Whatever the person then decides goes to `main` over that
+  unseen version, which stays in the history. The next
   version from GitHub is handled as usual: merged into the copy, or added as a second
   copy if it changes the same lines.
 
@@ -650,7 +655,7 @@ version wins over an open editor anyway (2026-11-04). A guard would need repeate
 merges or retries for a case that ordinary use does not reach. The same holds for an
 edit made after a crash in the middle of a replacement.
 
-**Why an existing copy is never written over** (owner, 2026-11-19). A copy's name
+**Why a new copy does not write over an existing one** (owner, 2026-11-19). A copy's name
 is the file, the device and the second of the commit. After Reset, a change of
 repository or branch, or the full resend, the same conflict comes back for the same
 version under the same name — the copy in the vault is that version's copy, with the
