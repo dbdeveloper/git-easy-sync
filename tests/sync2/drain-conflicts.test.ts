@@ -2270,6 +2270,134 @@ describe("FINALIZE + shouldPushToConflictBranch (§VIII G)", () => {
     });
   });
 
+  // H1 (found writing chapter 6, 2026-11-20): the device's FIRST conflict,
+  // in a batch that also carries a clean edit. Minting the conflict-branch
+  // name saved the IN-MEMORY journal mid-batch — with the clean edit's
+  // rolled base already in it (the state D.16 forbids persisting). A stop
+  // after that save, or a 422 restart that reloads the journal, then took
+  // the edit as sent: never pushed, and the vault phase wrote main's old
+  // version over it. This cell stops the first drain at EVERY request to
+  // GitHub in turn (a network error), runs a clean drain after it, and
+  // demands the end state of an uninterrupted run. (Process-stop model
+  // only: a thrown error leaves every completed write on disk.)
+  describe("🔑 a stop at ANY request of a batch with a clean edit and the first conflict ends like an uninterrupted run", () => {
+    const A_LOCAL = "a-local\n";
+    const prepare = async (): Promise<void> => {
+      await setup();
+      baseCommit = await world.commitFiles({ "a.md": "a0\n" });
+      baselines.set("a.md", { baselineSha: await sha("a0\n"), mtime: 50, size: 3 });
+      vaultFiles.files.set("a.md", { content: A_LOCAL, mtime: 100 });
+      await world.commitFiles({ [NOTE2]: REMOTE_B });
+      await stage({ "a.md": A_LOCAL, [NOTE2]: LOCAL_B });
+      vaultFiles.files.set(NOTE2, { content: LOCAL_B, mtime: 100 });
+    };
+    const adv = () => {
+      for (const u of hotUpdates) if (u.lastSyncCommitSha !== undefined) baseCommit = u.lastSyncCommitSha;
+    };
+    // Every method of the fake client, counted; the k-th call throws.
+    const failing = (failAt: number | null) => {
+      const d = deps();
+      const c = d.client as unknown as Record<string, unknown>;
+      let n = 0;
+      for (const key of Object.keys(c)) {
+        const fn = c[key];
+        if (typeof fn !== "function") continue;
+        c[key] = async (...args: unknown[]) => {
+          n++;
+          if (failAt !== null && n === failAt) throw new NetworkError("Failed to fetch");
+          return (fn as (...a: unknown[]) => unknown).apply(c, args);
+        };
+      }
+      return { d, calls: () => n };
+    };
+    const mainLine = (): number => {
+      let k = 0;
+      for (let h: string | null = world.head; h !== null; h = world.commitParents.get(h)?.[0] ?? null) k++;
+      return k;
+    };
+    const endState = async () => {
+      const head = world.headFiles();
+      const branches = [...world.branchHeads.values()];
+      const tipTree = branches.length === 1 ? world.trees.get(world.commitTrees.get(branches[0])!)! : null;
+      const rec = (await conflictStore.load()).entries.get(NOTE2);
+      return {
+        mainA: dec(head.get("a.md")!.bytes),
+        mainNote: dec(head.get(NOTE2)!.bytes),
+        mainCommits: mainLine(),
+        branches: branches.length,
+        branchNote: tipTree ? dec(tipTree.get(NOTE2)!.bytes) : null,
+        vaultA: vaultFiles.files.get("a.md")?.content,
+        vaultNote: vaultFiles.files.get(NOTE2)?.content,
+        copies: (fs.readdirSync(dir) as string[]).filter((f) => f.includes("conflict-from")).length,
+        record: rec ? { copies: rec.siblings.length, conflictBase: rec.conflictBase.sha } : null,
+        baselineA: baselines.get("a.md")?.baselineSha,
+        baselineNote: baselines.get(NOTE2)?.baselineSha,
+        queue: batches.filter((b) => !b.removed).length,
+      };
+    };
+
+    it("every k: k-th request fails, then a clean drain → the same end state as no failure", async () => {
+      await prepare();
+      const ref = failing(null);
+      expect((await drainOnce(ref.d)).status).toBe("ok");
+      adv();
+      const total = ref.calls();
+      const want = await endState();
+      expect(want.mainA).toBe(A_LOCAL); // the reference itself is right
+      expect(want.vaultA).toBe(A_LOCAL);
+      expect(total).toBeGreaterThan(3);
+
+      const bad: string[] = [];
+      for (let k = 1; k <= total; k++) {
+        rmSync(dir, { recursive: true, force: true });
+        dir = mkdtempSync(path.join(tmpdir(), `drain-h1-${k}-`));
+        vault = new Vault(dir);
+        world = new FakeWorld();
+        syncStore = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+        journal = new DrainJournal({ vault: vault as never, selfPluginId: PLUGIN_ID });
+        conflictStore = new ConflictStoreV2({ vault: vault as never, selfPluginId: PLUGIN_ID });
+        siblingTx = new SiblingTx({ vault: vault as never, selfPluginId: PLUGIN_ID, store: conflictStore, computeSha: calculateGitBlobSHA });
+        vaultFiles = new FakeVaultFiles();
+        baselines = new Map();
+        hotConflictBranch = null;
+        batches = [];
+        baseCommit = null;
+        seq = 0;
+        hotUpdates = [];
+        await prepare();
+        const f = failing(k);
+        const r1 = await drainOnce(f.d);
+        adv();
+        if (r1.status !== "ok") {
+          expect((await drainOnce(deps())).status).toBe("ok");
+          adv();
+        }
+        const got = await endState();
+        if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(`k=${k} (${r1.status}): ${JSON.stringify(got)}`);
+      }
+      expect(bad, `want ${JSON.stringify(want)}`).toEqual([]);
+    });
+
+    it("a 422 on the push to main (another device pushed meanwhile) → the same end state, in one drain", async () => {
+      await prepare();
+      const d = deps();
+      const real = d.client.pushCommitFromTree.bind(d.client);
+      let once = true;
+      d.client.pushCommitFromTree = async (a: Parameters<typeof real>[0]) => {
+        if (once) {
+          once = false;
+          await world.commitFiles({ "z.md": "other device\n" });
+        }
+        return real(a);
+      };
+      expect((await drainOnce(d)).status).toBe("ok");
+      adv();
+      expect(dec(world.headFiles().get("a.md")!.bytes)).toBe(A_LOCAL);
+      expect(vaultFiles.files.get("a.md")?.content).toBe(A_LOCAL);
+      expect(dec(world.headFiles().get("z.md")!.bytes)).toBe("other device\n");
+    });
+  });
+
   // Owner, 2026-11-18 ("це робимо, бо це важливо"): a path a drain had
   // to skip goes to `.recheck-paths`, and the next drain asks GitHub
   // about it directly — the delta has moved past it. For a path IN

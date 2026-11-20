@@ -1758,7 +1758,21 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
           deps.deviceLabel(),
           deps.now(),
         );
-        await deps.journal.persist(state);
+        // The name must be on disk before the first request that touches
+        // the branch (§II.7) — but the journal written here is the one ON
+        // DISK plus the name, never the in-memory `state`. This runs in the
+        // MIDDLE of a batch: `state` already carries the rolled base of the
+        // batch's earlier files (base = local), and a journal with that in
+        // it makes a restart — a 422, or the next drain after a stop —
+        // take those files as sent (D.16). That is what happened here
+        // until 2026-11-20 (H1): a clean edit in the same batch as the
+        // device's first conflict was never pushed, and the vault phase
+        // wrote main's version over it. The disk journal is exactly the
+        // state after the last COMPLETED batch (or none), so adding the
+        // name creates no state a crash could not already produce.
+        const onDisk = (await deps.journal.load()) ?? emptyDrainState();
+        onDisk.conflictBranchName = state.conflictBranchName;
+        await deps.journal.persist(onDisk);
       }
       // Always LIVE, never persisted (§II.7); null = no branch yet.
       const r = await deps.network.run(() =>
@@ -2395,7 +2409,9 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // a flag readable from the journal implies a durable record.
     //
     // This is the ONLY paired site, deliberately: the branch-name mint
-    // (ensureConflictBranch) persists a CLEAN state (D.16) and the CAP / cancel exits
+    // (ensureConflictBranch) persists the journal AS IT IS ON DISK plus the
+    // name — a clean state (D.16; until 2026-11-20 it persisted the
+    // in-memory state mid-batch, H1) — and the CAP / cancel exits
     // persist nothing at all — both must stay unpaired. A conflict born
     // on the Vault-step needs no pairing either: nothing persists the
     // journal after the Vault-step, so its flag never outlives the run.
