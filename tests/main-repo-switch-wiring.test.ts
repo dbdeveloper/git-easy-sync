@@ -12,6 +12,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import GitHubSyncPlugin from "../src/main";
+import { SwitchDeferredError } from "../src/errors";
+import { clearRecordedNotices, recordedNotices } from "../mock-obsidian";
 
 // The Cancel/Keep window itself is not under test — only whether it opens.
 const opened = vi.hoisted(() => ({ count: 0 }));
@@ -84,11 +86,21 @@ describe("🔑 a person's Commit or Sync stops a running sync first when the rep
     expect(opened.count).toBe(1);
   });
 
-  it("the AUTOMATIC Sync never stops anything", async () => {
+  // Owner, 2026-11-20: the old run works into the void once the repository
+  // changed — the timer stops it too (the timer itself waits while Settings
+  // are being edited: IntervalScheduler).
+  it("the AUTOMATIC Sync stops the old run first too, then runs", async () => {
     const { p, calls } = makePlugin({ busy: true });
     await p.sync(false, { background: true });
-    expect(calls).not.toContain("stop");
-    expect(calls).not.toContain("syncAll");
+    expect(calls.slice(0, 2)).toEqual(["busy?", "stop"]);
+    expect(calls).toContain("syncAll");
+  });
+
+  it("the automatic drain stops the old run first too, then runs", async () => {
+    const { p, calls } = makePlugin({ busy: true });
+    await p.backgroundDrain();
+    expect(calls.slice(0, 2)).toEqual(["busy?", "stop"]);
+    expect(calls).toContain("resumeQueue");
   });
 
   it("Commit: stop first, then the commit", async () => {
@@ -107,5 +119,35 @@ describe("🔑 a person's Commit or Sync stops a running sync first when the rep
     const { p, calls } = makePlugin({ busy: true });
     await p.uploadOnly();
     expect(calls.slice(0, 4)).toEqual(["busy?", "stop", "busy?", "resumeQueue"]);
+  });
+});
+
+// A run that meets a repository switch beside another run, in a gap the
+// stop did not cover, is refused with SwitchDeferredError: the run in
+// progress, or the next one, switches. Owner, 2026-11-20: "Sync failed -
+// see Settings" is for real failures (a full disk, a glitch) — this is not
+// one. Nothing on screen, nothing recorded as the last error.
+describe("🔑 a deferred switch is quiet on every Sync path", () => {
+  const deferred = () => new SwitchDeferredError("repository changed");
+  const quiet = (p: any) => {
+    let recorded = 0;
+    p.sync2Manager.recordDrainError = () => void (recorded += 1);
+    return () => recorded;
+  };
+  it.each([
+    ["a person's Sync", (p: any) => p.sync(), "syncAll"],
+    ["the automatic Sync", (p: any) => p.sync(false, { background: true }), "syncAll"],
+    ["the automatic drain", (p: any) => p.backgroundDrain(), "resumeQueue"],
+    ["'Pull from repo and push stored commits'", (p: any) => p.uploadOnly(), "resumeQueue"],
+  ])("%s", async (_label, run, method) => {
+    clearRecordedNotices();
+    const { p } = makePlugin();
+    p.sync2Manager[method as string] = async () => {
+      throw deferred();
+    };
+    const recorded = quiet(p);
+    await run(p);
+    expect(recordedNotices.map((n) => n.message)).toEqual([]);
+    expect(recorded()).toBe(0);
   });
 });

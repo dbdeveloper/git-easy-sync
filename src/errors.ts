@@ -194,6 +194,15 @@ export class IdentityUnverifiedError extends SyncError {
   }
 }
 
+// The repository changed while another Sync, drain or Commit runs, and this
+// run met that in a gap the person's or the timer's stop did not cover
+// (owner, 2026-11-20): a switch never runs beside another run. Nothing was
+// recorded or wiped; the run in progress, or the next one, switches. The
+// Sync paths stay quiet about it — "Sync failed" is for real failures — and
+// a Commit words it as any IdentityUnverifiedError: "Commit waits for
+// GitHub: repository changed".
+export class SwitchDeferredError extends IdentityUnverifiedError {}
+
 // GitHub answered 404 for the repository in Settings: it does not exist,
 // or the token cannot see it (GitHub does not tell the two apart). `repo`
 // is "owner/repo".

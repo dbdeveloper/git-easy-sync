@@ -65,7 +65,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, SwitchDeferredError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -457,9 +457,9 @@ export class Sync2Manager {
     //
     // ⚠️ Never beside another run (owner, 2026-11-20): a switch wipes the
     // records that run is using. A person's click has already stopped the
-    // others (stopForRepoSwitch); what still finds one here is an
-    // automatic run or a gap — it waits like a Commit with no network:
-    // nothing recorded, nothing wiped. A Sync's own commit part and its
+    // others (stopForRepoSwitch, the automatic runs too); what still finds
+    // one here is a gap — refused with SwitchDeferredError: nothing
+    // recorded, nothing wiped, and the Sync paths stay quiet about it. A Sync's own commit part and its
     // drain come after its own check, so "another" is: for a commit pass
     // a drain, for a Sync or a drain a commit pass, and for anyone a
     // switch already under way.
@@ -471,7 +471,7 @@ export class Sync2Manager {
           : "branch changed";
     if (this.switchInFlight || (mode === "commit" ? this.running : this.commitInProgress)) {
       this.deps.logger.warn("Sync2: repository changed while another sync runs — not switched now", { what });
-      throw new IdentityUnverifiedError(what);
+      throw new SwitchDeferredError(what);
     }
     this.switchInFlight = true;
     try {
@@ -630,8 +630,10 @@ export class Sync2Manager {
   // false: the deadline passed; nothing was wiped, and the caller's run
   // then meets the guard in reconcileRemoteIdentity.
   //
-  // An automatic run never calls this; one that meets a switch beside
-  // another run is refused by that guard instead.
+  // The automatic runs call it too (owner, 2026-11-20: the old run works
+  // into the void once the repository changed); the timer itself waits
+  // while Settings are being edited. What still meets a switch beside
+  // another run — a gap — is refused by that guard, quietly.
   private switchHold = false;
   // A reconcileRemoteIdentity past its mismatch, until it has recorded
   // the new identity or given up: one switch at a time.

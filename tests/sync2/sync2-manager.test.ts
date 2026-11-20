@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, SwitchDeferredError, UnknownRepoError } from "../../src/errors";
 import BatchClaimer from "../../src/sync2/get-batch";
 import { resetRuntimeState } from "../../src/sync2/reset";
 import { ATTEMPTED_COMMIT_MARKER } from "../../src/sync2/batch-metafile";
@@ -1312,7 +1312,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       const commit = manager.commitOnly();
       await new Promise((r) => setTimeout(r, 5));
       switchToB();
-      await expect(manager.resumeQueue()).rejects.toBeInstanceOf(IdentityUnverifiedError);
+      // Its own type: the click handlers stay quiet about it; a Commit still
+      // words it as "Commit waits for GitHub" (it IS an IdentityUnverifiedError).
+      await expect(manager.resumeQueue()).rejects.toBeInstanceOf(SwitchDeferredError);
       releaseScan();
       await commit;
       expect(cancelledSeen).toBe(false);
@@ -1384,10 +1386,43 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       };
       const sync = manager.syncAll();
       while (!askedOnce) await new Promise((r) => setTimeout(r, 1));
-      await expect(manager.commitOnly()).rejects.toBeInstanceOf(IdentityUnverifiedError);
+      const refused = await manager.commitOnly().then(() => null, (e) => e);
+      expect(refused).toBeInstanceOf(SwitchDeferredError);
+      expect(refused).toBeInstanceOf(IdentityUnverifiedError);
       answer();
       expect(await sync).toBe("done");
       await cleanForB();
+    });
+
+    // Owner, 2026-11-20: no "Stopping…" line, provided an avalanche of
+    // Commit and Sync clicks and timer ticks during the wait is safe. Each
+    // press goes the way main.ts sends it: stopForRepoSwitch, then the run.
+    it("an avalanche of Commits, Syncs and drains during the switch: one wipe, clean for B, nothing escapes", async () => {
+      await setup();
+      const realClear = baselinesRef.clear.bind(baselinesRef);
+      let wipes = 0;
+      baselinesRef.clear = async () => {
+        wipes += 1;
+        return realClear();
+      };
+      const old = (await startOldDrain()).done;
+      switchToB();
+      const press = (run: () => Promise<unknown>) => manager.stopForRepoSwitch({ pollMs: 5 }).then(run);
+      const presses: Array<Promise<unknown>> = [];
+      for (let i = 0; i < 6; i++) {
+        presses.push(press(() => manager.commitOnly()));
+        presses.push(press(() => manager.syncAll()));
+        presses.push(press(() => manager.resumeQueue()));
+        await new Promise((r) => setTimeout(r, 2));
+      }
+      const settled = await Promise.allSettled([old, ...presses]);
+      const escaped = settled.filter(
+        (x) => x.status === "rejected" && !((x as PromiseRejectedResult).reason instanceof SwitchDeferredError),
+      );
+      expect(escaped).toEqual([]);
+      expect(wipes, "exactly one switch").toBe(1);
+      await cleanForB();
+      expect(await manager.syncAll()).toBe("done");
     });
 
     it("same repository: stopForRepoSwitch does nothing — the running drain goes on", async () => {

@@ -315,16 +315,19 @@ the same mismatch, and the whole wipe runs again.
 
 **Never beside another run.** A switch wipes the records that another Sync, drain or
 Commit may still be using; one that ran beside a long drain let the drain write the
-old Repo's anchor and baselines next to the new identity (found 2026-11-20). So a
-Commit or Sync that a person presses after the change first stops whatever still runs,
-without asking. It waits until that run has stopped, at most a minute, and only then
-asks GitHub and switches; the stopped run reports "Sync canceled". If the run does not
-stop in time, nothing is switched: a Commit says "Commit waits for GitHub: repository
-changed", a Sync opens the usual window that asks whether to cancel the running sync.
-An automatic run (the timer, the start-up sync) stops nothing: if it meets a changed
-repository while another run is going, it is refused the same way. Only one switch
-runs at a time. Code: `Sync2Manager.stopForRepoSwitch`, called by the click handlers,
-and the guard in `reconcileRemoteIdentity`.
+old Repo's anchor and baselines next to the new identity (found 2026-11-20). So every
+Commit or Sync that starts after the change — pressed by the person or started by the
+timer or the plugin's start — first stops whatever still runs, without asking: that
+run works for the old Repo, into the void. It waits until the run has stopped, at most
+a minute, and only then asks GitHub and switches; the stopped run reports "Sync
+canceled". If the run does not stop in time, nothing is switched: a Commit says
+"Commit waits for GitHub: repository changed", a person's Sync opens the usual window
+that asks whether to cancel the running sync, an automatic one skips its turn. Only
+one switch runs at a time. A run that still meets a switch beside another run, in a
+gap the stop did not cover, is refused quietly (`SwitchDeferredError`): nothing
+recorded or wiped, nothing on screen — "Sync failed" is for real failures — and the
+run in progress, or the next one, switches. Code: `Sync2Manager.stopForRepoSwitch`,
+called by every Commit and Sync entry, and the guard in `reconcileRemoteIdentity`.
 
 ### 1.5.2 Baselines
 
