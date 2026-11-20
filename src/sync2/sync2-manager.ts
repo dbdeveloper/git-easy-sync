@@ -126,6 +126,11 @@ export interface Sync2ManagerDeps {
   baselines: FileBaselinesStore;
   detector: ChangeDetector;
   batchWriter: BatchWriter;
+  // The start-up repair of a batch a commit left half-written (the claimer's
+  // recoverStaleCommitClaims). Also run by a commit pass that THROWS, inside
+  // its own section, so its `.attempted-commit` claim never outlives it
+  // (H6, 2026-11-20).
+  recoverStaleCommitClaims?: () => Promise<void>;
   syncStore: SyncStore;
   journal: DrainJournal;
   conflictStore: ConflictStoreV2;
@@ -945,6 +950,27 @@ export class Sync2Manager {
         this.currentCommitTarget = t;
         try {
           total += await this.doOneCommitPass(t);
+        } catch (err) {
+          // H6 (2026-11-20): a throw INSIDE a batch write — "Cancel sync"
+          // stopping the worker that hashes a new file, a full disk —
+          // leaves that batch's `.attempted-commit` claim up. Only the
+          // start-up recovery used to take it down, so until a restart
+          // every drain waited 30 s on that dir and took nothing, the
+          // healthy batches behind it included. Repair it now, while this
+          // pass still owns the commit section (no other commit can hold a
+          // claim), with the very repair the start-up runs: the dir is
+          // completed from the vault, or reduced, or discarded — its
+          // changes are still in the vault for the next commit.
+          if (this.deps.recoverStaleCommitClaims) {
+            try {
+              await this.deps.recoverStaleCommitClaims();
+            } catch (repairErr) {
+              this.deps.logger.warn("Sync2 commit pass: repair after a failed commit failed", {
+                err: `${repairErr}`,
+              });
+            }
+          }
+          throw err;
         } finally {
           // COMMIT-PASS-PERF Крок 2: the detector pinned the blobs it
           // stored while hashing; every metafile that references them is

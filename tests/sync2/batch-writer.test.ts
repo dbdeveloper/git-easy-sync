@@ -819,3 +819,121 @@ describe("BatchWriter (Phase 2 group B)", () => {
     );
   });
 });
+
+// H6 (2026-11-20): whatever disk operation of a batch write fails, the
+// repair the commit pass now runs at once (recoverStaleCommitClaims, the
+// same one the start-up runs) leaves NO commit claim, an empty staging
+// area, and a queue the drain claims without waiting — and nothing of the
+// change is lost: it is either in a claimable batch with its bytes, or
+// still in the vault for the next commit. Every write of writeBatch and
+// of consolidateIntoTail is tried, in two stop modes: "throws once" (the
+// process lives on, as after a Cancel) and "dead after k" (nothing more
+// happens until a restart).
+describe("🔑 a batch write stopped at ANY disk operation is repaired to a claimable queue (H6)", () => {
+  const PLUGIN = "git-easy-sync";
+  const MUTATING = new Set(["write", "writeBinary", "rename", "remove", "mkdir", "rmdir", "append"]);
+
+  const fixture = () => {
+    const root = mkdtempSync(path.join(tmpdir(), "bw-h6-"));
+    fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+    const vault = new Vault(root);
+    const store = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN });
+    return { root, vault, store };
+  };
+  // A stable adapter whose k-th MUTATING call fails; "dead" fails all after.
+  const faulty = (vault: Vault, k: number, mode: "once" | "dead") => {
+    let n = 0;
+    let dead = false;
+    const adapter = new Proxy({}, {
+      get: (_t, m: string) => (...a: unknown[]) => {
+        if (MUTATING.has(m)) {
+          n++;
+          if (dead || n === k) {
+            if (mode === "dead") dead = true;
+            throw new Error(`EIO at ${m} #${n}`);
+          }
+        }
+        return (vault.adapter as unknown as Record<string, (...x: unknown[]) => unknown>)[m](...a);
+      },
+    });
+    return { v: { configDir: vault.configDir, adapter }, ops: () => n };
+  };
+  const writerOn = (v: unknown, store: SyncStore) =>
+    new BatchWriter({
+      workerClient: new WorkerClient(),
+      vault: v as never,
+      selfPluginId: PLUGIN,
+      syncStore: store,
+      autoCanonicalize: () => false,
+      logger: { info: () => {}, warn: () => {} },
+    });
+  const added = (p: string, size: number): FileChange => ({ kind: "added", path: p, size, mtime: 1 });
+
+  const check = async (root: string, vault: Vault, store: SyncStore, label: string, files: Record<string, string>) => {
+    await new BatchClaimer({ vault: vault as never, selfPluginId: PLUGIN, syncStore: store, logger: { info: () => {}, warn: () => {} } }).recoverStaleCommitClaims();
+    const q = path.join(root, ".obsidian/plugins", PLUGIN, ".runtime/push-queue");
+    const staging = path.join(root, ".obsidian/plugins", PLUGIN, ".runtime/push-queue-staging");
+    const dirs = fs.existsSync(q) ? fs.readdirSync(q) : [];
+    for (const d of dirs) expect(fs.existsSync(path.join(q, d, ATTEMPTED_COMMIT_MARKER)), `${label}: claim left in ${d}`).toBe(false);
+    if (fs.existsSync(staging)) expect(fs.readdirSync(staging), `${label}: staging`).toEqual([]);
+    let vclock = 0;
+    const claimer = new BatchClaimer({ vault: vault as never, selfPluginId: PLUGIN, syncStore: store,
+      logger: { info: () => {}, warn: () => {} }, pollMs: 300, warnAfterMs: 5000, giveUpAfterMs: 30_000,
+      sleep: async (ms) => { vclock += ms; }, now: () => vclock });
+    const claimed = await claimer.getBatch();
+    expect(vclock, `${label}: the drain waited on a dead claim`).toBe(0);
+    // Nothing lost: every file is in the claimed batch with its bytes, or
+    // untouched in the vault (the next commit re-detects it).
+    for (const [p, content] of Object.entries(files)) {
+      expect(fs.readFileSync(path.join(root, p), "utf8"), `${label}: ${p} in the vault`).toBe(content);
+      const e = claimed?.meta.entries.find((x) => x.path === p);
+      if (e) expect(await store.existInSyncStore(e.sha!), `${label}: ${p}'s bytes`).toBe(true);
+    }
+  };
+
+  for (const mode of ["once", "dead"] as const) {
+    it(`writeBatch, every disk operation, mode "${mode}"`, async () => {
+      const files = { "big.bin": "x".repeat(120 * 1024), "n.md": "note\n" };
+      // Reference run: how many mutating operations a whole write makes.
+      const ref = fixture();
+      for (const [p, c] of Object.entries(files)) fs.writeFileSync(path.join(ref.root, p), c);
+      const r = faulty(ref.vault, -1, mode);
+      await writerOn(r.v, ref.store).writeBatch(Object.entries(files).map(([p, c]) => added(p, c.length)));
+      const total = r.ops();
+      expect(total).toBeGreaterThan(3);
+      rmSync(ref.root, { recursive: true, force: true });
+      for (let k = 1; k <= total; k++) {
+        const f = fixture();
+        for (const [p, c] of Object.entries(files)) fs.writeFileSync(path.join(f.root, p), c);
+        const w = faulty(f.vault, k, mode);
+        await writerOn(w.v, f.store).writeBatch(Object.entries(files).map(([p, c]) => added(p, c.length))).catch(() => {});
+        await check(f.root, f.vault, f.store, `writeBatch k=${k}`, files);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+
+    it(`consolidateIntoTail, every disk operation, mode "${mode}"`, async () => {
+      const files = { "a.md": "a\n", "big.bin": "y".repeat(120 * 1024) };
+      const seedTail = async (f: ReturnType<typeof fixture>) => {
+        fs.writeFileSync(path.join(f.root, "a.md"), files["a.md"]);
+        fs.writeFileSync(path.join(f.root, "big.bin"), files["big.bin"]);
+        await writerOn(f.vault, f.store).writeBatch([added("a.md", 2)]);
+      };
+      const ref = fixture();
+      await seedTail(ref);
+      const r = faulty(ref.vault, -1, mode);
+      await writerOn(r.v, ref.store).consolidateIntoTail([added("big.bin", files["big.bin"].length)]);
+      const total = r.ops();
+      expect(total).toBeGreaterThan(2);
+      rmSync(ref.root, { recursive: true, force: true });
+      for (let k = 1; k <= total; k++) {
+        const f = fixture();
+        await seedTail(f);
+        const w = faulty(f.vault, k, mode);
+        await writerOn(w.v, f.store).consolidateIntoTail([added("big.bin", files["big.bin"].length)]).catch(() => {});
+        await check(f.root, f.vault, f.store, `consolidate k=${k}`, files);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+  }
+});

@@ -1762,6 +1762,15 @@ export default class GitHubSyncPlugin extends Plugin {
       baselines,
       detector,
       batchWriter,
+      // H6: the same repair the start-up runs (above), for a commit pass
+      // that throws inside a batch write.
+      recoverStaleCommitClaims: () =>
+        new BatchClaimer({
+          vault: this.app.vault,
+          selfPluginId: manifest.id,
+          syncStore,
+          logger: this.logger,
+        }).recoverStaleCommitClaims(),
       syncStore,
       journal,
       conflictStore: conflictStoreV2,

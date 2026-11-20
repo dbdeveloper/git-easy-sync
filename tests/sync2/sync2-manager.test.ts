@@ -23,7 +23,9 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, BranchMissingError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
+import BatchClaimer from "../../src/sync2/get-batch";
+import { ATTEMPTED_COMMIT_MARKER } from "../../src/sync2/batch-metafile";
 import { readNetworkErrorMark } from "../../src/sync2/network-boundary";
 import manifest from "../../manifest.json";
 
@@ -224,6 +226,87 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  // H6 (2026-11-20, chapter 6 inventory): a commit that throws INSIDE a
+  // batch write — "Cancel sync" stops the worker hashing a NEW file of
+  // 100 KB or more, which is read and hashed only there — left the
+  // batch's `.attempted-commit` claim up. Only the start-up recovery
+  // removed it, so until Obsidian restarted every drain waited 30 s on
+  // that dir and took NOTHING, a healthy later batch included. The
+  // commit now repairs its own leftover before it lets go of the commit
+  // section — the same repair the start-up runs.
+  describe("🔑 a commit that fails inside a batch write leaves the queue claimable (H6)", () => {
+    const claimer = () => {
+      let vclock = 0;
+      const c = new BatchClaimer({
+        vault: vault as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore: deps.syncStore,
+        logger: { info: () => {}, warn: () => {} },
+        pollMs: 300,
+        warnAfterMs: 5000,
+        giveUpAfterMs: 30_000,
+        sleep: async (ms) => {
+          vclock += ms;
+        },
+        now: () => vclock,
+      });
+      return { c, waited: () => vclock };
+    };
+    const queueDirs = () => {
+      const q = path.join(dir, CONFIG_DIR, "plugins", PLUGIN_ID, ".runtime", "push-queue");
+      return fs.existsSync(q) ? fs.readdirSync(q) : [];
+    };
+    const markersLeft = () => {
+      const q = path.join(dir, CONFIG_DIR, "plugins", PLUGIN_ID, ".runtime", "push-queue");
+      return queueDirs().filter((d) => fs.existsSync(path.join(q, d, ATTEMPTED_COMMIT_MARKER)));
+    };
+
+    it("Cancel while a NEW file is hashed: no claim is left, and the next drain claims the healthy batch at once", async () => {
+      // A writer whose worker refuses the hash once, as a Cancel does.
+      let cancelOnce = true;
+      const worker = new WorkerClient();
+      const realHash = worker.hashGitBlob.bind(worker);
+      worker.hashGitBlob = async (b: ArrayBuffer) => {
+        if (cancelOnce) {
+          cancelOnce = false;
+          throw new CancelledError();
+        }
+        return realHash(b);
+      };
+      deps.batchWriter = new BatchWriter({
+        workerClient: worker,
+        vault: vault as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore: deps.syncStore,
+        autoCanonicalize: () => false,
+        logger: { info: () => {}, warn: () => {} },
+      });
+      deps.recoverStaleCommitClaims = () =>
+        new BatchClaimer({
+          vault: vault as never,
+          selfPluginId: PLUGIN_ID,
+          syncStore: deps.syncStore,
+          logger: { info: () => {}, warn: () => {} },
+        }).recoverStaleCommitClaims();
+      manager = new Sync2Manager(deps);
+
+      fs.writeFileSync(path.join(dir, "big.bin"), Buffer.alloc(120 * 1024, 7));
+      findChangesResult = [{ kind: "added", path: "big.bin", size: 120 * 1024, mtime: 1 }];
+      await manager.commitOnly().catch(() => {});
+      expect(markersLeft()).toEqual([]);
+
+      // A later, healthy commit.
+      fs.writeFileSync(path.join(dir, "b.md"), "b\n");
+      findChangesResult = [{ kind: "added", path: "b.md", size: 2, mtime: 1 }];
+      await manager.commitOnly();
+
+      const { c, waited } = claimer();
+      const first = await c.getBatch();
+      expect(first).not.toBeNull();
+      expect(waited()).toBe(0); // no 30-second wait on a dead claim
+    });
   });
 
   // ── ONE guard for Sync and a standalone drain (owner, 2026-10-09) ──
