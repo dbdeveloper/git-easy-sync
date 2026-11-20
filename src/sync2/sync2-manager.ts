@@ -951,9 +951,11 @@ export class Sync2Manager {
         try {
           total += await this.doOneCommitPass(t);
         } catch (err) {
-          // H6 (2026-11-20): a throw INSIDE a batch write — "Cancel sync"
-          // stopping the worker that hashes a new file, a full disk —
-          // leaves that batch's `.attempted-commit` claim up. Only the
+          // H6 (2026-11-20): a throw INSIDE a batch write — a full disk,
+          // an I/O error, or the shared cancel signal stopping the worker
+          // that hashes a new file (the signal fires only while a DRAIN
+          // runs, so: a standalone commit beside a drain that is
+          // cancelled) — leaves that batch's `.attempted-commit` claim up. Only the
           // start-up recovery used to take it down, so until a restart
           // every drain waited 30 s on that dir and took nothing, the
           // healthy batches behind it included. Repair it now, while this

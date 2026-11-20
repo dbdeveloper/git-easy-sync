@@ -229,8 +229,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
   });
 
   // H6 (2026-11-20, chapter 6 inventory): a commit that throws INSIDE a
-  // batch write — "Cancel sync" stops the worker hashing a NEW file of
-  // 100 KB or more, which is read and hashed only there — left the
+  // batch write — a full disk, an I/O error, or the cancel signal (it
+  // fires only while a drain runs) stopping the worker that hashes a NEW
+  // file of 100 KB or more, read and hashed only there — left the
   // batch's `.attempted-commit` claim up. Only the start-up recovery
   // removed it, so until Obsidian restarted every drain waited 30 s on
   // that dir and took NOTHING, a healthy later batch included. The
@@ -263,7 +264,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       return queueDirs().filter((d) => fs.existsSync(path.join(q, d, ATTEMPTED_COMMIT_MARKER)));
     };
 
-    it("Cancel while a NEW file is hashed: no claim is left, and the next drain claims the healthy batch at once", async () => {
+    it("the hash of a NEW file refused mid-write (as the cancel signal does): no claim is left, and the next drain claims the healthy batch at once", async () => {
       // A writer whose worker refuses the hash once, as a Cancel does.
       let cancelOnce = true;
       const worker = new WorkerClient();
