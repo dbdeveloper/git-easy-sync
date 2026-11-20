@@ -706,6 +706,20 @@ interface FileBaseline {
   on every step, so a per-path loop over many files is not merely slower — it is a
   pattern the code must not use. A full pass (`forEachBucket`) reads each bucket once and does not
   put what it read into the cache, so it does not push out the working set.
+- **One operation at a time.** The Commit and a drain use the same store, often at
+  the same moment. Every operation, reads included, waits until the one before it has
+  finished: a read can push a bucket out of the cache, and pushing it out can write
+  it. Without this order, two writes into one bucket collided and the bucket file
+  could disappear from disk (found 2026-11-20). `forEachBucket` copies one bucket at a
+  time inside that order and calls its function outside it, so the function may use
+  the store itself. Each bucket it sees is whole, but two buckets may come from
+  different moments.
+- **The Commit's time refresh is conditional.** When a Commit finds a file whose time
+  moved but whose bytes still match the baseline, it records the new time
+  (`refreshStatsIfUnchanged`). It does so only if the stored fingerprint is still the
+  one it read: a drain may have recorded a newer one in the meantime, and writing the
+  old one back would make the next Commit report the drain's version as a local edit.
+  A baseline that was removed meanwhile stays removed.
 - **Times after a drain.** The drain writes a new baseline with `mtime: 0` (§1.4,
   step 3). A precise time would be harmful, not just unneeded: if the person edited
   the file during the drain without changing its size, a recorded time could match

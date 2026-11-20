@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { Vault } from "../../mock-obsidian";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
 import FileBaselinesStore, {
   BASELINE_BUCKET_COUNT,
   bucketIdForPath,
@@ -328,3 +328,121 @@ describe("FileBaselinesStore", () => {
     ).toBe(false);
   });
 });
+
+// Found in chapter 6's crash inventory (2026-11-20), confirmed by probe:
+// the store had NO write queue, and the commit pass and a drain share one
+// instance. Two writes into the same bucket at once collided inside
+// atomicWriteFile — one threw ENOENT and the bucket FILE vanished from
+// disk (no .ges-* left for the start-up sweep); memory kept it until the
+// next write to that bucket, and a restart before that lost its
+// baselines. Now every operation goes through one queue (like
+// ConflictStoreV2's saveChain), reads included: a read's eviction can
+// flush, and two concurrent misses of one bucket made two objects.
+describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+  "🔑 FileBaselinesStore serializes its operations ($platform)",
+  ({ platform }) => {
+    let root: string;
+    let vault: Vault;
+    beforeEach(() => {
+      setMockPlatform(platform);
+      root = mkdtempSync(path.join(tmpdir(), "fb-queue-"));
+      fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+      vault = new Vault(root);
+    });
+    afterEach(() => {
+      setMockPlatform("desktop");
+      rmSync(root, { recursive: true, force: true });
+    });
+    const store = (cap?: number) =>
+      new FileBaselinesStore({ vault: vault as never, selfPluginId: "git-easy-sync", ...(cap ? { mruCapacity: cap } : {}) });
+    const sameBucket = (n: number): string[] => {
+      const want = bucketIdForPath("p0.md");
+      const out: string[] = [];
+      for (let i = 0; out.length < n; i++) if (bucketIdForPath(`p${i}.md`) === want) out.push(`p${i}.md`);
+      return out;
+    };
+    const bucketDir = () => path.join(root, ".obsidian/plugins/git-easy-sync/.runtime/file-baselines");
+
+    it("two writes into ONE bucket at once: both land, on disk, nothing left behind", async () => {
+      const [a, b] = sameBucket(2);
+      const s = store();
+      const r = await Promise.allSettled([
+        s.setMany([{ path: a, baselineSha: "A", mtime: 1, size: 1 }]),
+        s.setMany([{ path: b, baselineSha: "B", mtime: 1, size: 1 }]),
+      ]);
+      expect(r.map((x) => x.status)).toEqual(["fulfilled", "fulfilled"]);
+      const fresh = store(); // what the next start reads
+      expect((await fresh.get(a))?.baselineSha).toBe("A");
+      expect((await fresh.get(b))?.baselineSha).toBe("B");
+      expect(fs.readdirSync(bucketDir()).filter((f) => f.includes(".ges-"))).toEqual([]);
+    });
+
+    it("dozens of interleaved operations at cache capacity 1: the disk equals a sequential model", async () => {
+      const s = store(1);
+      const model = new Map<string, string>();
+      const ops: Array<Promise<unknown>> = [];
+      for (let i = 0; i < 60; i++) {
+        const p = `f${i % 17}.md`;
+        if (i % 5 === 4) {
+          model.delete(p);
+          ops.push(s.removeMany([p]));
+        } else if (i % 3 === 2) {
+          ops.push(s.getMany([p, `f${(i + 3) % 17}.md`]));
+        } else {
+          model.set(p, `v${i}`);
+          ops.push(s.setMany([{ path: p, baselineSha: `v${i}`, mtime: i, size: 1 }]));
+        }
+      }
+      const settled = await Promise.allSettled(ops);
+      expect(settled.filter((x) => x.status === "rejected")).toEqual([]);
+      const fresh = store();
+      const disk = new Map<string, string>();
+      for (const p of await fresh.allPaths()) disk.set(p, (await fresh.get(p))!.baselineSha);
+      expect([...disk.entries()].sort()).toEqual([...model.entries()].sort());
+    });
+
+    it("forEachBucket whose callback reads the store does not deadlock", async () => {
+      const s = store();
+      await s.setMany([{ path: "x.md", baselineSha: "X", mtime: 1, size: 1 }]);
+      const seen: string[] = [];
+      await s.forEachBucket(async (files) => {
+        for (const p of files.keys()) seen.push(`${p}:${(await s.get(p))?.baselineSha}`);
+      });
+      expect(seen).toEqual(["x.md:X"]);
+    });
+
+    it("the bucket forEachBucket hands over does not change under a write that lands meanwhile", async () => {
+      const [a, b] = sameBucket(2);
+      const s = store();
+      await s.setMany([{ path: a, baselineSha: "A", mtime: 1, size: 1 }]); // cached now
+      const seen: string[][] = [];
+      await s.forEachBucket(async (files) => {
+        const before = [...files.keys()];
+        await s.setMany([{ path: b, baselineSha: "B", mtime: 1, size: 1 }]);
+        seen.push(before, [...files.keys()]);
+      });
+      expect(seen).toEqual([[a], [a]]);
+      expect((await s.get(b))?.baselineSha).toBe("B");
+    });
+
+    // H7 (2026-11-20): the commit scan's stat refresh is a CONDITIONAL
+    // write inside the queue — it touches a baseline only while it is
+    // still the one the scan read.
+    it("refreshStatsIfUnchanged: same baseline → refreshed; another sha → untouched; removed → not resurrected", async () => {
+      const s = store();
+      await s.setMany([
+        { path: "same.md", baselineSha: "S", mtime: 1, size: 1 },
+        { path: "moved.md", baselineSha: "NEW", mtime: 5, size: 9 },
+      ]);
+      await s.refreshStatsIfUnchanged([
+        { path: "same.md", baselineSha: "S", mtime: 7, size: 2 },
+        { path: "moved.md", baselineSha: "OLD", mtime: 7, size: 2 },
+        { path: "gone.md", baselineSha: "G", mtime: 7, size: 2 },
+      ]);
+      const fresh = store();
+      expect(await fresh.get("same.md")).toEqual({ baselineSha: "S", mtime: 7, size: 2 });
+      expect(await fresh.get("moved.md")).toEqual({ baselineSha: "NEW", mtime: 5, size: 9 });
+      expect(await fresh.get("gone.md")).toBeUndefined();
+    });
+  },
+);

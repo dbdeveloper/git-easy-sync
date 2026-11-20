@@ -816,7 +816,7 @@ export default class ChangeDetector {
     t.checkMs = now() - tCheck;
 
     out.push(...deletions);
-    if (statRefreshes.length > 0) await this.baselines.setMany(statRefreshes);
+    if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
     return out;
   }
 
@@ -905,9 +905,10 @@ export default class ChangeDetector {
       // Unchanged since the last commit. When it also matches the
       // pushed remote (nothing pending, or the pending IS the remote),
       // refresh the stat-cache so later walks short-circuit cheaply.
-      // Collected and flushed as ONE grouped setMany after the scan
+      // Collected and flushed as ONE grouped write after the scan
       // (§2.2.1) — a per-file write-through here would re-write the
-      // same bucket once per touched file.
+      // same bucket once per touched file. The write is conditional
+      // (H7): a drain may have recorded a newer baseline meanwhile.
       if (sha === snap.baselineSha) {
         statRefreshes.push({
           path: file.path,
@@ -986,12 +987,11 @@ export default class ChangeDetector {
     if (h.sha === snap.baselineSha && !h.needsWriteBack) {
       // Touched but unchanged — refresh stat so future calls
       // short-circuit (write-through persists it), then report
-      // "nothing to do".
-      await this.baselines.set(path, {
-        ...snap,
-        mtime: stat.mtime,
-        size: stat.size,
-      });
+      // "nothing to do". Conditional (H7): a drain may have recorded
+      // a newer baseline while this file was being hashed.
+      await this.baselines.refreshStatsIfUnchanged([
+        { path, ...snap, mtime: stat.mtime, size: stat.size },
+      ]);
       return null;
     }
 

@@ -32,6 +32,18 @@
 // spec forbids. Full scans go through forEachBucket, which reads each
 // bucket exactly once and does NOT insert scan-only buckets into the
 // cache (a 64-bucket scan must not wipe the 6-slot MRU).
+//
+// ONE QUEUE (2026-11-20, found writing SYNC2 chapter 6): the commit
+// pass and a drain share this one instance and used to reach it at the
+// same time. Two writes into one bucket then collided inside
+// atomicWriteFile — one threw ENOENT and the bucket FILE vanished from
+// disk (memory kept it until the next write to that bucket; a restart
+// before that lost its baselines). Every public method now runs through
+// `queue`, one at a time, reads included — a read's cache miss can
+// evict, and evicting can flush. The public methods are thin wrappers;
+// the private bodies never call a public method (that would wait on
+// itself). An error reaches its own caller only and does not stop the
+// queue — the same shape as ConflictStoreV2's saveChain.
 
 import { normalizePath, type Vault } from "obsidian";
 import { atomicWriteFile } from "./atomic-write";
@@ -94,6 +106,7 @@ export default class FileBaselinesStore {
   private readonly mruCapacity: number;
   private readonly cache = new Map<string, CachedBucket>();
   private accessCounter = 0;
+  private chain: Promise<unknown> = Promise.resolve();
   // Disk-op counters — used by the write-amplification measurement
   // (METAFILE §4) and by unit tests asserting the §2.2.1 group
   // contract ("N paths in K buckets = K reads / K writes").
@@ -117,6 +130,12 @@ export default class FileBaselinesStore {
 
   private bucketPath(bucketId: string): string {
     return normalizePath(`${this.baselinesDir()}/${bucketId}.json`);
+  }
+
+  private queue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn);
+    this.chain = run.catch(() => {});
+    return run;
   }
 
   private touch(bucket: CachedBucket): void {
@@ -213,23 +232,68 @@ export default class FileBaselinesStore {
 
   // ---- single-path API (for genuinely single-path call sites) ----
 
-  async get(path: string): Promise<FileBaseline | undefined> {
-    const bucket = await this.loadBucket(bucketIdForPath(path));
-    return bucket.files.get(path);
+  get(path: string): Promise<FileBaseline | undefined> {
+    return this.queue(async () => {
+      const bucket = await this.loadBucket(bucketIdForPath(path));
+      return bucket.files.get(path);
+    });
   }
 
-  async set(path: string, entry: FileBaseline): Promise<void> {
-    await this.setMany([{ path, ...entry }]);
+  set(path: string, entry: FileBaseline): Promise<void> {
+    return this.queue(() => this.setManyBody([{ path, ...entry }]));
   }
 
-  async remove(path: string): Promise<void> {
-    await this.removeMany([path]);
+  remove(path: string): Promise<void> {
+    return this.queue(() => this.removeManyBody([path]));
   }
 
   // ---- group API (§2.2.1 — the PRIMARY interface) ----
 
   // Group by bucket, open each bucket exactly once.
-  async getMany(paths: string[]): Promise<Map<string, FileBaseline>> {
+  getMany(paths: string[]): Promise<Map<string, FileBaseline>> {
+    return this.queue(() => this.getManyBody(paths));
+  }
+
+  setMany(entries: Array<{ path: string } & FileBaseline>): Promise<void> {
+    return this.queue(() => this.setManyBody(entries));
+  }
+
+  removeMany(paths: string[]): Promise<void> {
+    return this.queue(() => this.removeManyBody(paths));
+  }
+
+  // The commit scan's stat refresh (H7, 2026-11-20). The scan read a
+  // baseline, found the file's bytes still equal to it and only its
+  // stat moved; it records the new stat at the END of the scan. A drain
+  // may have written a newer baseline (or removed it) in between — the
+  // refresh then must not put the old sha back. So each entry is
+  // written only while the stored baselineSha is still the one the scan
+  // read (`entry.baselineSha`), and an entry that is gone stays gone.
+  refreshStatsIfUnchanged(
+    entries: Array<{ path: string } & FileBaseline>,
+  ): Promise<void> {
+    return this.queue(async () => {
+      for (const [id, group] of groupEntriesByBucket(entries)) {
+        const bucket = await this.loadBucket(id);
+        let changed = false;
+        for (const { path, baselineSha, mtime, size } of group) {
+          const cur = bucket.files.get(path);
+          if (cur === undefined || cur.baselineSha !== baselineSha) continue;
+          if (cur.mtime === mtime && cur.size === size) continue;
+          bucket.files.set(path, { baselineSha, mtime, size });
+          changed = true;
+        }
+        if (changed) {
+          bucket.dirty = true;
+          await this.flushBucket(id, bucket);
+        }
+      }
+    });
+  }
+
+  private async getManyBody(
+    paths: string[],
+  ): Promise<Map<string, FileBaseline>> {
     const out = new Map<string, FileBaseline>();
     for (const [id, group] of groupByBucket(paths)) {
       const bucket = await this.loadBucket(id);
@@ -243,17 +307,10 @@ export default class FileBaselinesStore {
 
   // Group by bucket; each touched bucket is mutated once and flushed
   // once (write-through).
-  async setMany(
+  private async setManyBody(
     entries: Array<{ path: string } & FileBaseline>,
   ): Promise<void> {
-    const byBucket = new Map<string, Array<{ path: string } & FileBaseline>>();
-    for (const e of entries) {
-      const id = bucketIdForPath(e.path);
-      const group = byBucket.get(id);
-      if (group === undefined) byBucket.set(id, [e]);
-      else group.push(e);
-    }
-    for (const [id, group] of byBucket) {
+    for (const [id, group] of groupEntriesByBucket(entries)) {
       const bucket = await this.loadBucket(id);
       for (const { path, baselineSha, mtime, size } of group) {
         bucket.files.set(path, { baselineSha, mtime, size });
@@ -265,7 +322,7 @@ export default class FileBaselinesStore {
 
   // Group by bucket; a bucket is only flushed when something was
   // actually removed from it.
-  async removeMany(paths: string[]): Promise<void> {
+  private async removeManyBody(paths: string[]): Promise<void> {
     for (const [id, group] of groupByBucket(paths)) {
       const bucket = await this.loadBucket(id);
       let changed = false;
@@ -285,6 +342,12 @@ export default class FileBaselinesStore {
   // are served from cache (and touched); disk-only buckets are read
   // WITHOUT being inserted into the cache — a full scan must not
   // wipe the MRU working set.
+  //
+  // Each bucket is taken as a COPY inside the queue, and `fn` runs
+  // outside it: `fn` may call the store (it would wait on itself
+  // otherwise), and the other side's writes go on between buckets.
+  // The visit is therefore not one moment in time across buckets —
+  // each bucket is consistent on its own.
   async forEachBucket(
     fn: (
       files: ReadonlyMap<string, FileBaseline>,
@@ -293,15 +356,18 @@ export default class FileBaselinesStore {
   ): Promise<void> {
     for (let i = 0; i < BASELINE_BUCKET_COUNT; i++) {
       const id = i.toString(16).padStart(2, "0");
-      const cached = this.cache.get(id);
-      if (cached !== undefined) {
-        this.touch(cached);
-        await fn(cached.files, id);
-        continue;
-      }
-      const files = await this.readBucketFromDisk(id);
+      const files = await this.queue(() => this.snapshotBucket(id));
       if (files.size > 0) await fn(files, id);
     }
+  }
+
+  private async snapshotBucket(
+    id: string,
+  ): Promise<Map<string, FileBaseline>> {
+    const cached = this.cache.get(id);
+    if (cached === undefined) return this.readBucketFromDisk(id);
+    this.touch(cached);
+    return new Map(cached.files);
   }
 
   async allPaths(): Promise<string[]> {
@@ -314,12 +380,14 @@ export default class FileBaselinesStore {
 
   // Wipe everything (reset flow). Drops the whole baselines dir and
   // the cache; the next access starts from empty.
-  async clear(): Promise<void> {
-    this.cache.clear();
-    const dir = this.baselinesDir();
-    if (await this.vault.adapter.exists(dir)) {
-      await this.vault.adapter.rmdir(dir, true);
-    }
+  clear(): Promise<void> {
+    return this.queue(async () => {
+      this.cache.clear();
+      const dir = this.baselinesDir();
+      if (await this.vault.adapter.exists(dir)) {
+        await this.vault.adapter.rmdir(dir, true);
+      }
+    });
   }
 
   private async ensureDir(): Promise<void> {
@@ -333,6 +401,19 @@ export default class FileBaselinesStore {
       }
     }
   }
+}
+
+function groupEntriesByBucket(
+  entries: Array<{ path: string } & FileBaseline>,
+): Map<string, Array<{ path: string } & FileBaseline>> {
+  const byBucket = new Map<string, Array<{ path: string } & FileBaseline>>();
+  for (const e of entries) {
+    const id = bucketIdForPath(e.path);
+    const group = byBucket.get(id);
+    if (group === undefined) byBucket.set(id, [e]);
+    else group.push(e);
+  }
+  return byBucket;
 }
 
 function groupByBucket(paths: string[]): Map<string, string[]> {

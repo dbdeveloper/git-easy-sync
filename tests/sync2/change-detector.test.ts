@@ -394,6 +394,54 @@ describe("ChangeDetector", () => {
     });
   });
 
+  // H7 (2026-11-20, found writing SYNC2 chapter 6). The scan finds a
+  // file whose stat moved but whose bytes still equal the baseline (X),
+  // and records the new stat at the end. A drain running at the same
+  // time pulls a newer version Y in between: writes the file and the
+  // baseline Y. The stat refresh used to write X back over Y, and the
+  // NEXT commit then saw Y as a local edit (a spurious change the drain
+  // later found to be nothing). The refresh now writes only while the
+  // baseline is still the one the scan read.
+  describe("🔑 the stat refresh never writes over a newer baseline (H7)", () => {
+    const P = "Notes/h7.md";
+    const setup = async (): Promise<{ shaY: string }> => {
+      writeFile(f.root, P, "x-text");
+      setMtime(f.root, P, 1_000_000_000_000);
+      await f.store.set(P, { baselineSha: await shaOf("x-text"), mtime: 900_000_000_000, size: 6 });
+      const shaY = await shaOf("y-newer-text");
+      // The drain lands right after the scan has read the file.
+      const adapter = f.vault.adapter as unknown as { readBinary: (p: string) => Promise<ArrayBuffer> };
+      Object.defineProperty(f.vault, "adapter", { configurable: true, get: () => adapter });
+      const original = adapter.readBinary;
+      let fired = false;
+      adapter.readBinary = async (p: string) => {
+        const bytes = await original.call(adapter, p);
+        if (p === P && !fired) {
+          fired = true;
+          writeFile(f.root, P, "y-newer-text");
+          setMtime(f.root, P, 2_000_000_000_000);
+          await f.store.set(P, { baselineSha: shaY, mtime: 2_000_000_000_000, size: 12 });
+        }
+        return bytes;
+      };
+      return { shaY };
+    };
+
+    it("full scan: the baseline stays Y and the next scan sees nothing", async () => {
+      const { shaY } = await setup();
+      expect(await f.detector.findChanges()).toEqual([]);
+      expect((await f.store.get(P))?.baselineSha).toBe(shaY);
+      expect(await f.detector.findChanges()).toEqual([]);
+    });
+
+    it("single-path check: the baseline stays Y and the next check sees nothing", async () => {
+      const { shaY } = await setup();
+      expect(await f.detector.findChangeForPath(P)).toBeNull();
+      expect((await f.store.get(P))?.baselineSha).toBe(shaY);
+      expect(await f.detector.findChangeForPath(P)).toBeNull();
+    });
+  });
+
   describe("findChanges() — Pass 2: snapshot-only paths", () => {
     it("emits deleted when snapshot exists and file is gone", async () => {
       await f.store.set("Notes/gone.md", {
