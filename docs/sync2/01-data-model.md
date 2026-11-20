@@ -313,6 +313,18 @@ The order is what makes the wipe safe to interrupt. The new identity is written
 **last**. Until then, a crash leaves the old identity on record, the next sync sees
 the same mismatch, and the whole wipe runs again.
 
+**Never beside another run.** A switch wipes the records that another Sync, drain or
+Commit may still be using; one that ran beside a long drain let the drain write the
+old Repo's anchor and baselines next to the new identity (found 2026-11-20). So a
+Commit or Sync that a person presses after the change first stops whatever still runs,
+without asking. It waits until that run has stopped, at most a minute, and only then
+asks GitHub and switches; the stopped run reports "Sync canceled". If the run does not
+stop in time, nothing is switched, and the press ends as a Commit with no network does.
+An automatic run (the timer, the start-up sync) stops nothing: if it meets a changed
+repository while another run is going, it is refused the same way. Only one switch
+runs at a time. Code: `Sync2Manager.stopForRepoSwitch`, called by the click handlers,
+and the guard in `reconcileRemoteIdentity`.
+
 ### 1.5.2 Baselines
 
 **For.** The *base* of every decision. A baseline records, for one file, the

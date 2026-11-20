@@ -28,6 +28,7 @@ function makePlugin(failure: unknown, startsWithCommit = true) {
   p.tokenExpiredFlag = null;
   p.sync2Manager = {
     isSyncBusy: () => false,
+    stopForRepoSwitch: async () => true,
     recordDrainError: () => {},
     syncAll: async () => { throw failure; },
     resumeQueue: async () => { throw failure; },

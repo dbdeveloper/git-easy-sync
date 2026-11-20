@@ -1103,6 +1103,249 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
   });
 
+  // Repository switched while another Sync, drain or Commit runs (found
+  // writing SYNC2 chapter 6, 2026-11-20, probed). The identity check saw
+  // the new repository, GitHub confirmed it, and the wipe ran UNDER the
+  // other run — which then wrote repo A's anchor and baselines next to
+  // identity B. Owner, 2026-11-20: a PERSON's Commit or Sync after the
+  // change stops whatever runs, unconditionally, waits for it, and only
+  // then switches (stopForRepoSwitch, called by the click handlers). An
+  // automatic run — or anything slipping into a gap — never switches
+  // beside another run: it is refused as "waiting for GitHub", nothing
+  // changed. One switch at a time.
+  describe("🔑 a repository switch never runs beside another Sync, drain or Commit", () => {
+    type Deps = {
+      remoteIdentity: () => unknown;
+      repoExists?: (o: { retry: boolean }) => Promise<boolean>;
+      cancelSignal?: CancelSignal;
+      drainFn?: unknown;
+    };
+    let sig: CancelSignal;
+    let exists: boolean;
+    let releaseOld: () => void;
+    let oldDrainCancelled: boolean;
+    let honourCancel: boolean;
+    let noOldDrain: boolean;
+    const setup = async (): Promise<void> => {
+      await hotMetaRef.update({
+        remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
+        lastSyncCommitSha: "commit-from-repo-A",
+      });
+      await baselinesRef.setMany([{ path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 }]);
+      const d = deps as never as Deps;
+      d.remoteIdentity = () => ({ owner: "me", repo: "repo-A", branch: "main" });
+      sig = new CancelSignal();
+      d.cancelSignal = sig;
+      exists = true;
+      // Like the real client: a request asked while the signal stands is
+      // refused at once (WorkerClient.httpRequest → throwIfCancelled).
+      d.repoExists = async () => {
+        sig.throwIfCancelled();
+        return exists;
+      };
+      oldDrainCancelled = false;
+      honourCancel = true;
+      noOldDrain = false;
+      const gate = new Promise<void>((r) => (releaseOld = r));
+      // The FIRST drain is the old, long one; it ends on Cancel (persisting
+      // nothing, as the real one does) or, released, records what a real
+      // batch end records for repo A. Later drains end at once.
+      d.drainFn = async () => {
+        drainCalls += 1;
+        if (noOldDrain || drainCalls > 1) return okResult();
+        await Promise.race([gate, new Promise<void>((r) => honourCancel && sig.onCancel(r))]);
+        if (honourCancel && sig.isCancelled) {
+          oldDrainCancelled = true;
+          return okResult({ status: "cancelled" });
+        }
+        await hotMetaRef.update({ lastSyncCommitSha: "A-anchor-after-batch" });
+        await baselinesRef.setMany([{ path: "pulled-from-A.md", baselineSha: "sha-A2", mtime: 0, size: 1 }]);
+        return okResult();
+      };
+      manager = new Sync2Manager(deps);
+    };
+    const switchToB = (): void => {
+      (deps as never as Deps).remoteIdentity = () => ({ owner: "me", repo: "repo-B", branch: "main" });
+    };
+    // Returns the run wrapped: an async function returning a bare promise
+    // would wait for it — i.e. for the very drain the test is holding.
+    const startOldDrain = async (): Promise<{ done: Promise<unknown> }> => {
+      const done = manager.resumeQueue();
+      let failed: unknown = null;
+      done.then((v) => (failed = `resolved ${v}`), (e) => (failed = e ?? "rejected"));
+      while (drainCalls === 0) {
+        if (failed !== null) throw new Error(`the old drain did not start: ${failed}`);
+        await new Promise((r) => setTimeout(r, 1));
+      }
+      return { done };
+    };
+    const cleanForB = async (): Promise<void> => {
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-B", branch: "main" });
+      expect(hotMetaRef.getLastSyncCommitSha()).toBeNull();
+      expect(await baselinesRef.allPaths()).toEqual([]);
+    };
+    const stillA = async (): Promise<void> => {
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-A", branch: "main" });
+      expect(hotMetaRef.getLastSyncCommitSha()).toBe("commit-from-repo-A");
+      expect(await baselinesRef.allPaths()).toEqual(["a.md"]);
+    };
+
+    it("Commit during a long drain: the drain is stopped first, then the switch, then the commit runs", async () => {
+      await setup();
+      const old = (await startOldDrain()).done;
+      switchToB();
+      expect(await manager.stopForRepoSwitch()).toBe(true);
+      await old;
+      expect(oldDrainCancelled).toBe(true);
+      findChangesResult = [modified("x.md")];
+      put("x.md", "x");
+      await manager.commitOnly();
+      await cleanForB();
+      expect(writtenBatches.length, "the commit really ran — not silently cancelled").toBe(1);
+    });
+
+    it("Sync during a long drain: the old one ends cancelled, ONE new Sync runs", async () => {
+      await setup();
+      const old = (await startOldDrain()).done;
+      switchToB();
+      await manager.stopForRepoSwitch();
+      await old;
+      expect(await manager.syncAll()).toBe("done");
+      await cleanForB();
+      expect(oldDrainCancelled).toBe(true);
+      expect(drainCalls).toBe(2);
+    });
+
+    it("Sync during a long standalone Commit: the commit stops, the Sync's commit and drain both run", async () => {
+      await setup();
+      noOldDrain = true; // the first drain here is the Sync's own
+      let releaseScan!: () => void;
+      const scanGate = new Promise<void>((r) => (releaseScan = r));
+      const realFind = deps.detector.findChanges;
+      let scans = 0;
+      deps.detector.findChanges = async (hooks) => {
+        scans += 1;
+        if (scans === 1) {
+          while (!hooks?.cancelled?.()) {
+            await Promise.race([scanGate, new Promise((r) => setTimeout(r, 5))]);
+          }
+          throw new CancelledError();
+        }
+        return realFind.call(deps.detector, hooks);
+      };
+      const commit = manager.commitOnly();
+      while (scans === 0) await new Promise((r) => setTimeout(r, 1));
+      switchToB();
+      expect(await manager.stopForRepoSwitch()).toBe(true);
+      await commit;
+      expect(await manager.syncAll()).toBe("done");
+      await cleanForB();
+      expect(scans).toBe(2);
+      expect(drainCalls).toBe(1);
+      releaseScan();
+    });
+
+    it("an AUTOMATIC drain beside a running Commit is refused: nothing cancelled, nothing switched", async () => {
+      await setup();
+      releaseOld(); // if it did start, it must not hang the test
+      let releaseScan!: () => void;
+      const scanGate = new Promise<void>((r) => (releaseScan = r));
+      let cancelledSeen = false;
+      deps.detector.findChanges = async (hooks) => {
+        await scanGate;
+        cancelledSeen = !!hooks?.cancelled?.();
+        return [];
+      };
+      const commit = manager.commitOnly();
+      await new Promise((r) => setTimeout(r, 5));
+      switchToB();
+      await expect(manager.resumeQueue()).rejects.toBeInstanceOf(IdentityUnverifiedError);
+      releaseScan();
+      await commit;
+      expect(cancelledSeen).toBe(false);
+      expect(drainCalls).toBe(0);
+      await stillA();
+    });
+
+    it("GitHub does not know the new repository: the old drain is stopped anyway, nothing is wiped", async () => {
+      await setup();
+      const old = (await startOldDrain()).done;
+      switchToB();
+      exists = false;
+      await manager.stopForRepoSwitch();
+      await old;
+      await expect(manager.commitOnly()).rejects.toBeInstanceOf(UnknownRepoError);
+      expect(oldDrainCancelled).toBe(true);
+      await stillA();
+    });
+
+    it("the old drain does not stop in time: nothing wiped, the hold is released, a later Sync runs", async () => {
+      await setup();
+      honourCancel = false;
+      const old = (await startOldDrain()).done;
+      switchToB();
+      expect(await manager.stopForRepoSwitch({ waitMs: 30, pollMs: 5 })).toBe(false);
+      await stillA();
+      releaseOld();
+      await old;
+      // The person presses Sync again: everything is quiet now.
+      expect(await manager.stopForRepoSwitch()).toBe(true);
+      expect(await manager.syncAll()).toBe("done");
+      await cleanForB();
+    });
+
+    it("a newcomer while the switch waits is refused; a Reset during it keeps its hold", async () => {
+      await setup();
+      honourCancel = false;
+      const old = (await startOldDrain()).done;
+      switchToB();
+      const stopping = manager.stopForRepoSwitch({ waitMs: 2_000, pollMs: 200 });
+      // The old drain is gone, and the waiter has not looked yet: without
+      // the hold a newcomer would start here, and the person's click would
+      // then wait for IT too.
+      releaseOld();
+      await old;
+      expect(await manager.resumeQueue()).toBe("busy");
+      const scansBefore = detectorCalls;
+      expect(await manager.commitOnly()).toBeUndefined();
+      expect(detectorCalls, "a commit is not started under the hold").toBe(scansBefore);
+      manager.holdForReset();
+      expect(await stopping).toBe(true);
+      expect(await manager.syncAll(), "the Reset's hold survives the switch's release").toBe("busy");
+      manager.releaseResetHold();
+    });
+
+    it("one switch at a time: a Commit arriving while a Sync is switching is refused", async () => {
+      await setup();
+      noOldDrain = true;
+      switchToB();
+      let answer!: () => void;
+      const asked = new Promise<void>((r) => (answer = r));
+      let askedOnce = false;
+      (deps as never as Deps).repoExists = async () => {
+        askedOnce = true;
+        await asked; // GitHub is slow to confirm
+        return true;
+      };
+      const sync = manager.syncAll();
+      while (!askedOnce) await new Promise((r) => setTimeout(r, 1));
+      await expect(manager.commitOnly()).rejects.toBeInstanceOf(IdentityUnverifiedError);
+      answer();
+      expect(await sync).toBe("done");
+      await cleanForB();
+    });
+
+    it("same repository: stopForRepoSwitch does nothing — the running drain goes on", async () => {
+      await setup();
+      const old = (await startOldDrain()).done;
+      expect(await manager.stopForRepoSwitch()).toBe(true);
+      expect(sig.isCancelled).toBe(false);
+      releaseOld();
+      await old;
+      expect(oldDrainCancelled).toBe(false);
+    });
+  });
+
   // Owner, 2026-11-17 — what the manager does with the drain's answers
   // about a missing head of main.
   describe("a missing head of main", () => {
