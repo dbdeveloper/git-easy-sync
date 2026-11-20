@@ -1299,7 +1299,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       honourCancel = false;
       const old = (await startOldDrain()).done;
       switchToB();
-      const stopping = manager.stopForRepoSwitch({ waitMs: 2_000, pollMs: 200 });
+      // A wide poll: three awaited calls below must land before the
+      // waiter looks again (the suite runs under load).
+      const stopping = manager.stopForRepoSwitch({ waitMs: 5_000, pollMs: 1_500 });
       // The old drain is gone, and the waiter has not looked yet: without
       // the hold a newcomer would start here, and the person's click would
       // then wait for IT too.

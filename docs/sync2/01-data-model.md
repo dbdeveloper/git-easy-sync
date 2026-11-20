@@ -319,7 +319,8 @@ old Repo's anchor and baselines next to the new identity (found 2026-11-20). So 
 Commit or Sync that a person presses after the change first stops whatever still runs,
 without asking. It waits until that run has stopped, at most a minute, and only then
 asks GitHub and switches; the stopped run reports "Sync canceled". If the run does not
-stop in time, nothing is switched, and the press ends as a Commit with no network does.
+stop in time, nothing is switched: a Commit says "Commit waits for GitHub: repository
+changed", a Sync opens the usual window that asks whether to cancel the running sync.
 An automatic run (the timer, the start-up sync) stops nothing: if it meets a changed
 repository while another run is going, it is refused the same way. Only one switch
 runs at a time. Code: `Sync2Manager.stopForRepoSwitch`, called by the click handlers,

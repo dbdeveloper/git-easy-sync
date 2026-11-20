@@ -492,7 +492,7 @@ describe("the tracked-conflict reminder is for sending, not for Commit", () => {
     const commitFile = vi.fn(async () => ({ kind: "committed" }));
     const resumeQueue = vi.fn(async () => {});
     Object.assign(plugin, {
-      sync2Manager: { commitOnly, commitFile, resumeQueue, isSyncBusy: () => false, stopForRepoSwitch: async () => true },
+      sync2Manager: { commitOnly, commitFile, resumeQueue, isSyncBusy: () => false, repoSwitchPending: () => false, stopForRepoSwitch: async () => true },
       isConfigured: () => true,
       activeFilePath: () => "note.md",
       gateOnTokenExpired: () => false,

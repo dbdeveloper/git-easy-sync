@@ -2017,6 +2017,19 @@ export default class GitHubSyncPlugin extends Plugin {
 
   // ── sync triggers ───────────────────────────────────────────────────
 
+  // The repository in Settings changed: a PERSON's Commit or Sync stops
+  // whatever still runs, without asking, and only then goes on (owner,
+  // 2026-11-20) — a switch beside another run wipes what that run uses.
+  // Called by every person-triggered handler, never by the automatic
+  // Sync. A Sync it stops is announced like any other cancel, "Sync
+  // canceled" — in its commit part only this flag makes it say so.
+  private async stopRunningSyncForRepoSwitch(): Promise<boolean> {
+    if (this.sync2Manager.repoSwitchPending() && this.sync2Manager.isSyncBusy()) {
+      this.syncCancelRequested = true;
+    }
+    return this.sync2Manager.stopForRepoSwitch();
+  }
+
   // forceCommit (E2 §7 menu "Sync All") — always commit + drain, ignoring the
   // syncStartsWithCommit toggle. The command + ribbon callers pass no arg, so
   // they keep honouring the toggle.
@@ -2052,10 +2065,7 @@ export default class GitHubSyncPlugin extends Plugin {
     //     running drain; in the Sync's COMMIT part the scan stops at its
     //     next file (owner, 2026-11-20, H15 b — it used to run to the end)
     //     and the drain is not started (owner, 2026-10-09).
-    // The repository in Settings changed: a person's click stops whatever
-    // still runs, without asking, and only then goes on (owner,
-    // 2026-11-20) — a switch beside another run wipes what that run uses.
-    if (!background) await this.sync2Manager.stopForRepoSwitch();
+    if (!background) await this.stopRunningSyncForRepoSwitch();
     if (this.sync2Manager.isSyncBusy() && background) {
       this.logger.warn("Background sync skipped: a sync is already running");
       return;
@@ -4033,10 +4043,7 @@ export default class GitHubSyncPlugin extends Plugin {
     // enforce() on the same files. NOT the tracked-conflict reminder (owner,
     // 2026-10-31): a commit sends nothing, and that window is about sending.
     if (!(await this.gitignoreGate())) return;
-    // The repository in Settings changed: a person's click stops whatever
-    // still runs, without asking, and only then goes on (owner,
-    // 2026-11-20) — a switch beside another run wipes what that run uses.
-    await this.sync2Manager.stopForRepoSwitch();
+    await this.stopRunningSyncForRepoSwitch();
     try {
       await this.sync2Manager.commitOnly();
     } catch (err) {
@@ -4069,10 +4076,7 @@ export default class GitHubSyncPlugin extends Plugin {
     // queue another drain attempt. The Settings drain-status
     // section + the [Cancel sync] command remain available for
     // direct control.
-    // The repository in Settings changed: a person's click stops whatever
-    // still runs, without asking, and only then goes on (owner,
-    // 2026-11-20) — a switch beside another run wipes what that run uses.
-    await this.sync2Manager.stopForRepoSwitch();
+    await this.stopRunningSyncForRepoSwitch();
     // The SAME guard as Sync (owner, 2026-10-09): a running Sync — its
     // commit part included — or drain means this drain is not started.
     if (this.sync2Manager.isSyncBusy()) {
@@ -4122,10 +4126,7 @@ export default class GitHubSyncPlugin extends Plugin {
     // Same gate as commit() above — one file or all of them, the rules
     // deciding what may travel are the same rules (and no reminder either).
     if (!(await this.gitignoreGate())) return;
-    // The repository in Settings changed: a person's click stops whatever
-    // still runs, without asking, and only then goes on (owner,
-    // 2026-11-20) — a switch beside another run wipes what that run uses.
-    await this.sync2Manager.stopForRepoSwitch();
+    await this.stopRunningSyncForRepoSwitch();
     try {
       const outcome = await this.sync2Manager.commitFile(path);
       if (outcome.kind === "ignored") {
