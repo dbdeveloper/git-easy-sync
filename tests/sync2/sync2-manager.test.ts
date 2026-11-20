@@ -607,6 +607,59 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
   });
 
+  // Found 2026-11-20 (probed): the shared cancel signal was raised by a
+  // Cancel and lowered only when the NEXT drain started. In between every
+  // request through the GitHub client was refused at once as "Sync
+  // cancelled" — the History list of versions, the repository check of a
+  // Commit. Owner: the drain stopped, the task is done, the signal comes
+  // down at its end, whatever the end.
+  describe("🔑 the cancel signal comes down when a drain ends", () => {
+    let sig: CancelSignal;
+    const withSignal = (fn: () => Promise<DrainResult>): void => {
+      sig = new CancelSignal();
+      (deps as never as { cancelSignal: CancelSignal }).cancelSignal = sig;
+      (deps as never as { drainFn: () => Promise<DrainResult> }).drainFn = async () => {
+        drainCalls += 1;
+        return fn();
+      };
+      manager = new Sync2Manager(deps);
+    };
+    const startAndCancel = async (): Promise<Promise<unknown>> => {
+      const run = manager.resumeQueue().catch((e) => e);
+      while (drainCalls === 0) await new Promise((r) => setTimeout(r, 1));
+      manager.cancelDrain();
+      expect(sig.isCancelled).toBe(true);
+      return run;
+    };
+
+    it("a cancelled drain", async () => {
+      withSignal(async () => {
+        while (!sig.isCancelled) await new Promise((r) => setTimeout(r, 1));
+        return okResult({ status: "cancelled" });
+      });
+      await (await startAndCancel());
+      expect(sig.isCancelled).toBe(false);
+    });
+
+    it("a drain that throws after the cancel", async () => {
+      withSignal(async () => {
+        while (!sig.isCancelled) await new Promise((r) => setTimeout(r, 1));
+        throw new Error("disk full");
+      });
+      expect(await (await startAndCancel())).toBeInstanceOf(Error);
+      expect(sig.isCancelled).toBe(false);
+    });
+
+    it("a drain that finished ok although a cancel arrived", async () => {
+      withSignal(async () => {
+        while (!sig.isCancelled) await new Promise((r) => setTimeout(r, 1));
+        return okResult();
+      });
+      await (await startAndCancel());
+      expect(sig.isCancelled).toBe(false);
+    });
+  });
+
   // ── H3: drain re-entrancy collapse ─────────────────────────────────
 
   it("H3: a second entry point arriving MID-DRAIN collapses into the running drain", async () => {
@@ -1538,12 +1591,14 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
   it("cancelDrain fires the shared cancel signal; the next drain starts with it re-armed", async () => {
     const signal = new CancelSignal();
-    signal.cancel(); // left over from an earlier cancelled sync
+    signal.cancel(); // left over (before 2026-11-20 a cancelled drain left it up)
     (deps as unknown as { cancelSignal: CancelSignal }).cancelSignal = signal;
     let armedAtStart: boolean | null = null;
+    let firedInside: boolean | null = null;
     deps.drainFn = async () => {
       armedAtStart = !signal.isCancelled;
       await signal.sleep(10_000); // "a retry pause" — must end on cancel
+      firedInside = signal.isCancelled;
       return okResult({ status: signal.isCancelled ? "cancelled" : "ok" });
     };
     const t0 = Date.now();
@@ -1552,7 +1607,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     manager.cancelDrain();
     await p;
     expect(armedAtStart).toBe(true);
-    expect(signal.isCancelled).toBe(true);
+    expect(firedInside).toBe(true);
+    // ...and lowered again once the drain is over (owner, 2026-11-20).
+    expect(signal.isCancelled).toBe(false);
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 

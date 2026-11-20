@@ -2124,9 +2124,13 @@ export default class GitHubSyncPlugin extends Plugin {
       // DOT-FILES §8.1.6 — the FIRST successful drain removes from the
       // remote the nested `.gitignore` files the migration consolidated.
       // Inside the try on purpose: a sync that threw must not delete
-      // anything. Costs one small LOCAL read when there is nothing pending,
-      // which is every sync but one.
-      await this.cleanupMigratedGitignoresOnRemote();
+      // anything. Nor one that was cancelled or failed without a throw:
+      // until 2026-11-20 only the cancel signal, left up by accident,
+      // stopped the step there. Costs one small LOCAL read when there is
+      // nothing pending, which is every sync but one.
+      if (!this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
+        await this.cleanupMigratedGitignoresOnRemote();
+      }
     } catch (err) {
       // Log BEFORE the Notice so the user-visible toast and the
       // logged record always agree. Without this, the only artifact

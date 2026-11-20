@@ -913,7 +913,11 @@ attempts are used up, the drain stops and leaves its records for the next attemp
 
 **Cancel.** The drain checks for Cancel before each batch, before each file of a
 batch, before sending a batch, before finalize, and before each file of the vault
-phase; a Cancel also stops a request or a merge that is in progress. A cancelled
+phase; a Cancel also stops a request or a merge that is in progress. That stop is
+one shared signal for every request to GitHub, and it is lowered again when the drain
+ends, however it ends — until 2026-11-20 only the next drain's start lowered it, and
+in between every request outside a sync (the History list of versions, a Commit's
+repository check) was refused as "Sync cancelled". A cancelled
 drain saves nothing extra: what it has already completed — batches on GitHub and their
 saved records, files already written to the vault — stays, and the journal tells the
 next drain to repeat the rest. Chapter 6 explains why stopping at any of these points

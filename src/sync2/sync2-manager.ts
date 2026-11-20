@@ -624,10 +624,9 @@ export class Sync2Manager {
   // A PERSON's Commit or Sync after the change stops whatever runs,
   // unconditionally — no question asked: the click handlers call this
   // first. It holds new runs off (no await before the flag), cancels the
-  // drain and the commit scan, waits for quiet with Reset's deadline,
-  // and lowers the shared cancel signal again, which otherwise refuses
-  // every later request (WorkerClient.httpRequest) until the next drain
-  // starts — the caller's own "does the repository exist?" included.
+  // drain and the commit scan, and waits for quiet with Reset's
+  // deadline. The stopped drain lowers the shared cancel signal at its
+  // end, so the caller's own "does the repository exist?" goes through.
   // false: the deadline passed; nothing was wiped, and the caller's run
   // then meets the guard in reconcileRemoteIdentity.
   //
@@ -655,14 +654,7 @@ export class Sync2Manager {
   async stopForRepoSwitch(
     opts: { waitMs?: number; pollMs?: number } = {},
   ): Promise<boolean> {
-    if (!this.repoSwitchPending()) return true;
-    if (this.isIdleForReset()) {
-      // A run stopped earlier (an earlier click whose wait ran out, a
-      // Cancel) leaves the signal up: drain() lowers it only when the
-      // next drain STARTS, and the switch asks GitHub before that.
-      this.deps.cancelSignal?.reset();
-      return true;
-    }
+    if (!this.repoSwitchPending() || this.isIdleForReset()) return true;
     if (this.switchHold) return false; // another click is already stopping them
     this.switchHold = true;
     let idle = false;
@@ -682,10 +674,10 @@ export class Sync2Manager {
     } finally {
       this.switchHold = false;
       // Only once nothing runs: a run still stopping keeps its cancel.
+      // (The drain's signal is lowered by the drain itself, at its end.)
       if (idle) {
         if (!this.resetHold) this.commitCancelRequested = false;
         this.cancelBeforeDrain = false;
-        this.deps.cancelSignal?.reset();
       }
     }
   }
@@ -1776,6 +1768,12 @@ export class Sync2Manager {
       // Scope belongs to the operation, not to the object — see
       // ChangeDetector.endScan.
       this.deps.detector.endScan();
+      // The signal exists to stop THIS drain's requests; it is over. Left
+      // up (until 2026-11-20 only the next drain's START lowered it), it
+      // refused every request through the GitHub client — the History
+      // list, a Commit's repository check — as "Sync cancelled" until
+      // the next drain. Before the idle event: listeners run on it.
+      this.deps.cancelSignal?.reset();
       this.running = false;
       this.emitDrainStatus({
         state: "idle",
