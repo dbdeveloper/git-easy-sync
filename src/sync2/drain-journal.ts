@@ -200,8 +200,18 @@ export default class DrainJournal {
 
   // Epilogue step 4: a completed drain removes the journal —
   // its absence is what tells the next run "previous drain finished".
+  // The OLDER slot goes first (H2, 2026-11-20): a stop after the first
+  // remove then leaves the newest journal — the same state as a stop just
+  // before clear(), which the epilogue's redo already handles — and never
+  // an older one the anchor has long passed. A slot that does not parse
+  // counts as the oldest.
   async clear(): Promise<void> {
-    for (const slot of ["a", "b"] as const) {
+    const a = await this.readSlot("a");
+    const b = await this.readSlot("b");
+    const seqA = a === null ? -1 : a.seq;
+    const seqB = b === null ? -1 : b.seq;
+    const order: Slot[] = seqA <= seqB ? ["a", "b"] : ["b", "a"];
+    for (const slot of order) {
       const p = this.slotPath(slot);
       if (await this.vault.adapter.exists(p)) {
         await this.vault.adapter.remove(p);

@@ -161,3 +161,47 @@ describe("fileInfo JSON keeps a sibling's originSha", () => {
     expect(fileInfoFromJson(json).originSha).toBeUndefined();
   });
 });
+
+// H2 (2026-11-20, chapter 6 inventory): clear() removed slot "a", then
+// slot "b", whichever was newer. After three batch saves the slots are
+// a = seq 2 (newest), b = seq 1; a stop after the first remove left the
+// OLDER journal, and the next drain resumed from a batch the anchor had
+// long passed. Now the older slot goes first: a stop in between leaves
+// the newest journal — the same state as a stop just before clear(),
+// which the epilogue's 3→4 crash cell already pins (drain.test.ts).
+describe("🔑 DrainJournal.clear stopped after its first remove leaves the NEWEST journal (H2)", () => {
+  it("three saves, then a stop inside clear() → load() gives the third", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "journal-h2-"));
+    try {
+      fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+      const vault = new Vault(root);
+      const j = new DrainJournal({ vault: vault as never, selfPluginId: "git-easy-sync" });
+      for (const n of [1, 2, 3]) {
+        const s = emptyDrainState();
+        s.trackedFiles.set("x.md", {
+          base: { ...emptyFileInfo(), path: "x.md", sha: `after-batch-${n}` },
+          remote: { ...emptyFileInfo(), path: "x.md", sha: `after-batch-${n}` },
+          isManualConflict: false,
+        });
+        await j.persist(s);
+      }
+      let removes = 0;
+      const stopping = {
+        configDir: vault.configDir,
+        adapter: new Proxy({}, {
+          get: (_t, m: string) => (...a: unknown[]) => {
+            if (m === "remove" && ++removes === 2) throw new Error("killed");
+            return (vault.adapter as unknown as Record<string, (...x: unknown[]) => unknown>)[m](...a);
+          },
+        }),
+      };
+      await new DrainJournal({ vault: stopping as never, selfPluginId: "git-easy-sync" }).clear().catch(() => {});
+      expect((await j.load())?.trackedFiles.get("x.md")?.base.sha).toBe("after-batch-3");
+      // …and a clear that is not stopped removes both.
+      await j.clear();
+      expect(await j.load()).toBeNull();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
