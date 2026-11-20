@@ -595,10 +595,15 @@ export default class GitHubSyncPlugin extends Plugin {
       try {
         if (await hasResetMarker(this.app.vault, manifest.id)) {
           await wipeRuntimeDir(this.app.vault, manifest.id);
-          // Same rule as resetPluginState's — see resetSettingsInPlace.
-          // Harmless today (this runs before initSync2) and written the
-          // same way so the invariant has no exceptions to remember.
-          this.resetSettingsInPlace();
+          // The settings are NOT loaded yet (loadSettings runs below), so
+          // there is no live object to reset in place and nobody holds a
+          // reference to one: the defaults simply become the settings.
+          // This line used to call resetSettingsInPlace(), whose
+          // Object.keys(undefined) threw; the catch kept the marker, and
+          // every later start wiped .runtime/ again while the settings
+          // were never reset (found 2026-11-20, tests/main-interrupted-
+          // reset.test.ts).
+          this.settings = Object.assign({}, DEFAULT_SETTINGS);
           await this.saveSettings();
           await removeResetMarker(this.app.vault, manifest.id);
           this.logger?.warn("An interrupted reset was completed on load");
