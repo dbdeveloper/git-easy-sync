@@ -381,13 +381,19 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       const s = store(1);
       const model = new Map<string, string>();
       const ops: Array<Promise<unknown>> = [];
+      // A read answers with the state at the moment it was asked: the
+      // queue makes "asked" an exact point in the sequence.
+      const reads: Array<{ got: Promise<Map<string, FileBaseline>>; want: Array<[string, string]> }> = [];
       for (let i = 0; i < 60; i++) {
         const p = `f${i % 17}.md`;
         if (i % 5 === 4) {
           model.delete(p);
           ops.push(s.removeMany([p]));
         } else if (i % 3 === 2) {
-          ops.push(s.getMany([p, `f${(i + 3) % 17}.md`]));
+          const asked = [p, `f${(i + 3) % 17}.md`];
+          const got = s.getMany(asked);
+          reads.push({ got, want: asked.filter((q) => model.has(q)).map((q) => [q, model.get(q)!] as [string, string]) });
+          ops.push(got);
         } else {
           model.set(p, `v${i}`);
           ops.push(s.setMany([{ path: p, baselineSha: `v${i}`, mtime: i, size: 1 }]));
@@ -399,6 +405,51 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       const disk = new Map<string, string>();
       for (const p of await fresh.allPaths()) disk.set(p, (await fresh.get(p))!.baselineSha);
       expect([...disk.entries()].sort()).toEqual([...model.entries()].sort());
+      for (const r of reads) {
+        const got = [...(await r.got).entries()].map(([q, e]) => [q, e.baselineSha]);
+        expect(got.sort()).toEqual(r.want.sort());
+      }
+    });
+
+    it("a failed write rejects only its own caller; the write queued behind it still lands", async () => {
+      const [a, b] = sameBucket(2);
+      const s = store();
+      const real = vault.adapter;
+      let failed = false;
+      const once = (fn: (...args: never[]) => Promise<unknown>) => async (...args: never[]) => {
+        if (!failed) {
+          failed = true;
+          throw new Error("disk full");
+        }
+        return fn.apply(real, args);
+      };
+      const spy = vi.spyOn(vault, "adapter", "get").mockReturnValue({
+        ...real,
+        write: once(real.write as never),
+        writeBinary: once(real.writeBinary as never),
+      } as never);
+      const r = await Promise.allSettled([
+        s.setMany([{ path: a, baselineSha: "A", mtime: 1, size: 1 }]),
+        s.setMany([{ path: b, baselineSha: "B", mtime: 1, size: 1 }]),
+      ]);
+      spy.mockRestore();
+      expect(r.map((x) => x.status)).toEqual(["rejected", "fulfilled"]);
+      // The second flush wrote the whole bucket — the first one's entry with it.
+      const fresh = store();
+      expect((await fresh.get(b))?.baselineSha).toBe("B");
+      expect((await fresh.get(a))?.baselineSha).toBe("A");
+    });
+
+    it("clear takes its turn: a write asked before it is wiped, a write asked after it survives", async () => {
+      const s = store();
+      await Promise.all([
+        s.setMany([{ path: "before.md", baselineSha: "1", mtime: 1, size: 1 }]),
+        s.clear(),
+        s.setMany([{ path: "after.md", baselineSha: "2", mtime: 1, size: 1 }]),
+      ]);
+      const fresh = store();
+      expect(await fresh.get("before.md")).toBeUndefined();
+      expect((await fresh.get("after.md"))?.baselineSha).toBe("2");
     });
 
     it("forEachBucket whose callback reads the store does not deadlock", async () => {
