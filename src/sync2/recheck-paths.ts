@@ -118,10 +118,17 @@ export async function readRecheckPaths(
   selfPluginDir: string,
 ): Promise<RecheckRequest> {
   const file = recheckMarkerPath(pluginDir);
-  let raw: string;
+  // The note AND its rewrite file, always as a union (H3, 2026-11-20). On
+  // mobile the consumed-path rewrite is remove(note) → rename(tmp, note);
+  // an app killed between the two leaves only the rewrite file, and a
+  // reader of the note alone forgot every path still owed. A path appended
+  // while only the rewrite file exists lands in a fresh note — reading
+  // just one of the two would hide the other half.
+  const raws: string[] = [];
   try {
-    if (!(await adapter.exists(file))) return { paths: [], torn: false };
-    raw = await adapter.read(file);
+    for (const p of [file, `${file}${REWRITE_SUFFIX}`]) {
+      if (await adapter.exists(p)) raws.push(await adapter.read(p));
+    }
   } catch {
     // ⚠️ Unreadable is NOT "nothing owed". Dropping it silently is the
     // fail-silent direction this note exists to prevent, so fall back
@@ -137,13 +144,15 @@ export async function readRecheckPaths(
   // was never written. The fragment is dropped instead — the one
   // request it represents is lost, which is the mechanism's own
   // worst case and not a corruption.
-  const complete = raw.slice(0, raw.lastIndexOf("\n") + 1);
   const paths = [
     ...new Set(
-      complete
-        .split("\n")
-        .map((l) => l.trim())
-        .filter((l) => l !== ""),
+      raws.flatMap((raw) =>
+        raw
+          .slice(0, raw.lastIndexOf("\n") + 1)
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l !== ""),
+      ),
     ),
   ];
   return { paths, torn: false };
@@ -191,9 +200,12 @@ export async function clearRecheckPaths(
   pluginDir: string,
 ): Promise<void> {
   const file = recheckMarkerPath(pluginDir);
-  try {
-    if (await adapter.exists(file)) await adapter.remove(file);
-  } catch {
-    // Best-effort: a note that survives costs one redundant question.
+  // The rewrite file too: the reader takes the union of both (H3).
+  for (const p of [file, `${file}${REWRITE_SUFFIX}`]) {
+    try {
+      if (await adapter.exists(p)) await adapter.remove(p);
+    } catch {
+      // Best-effort: a note that survives costs one redundant question.
+    }
   }
 }

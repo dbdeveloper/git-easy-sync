@@ -9,7 +9,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtempSync, rmSync } from "fs";
 import * as os from "os";
 import * as path from "path";
-import { Vault as MockVault } from "../../mock-obsidian";
+import { Vault as MockVault, setMockPlatform } from "../../mock-obsidian";
 import {
   addRecheckPaths,
   readRecheckPaths,
@@ -155,3 +155,66 @@ describe("the recheck note", () => {
     }
   });
 });
+
+// H3 (2026-11-20, chapter 6 inventory): on mobile the consumed-path
+// rewrite is remove(note) → rename(tmp, note), because Capacitor's rename
+// refuses an existing target. An app killed between the two left only
+// the `.rewriting` file, which nothing read — every path still owed was
+// forgotten, and those files' remote changes stayed behind the advanced
+// anchor for good. The reader now takes the UNION of the note and the
+// rewrite file (a path appended while only the rewrite file exists must
+// not hide the rest), and clearing removes both.
+describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+  "🔑 the recheck note survives a stop inside its rewrite ($platform)",
+  ({ platform }) => {
+    const REWRITE = `${recheckMarkerPath(PLUGIN_DIR)}.rewriting`;
+
+    it("killed between remove and rename: the owed paths are still read", async () => {
+      setMockPlatform(platform);
+      const f = fixture();
+      try {
+        await addRecheckPaths(f.adapter, PLUGIN_DIR, ["a.md", "b.md", "c.md"]);
+        // The state a stop between the two steps leaves: no note, the
+        // rewrite file holding what was still owed.
+        await f.adapter.write(REWRITE, "b.md\nc.md\n");
+        await f.adapter.remove(recheckMarkerPath(PLUGIN_DIR));
+        expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths.sort()).toEqual(["b.md", "c.md"]);
+      } finally {
+        setMockPlatform("desktop");
+        f.cleanup();
+      }
+    });
+
+    it("a path appended while only the rewrite file exists does not hide the others", async () => {
+      setMockPlatform(platform);
+      const f = fixture();
+      try {
+        await f.adapter.write(REWRITE, "b.md\nc.md\n");
+        await addRecheckPaths(f.adapter, PLUGIN_DIR, ["d.md"]);
+        expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths.sort()).toEqual(["b.md", "c.md", "d.md"]);
+        // …and the next consume keeps every path but the one it drops.
+        await dropRecheckPath(f.adapter, PLUGIN_DIR, "c.md");
+        expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths.sort()).toEqual(["b.md", "d.md"]);
+        expect(await f.adapter.exists(REWRITE)).toBe(false);
+      } finally {
+        setMockPlatform("desktop");
+        f.cleanup();
+      }
+    });
+
+    it("clearing removes the rewrite file too", async () => {
+      setMockPlatform(platform);
+      const f = fixture();
+      try {
+        await addRecheckPaths(f.adapter, PLUGIN_DIR, ["a.md"]);
+        await f.adapter.write(REWRITE, "b.md\n");
+        await clearRecheckPaths(f.adapter, PLUGIN_DIR);
+        expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths).toEqual([]);
+        expect(await f.adapter.exists(REWRITE)).toBe(false);
+      } finally {
+        setMockPlatform("desktop");
+        f.cleanup();
+      }
+    });
+  },
+);
