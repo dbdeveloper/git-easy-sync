@@ -1265,6 +1265,13 @@ export default class GitHubSyncPlugin extends Plugin {
       selfPluginId: manifest.id,
       cancelDrain: () => this.sync2Manager?.cancelDrain(),
       isDrainRunning: () => this.sync2Manager?.isDrainRunning() ?? false,
+      // H15 (owner, 2026-11-20, option b): hold every Sync and commit for
+      // the whole reset, stop the commit scan in flight, and wipe only
+      // when nothing runs — a commit in flight used to write into the
+      // fresh .runtime/ after the wipe.
+      holdForReset: () => this.sync2Manager?.holdForReset(),
+      releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
+      isIdleForReset: () => this.sync2Manager?.isIdleForReset() ?? true,
       reinitStores: async () => {
         // Every store that caches runtime state re-reads the (now
         // empty) disk — without this, write-through would resurrect

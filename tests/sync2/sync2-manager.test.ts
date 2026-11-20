@@ -25,6 +25,7 @@ import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
 import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
 import BatchClaimer from "../../src/sync2/get-batch";
+import { resetRuntimeState } from "../../src/sync2/reset";
 import { ATTEMPTED_COMMIT_MARKER } from "../../src/sync2/batch-metafile";
 import { readNetworkErrorMark } from "../../src/sync2/network-boundary";
 import manifest from "../../manifest.json";
@@ -226,6 +227,203 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  // H15 (2026-11-20, probed): Reset waited only for a DRAIN. A commit pass
+  // in flight went on after the wipe and wrote into the fresh `.runtime/`
+  // — stale baselines (its stat refreshes), a batch counted against the
+  // old baselines, their bytes — and the first Sync after the reset kept
+  // them. With a new repository the cold-start discovery then took a stale
+  // baseline's path as deleted on GitHub (the file left the vault) or as
+  // changed there (the person's content silently replaced). Owner,
+  // 2026-11-20, option (b): Reset HOLDS every Sync and Commit from its
+  // start to its end, cancels the one in flight — the scan now stops on a
+  // cancel between files — and wipes only once nothing runs.
+  describe("🔑 Reset holds syncs and commits, and never wipes under a commit (H15)", () => {
+    const runtime = () => path.join(dir, CONFIG_DIR, "plugins", PLUGIN_ID, ".runtime");
+    const walk = (d: string, base = d): string[] =>
+      fs.existsSync(d)
+        ? fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+            e.isDirectory() ? walk(path.join(d, e.name), base) : [path.relative(base, path.join(d, e.name))],
+          )
+        : [];
+    const realScanner = () =>
+      new ChangeDetector({
+        vault: vault as never,
+        hotMeta: hotMetaRef,
+        baselines: baselinesRef,
+        gi: new GI(dir),
+        configDir: CONFIG_DIR,
+        selfPluginId: PLUGIN_ID,
+        vaultRoot: dir,
+        syncConfigDir: () => true,
+      });
+    const resetDeps = () => ({
+      vault: vault as never,
+      selfPluginId: PLUGIN_ID,
+      cancelDrain: () => manager.cancelDrain(),
+      isDrainRunning: () => manager.isDrainRunning(),
+      holdForReset: () => manager.holdForReset(),
+      releaseResetHold: () => manager.releaseResetHold(),
+      isIdleForReset: () => manager.isIdleForReset(),
+      reinitStores: async () => {
+        await hotMetaRef.load();
+        await baselinesRef.clear();
+      },
+    });
+    const enc = (t: string) => new TextEncoder().encode(t).buffer as ArrayBuffer;
+
+    it("a Reset during the commit scan leaves NOTHING of that commit in the fresh .runtime/", async () => {
+      // a.md: same content, older mtime → a stat refresh; b.md changed → a batch.
+      fs.writeFileSync(path.join(dir, "a.md"), "a\n");
+      fs.writeFileSync(path.join(dir, "b.md"), "b-changed\n");
+      fs.writeFileSync(path.join(dir, "c.md"), "c\n");
+      await baselinesRef.setMany([
+        { path: "a.md", baselineSha: await calculateGitBlobSHA(enc("a\n")), mtime: 1, size: 2 },
+        { path: "b.md", baselineSha: await calculateGitBlobSHA(enc("b\n")), mtime: 1, size: 2 },
+        { path: "c.md", baselineSha: await calculateGitBlobSHA(enc("c\n")), mtime: 1, size: 2 },
+      ]);
+      deps.detector = realScanner();
+      deps.batchWriter = new BatchWriter({
+        workerClient: new WorkerClient(),
+        vault: vault as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore: deps.syncStore,
+        autoCanonicalize: () => false,
+        logger: { info: () => {}, warn: () => {} },
+      });
+      manager = new Sync2Manager(deps);
+      // The reset starts while the scan reads its first file.
+      const adapter = vault.adapter as unknown as Record<string, unknown>;
+      const realRead = (adapter.readBinary as (p: string) => Promise<ArrayBuffer>).bind(adapter);
+      let reset: Promise<unknown> | null = null;
+      adapter.readBinary = async (p: string) => {
+        if (reset === null) reset = resetRuntimeState(resetDeps(), { drainWaitMs: 5000, pollMs: 5 });
+        return realRead(p);
+      };
+      Object.defineProperty(vault, "adapter", { get: () => adapter, configurable: true });
+      await manager.commitOnly().catch(() => {});
+      expect(await reset).toBe("done");
+      expect(walk(runtime())).toEqual([]);
+    });
+
+    it("a cancel before ANY file of the scan, then a clean commit → the queue and the baselines of an uncancelled commit", async () => {
+      // Changed files (read in the check stage) and one with only a newer
+      // mtime (a stat refresh), so every file of the scan is a stop point.
+      const seed = async () => {
+        for (const n of ["a", "b", "c", "d"]) {
+          fs.writeFileSync(path.join(dir, `${n}.md`), `${n}-changed\n`);
+          await baselinesRef.setMany([{ path: `${n}.md`, baselineSha: await calculateGitBlobSHA(enc(`${n}\n`)), mtime: 1, size: 2 }]);
+        }
+        fs.writeFileSync(path.join(dir, "same.md"), "same\n");
+        await baselinesRef.setMany([{ path: "same.md", baselineSha: await calculateGitBlobSHA(enc("same\n")), mtime: 1, size: 5 }]);
+      };
+      const queueEntries = () => {
+        const q = path.join(runtime(), "push-queue");
+        if (!fs.existsSync(q)) return [];
+        return fs.readdirSync(q).flatMap((d) => {
+          const meta = JSON.parse(fs.readFileSync(path.join(q, d, "meta.json"), "utf8")) as { entries: Array<{ path: string; sha: string }> };
+          return meta.entries.map((e) => `${e.path}@${e.sha}`);
+        }).sort();
+      };
+      const baselineView = async () => {
+        const out: string[] = [];
+        for (const p of (await baselinesRef.allPaths()).sort()) {
+          const b = await baselinesRef.get(p);
+          out.push(`${p}@${b?.baselineSha}/${b?.size}`);
+        }
+        return out;
+      };
+      const fresh = () => {
+        deps.detector = realScanner();
+        deps.batchWriter = new BatchWriter({
+          workerClient: new WorkerClient(), vault: vault as never, selfPluginId: PLUGIN_ID,
+          syncStore: deps.syncStore, autoCanonicalize: () => false, logger: { info: () => {}, warn: () => {} },
+        });
+        manager = new Sync2Manager(deps);
+      };
+      const wipe = async () => {
+        fs.rmSync(runtime(), { recursive: true, force: true });
+        await baselinesRef.clear();
+      };
+      const adapter = vault.adapter as unknown as Record<string, unknown>;
+      const realRead = (adapter.readBinary as (p: string) => Promise<ArrayBuffer>).bind(adapter);
+      Object.defineProperty(vault, "adapter", { get: () => adapter, configurable: true });
+
+      await seed();
+      fresh();
+      await manager.commitOnly();
+      const wantQueue = queueEntries();
+      const wantBaselines = await baselineView();
+      expect(wantQueue.length).toBe(4);
+
+      for (let k = 1; k <= 5; k++) {
+        await wipe();
+        await seed();
+        fresh();
+        let reads = 0;
+        adapter.readBinary = async (p: string) => {
+          if (/\.md$/.test(p) && ++reads === k) manager.cancelDrain();
+          return realRead(p);
+        };
+        // A cancel reaches the scan only inside a Sync's commit part.
+        drainResult = okResult();
+        await manager.syncAll();
+        adapter.readBinary = realRead;
+        await manager.commitOnly();
+        expect(queueEntries(), `k=${k}`).toEqual(wantQueue);
+        expect(await baselineView(), `k=${k}`).toEqual(wantBaselines);
+      }
+    });
+
+    it("while the hold stands, a Sync is refused and a Commit does nothing; after release they run", async () => {
+      manager.holdForReset();
+      expect(await manager.syncAll()).toBe("busy");
+      await manager.commitOnly();
+      expect(detectorCalls).toBe(0);
+      manager.releaseResetHold();
+      expect(await manager.syncAll()).toBe("done");
+      expect(detectorCalls).toBe(1);
+    });
+
+    it("a Reset that gives up (a drain that will not stop) releases the hold: the next Sync runs", async () => {
+      let release!: () => void;
+      drainGate = new Promise<void>((r) => (release = r));
+      const sync = manager.syncAll();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(await resetRuntimeState(resetDeps(), { drainWaitMs: 30, pollMs: 5 })).toBe("drain-stuck");
+      release();
+      await sync;
+      drainGate = null;
+      expect(await manager.syncAll()).toBe("done");
+    });
+
+    it("Cancel in a Sync's commit part stops the scan, starts no drain, and ends as cancelled", async () => {
+      // Three CHANGED files (they have baselines), so the scan reads and
+      // hashes each in its check stage. (New files are read by the batch
+      // write, which checks the cancel between batches of 100.)
+      for (const n of ["a", "b", "c"]) {
+        fs.writeFileSync(path.join(dir, `${n}.md`), `${n}-changed\n`);
+        await baselinesRef.setMany([{ path: `${n}.md`, baselineSha: await calculateGitBlobSHA(enc(`${n}\n`)), mtime: 1, size: 2 }]);
+      }
+      deps.detector = realScanner();
+      manager = new Sync2Manager(deps);
+      const adapter = vault.adapter as unknown as Record<string, unknown>;
+      const realRead = (adapter.readBinary as (p: string) => Promise<ArrayBuffer>).bind(adapter);
+      let reads = 0;
+      adapter.readBinary = async (p: string) => {
+        if (/^[abc]\.md$/.test(p)) {
+          reads++;
+          if (reads === 1) manager.cancelDrain();
+        }
+        return realRead(p);
+      };
+      Object.defineProperty(vault, "adapter", { get: () => adapter, configurable: true });
+      await manager.syncAll();
+      expect(reads).toBe(1); // the scan stopped at the next file
+      expect(drainCalls).toBe(0);
+      expect(completed.at(-1)?.cancelled).toBe(true);
+    });
   });
 
   // H6 (2026-11-20, chapter 6 inventory): a commit that throws INSIDE a

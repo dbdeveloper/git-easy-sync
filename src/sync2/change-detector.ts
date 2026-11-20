@@ -12,6 +12,7 @@ import {
   walkDotDir,
 } from "./dot-space";
 import { calculateGitBlobSHA } from "../utils";
+import { CancelledError } from "../errors";
 import HotMetadataStore from "./hot-metadata";
 import FileBaselinesStore, {
   FileBaseline,
@@ -413,6 +414,10 @@ export interface ScanHooks {
   // After each stage-2 check, whatever its outcome (unchanged, stored,
   // vanished): `done` of `total` checks.
   onChecked?(done: number, total: number): void;
+  // Asked before each file of both stages (owner, 2026-11-20, H15 option
+  // b): true stops the scan with a CancelledError — before the grouped
+  // stat-refresh write, so a stopped scan writes nothing.
+  cancelled?(): boolean;
 }
 
 // One candidate's bytes in the form a commit records, and their sha.
@@ -660,6 +665,7 @@ export default class ChangeDetector {
     const plan: PlanItem[] = [];
 
     for (const file of allFiles) {
+      if (hooks?.cancelled?.()) throw new CancelledError();
       // GITKEEP I9: the journal's, not ours. Obsidian's index never lists
       // a dot-file, so this only holds the line if that ever changes.
       if (isOrdinaryFolderGitkeep(file.path)) continue;
@@ -791,6 +797,7 @@ export default class ChangeDetector {
     const tCheck = now();
     let checked = 0;
     for (const item of plan) {
+      if (hooks?.cancelled?.()) throw new CancelledError();
       const file = item.file;
       if (item.kind === "added-direct") {
         out.push({

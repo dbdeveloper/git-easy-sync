@@ -65,7 +65,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, BranchMissingError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -544,19 +544,54 @@ export class Sync2Manager {
   }
 
   private claimSync(what: string): boolean {
+    if (this.resetHold) {
+      this.deps.logger.warn(`Sync2 ${what}: a reset is in progress — not started`);
+      return false;
+    }
     if (this.isSyncBusy()) {
       this.deps.logger.warn(`Sync2 ${what}: a sync is already running — not started`);
       return false;
     }
     this.syncBusy = true;
     this.cancelBeforeDrain = false;
+    this.commitCancelRequested = false;
     return true;
+  }
+
+  // ── Reset's hold (owner, 2026-11-20, H15 option b) ─────────────────
+  // Reset used to wait only for a DRAIN; a commit pass in flight went on
+  // after the wipe and wrote stale baselines, a batch and its bytes into
+  // the fresh `.runtime/`. While the hold stands no Sync, drain or commit
+  // starts (the flag is set with no await before it, so nothing slips in
+  // between), the commit scan in flight stops at its next file, and a
+  // Sync in its commit part does not go on to its drain. Reset wipes only
+  // once isIdleForReset() — nothing running, and no commit section open
+  // (it writes its stats and H6 repair after the scan) — and releases the
+  // hold on every way out.
+  private resetHold = false;
+  // Asked by the commit scan before each file (ScanHooks.cancelled) and
+  // between batch writes: Cancel in a Sync's commit part, or a Reset.
+  private commitCancelRequested = false;
+
+  holdForReset(): void {
+    this.resetHold = true;
+    this.commitCancelRequested = true;
+    if (this.syncBusy && !this.running) this.cancelBeforeDrain = true;
+  }
+
+  releaseResetHold(): void {
+    this.resetHold = false;
+    this.commitCancelRequested = false;
+  }
+
+  isIdleForReset(): boolean {
+    return !this.running && !this.syncBusy && !this.commitInProgress;
   }
 
   // After a Sync's commit part: run its drain — unless the user cancelled
   // the Sync meanwhile.
   private async drainUnlessCancelled(): Promise<void> {
-    if (this.cancelBeforeDrain) {
+    if (this.cancelBeforeDrain || this.resetHold) {
       this.cancelBeforeDrain = false;
       this.lastDrainWasCancelled = true;
       this.deps.logger.info("Sync2: sync cancelled after its commit part — drain not started");
@@ -762,6 +797,8 @@ export class Sync2Manager {
       // starts (drainUnlessCancelled).
       if (this.syncBusy) {
         this.cancelBeforeDrain = true;
+        // The scan stops at its next file too (owner, 2026-11-20, H15 b).
+        this.commitCancelRequested = true;
         this.deps.logger.info("Sync2 cancel requested during the commit part");
       }
       return;
@@ -917,6 +954,16 @@ export class Sync2Manager {
     this.deps.onCommitStarted?.(target === null);
     try {
       return await this.runCommitPassInner(target);
+    } catch (err) {
+      // A cancelled commit (the scan stopped on Cancel or a Reset, or the
+      // cancel signal stopped a worker hash) is not a failure: nothing was
+      // recorded that the next commit will not find again. A Sync then
+      // skips its drain through cancelBeforeDrain.
+      if (err instanceof CancelledError) {
+        this.deps.logger.info("Sync2 commit pass: cancelled");
+        return 0;
+      }
+      throw err;
     } finally {
       // Whatever happened — a result, an early return, a throw — the
       // section this method opened is now this method's to close.
@@ -925,6 +972,10 @@ export class Sync2Manager {
   }
 
   private async runCommitPassInner(target: string | null): Promise<number> {
+    if (this.resetHold) {
+      this.deps.logger.info("Sync2 commit pass: a reset is in progress — not started");
+      return 0;
+    }
     if (this.commitInProgress) {
       this.restartCommit = true;
       // Merge the coalesced target into the bell: identical target →
@@ -947,6 +998,7 @@ export class Sync2Manager {
         // the while (the no-lost-signal proof in §6).
         this.restartCommit = false;
         this.bellTarget = undefined;
+        if (this.resetHold) break; // a bell rung before the hold: not re-run
         this.currentCommitTarget = t;
         try {
           total += await this.doOneCommitPass(t);
@@ -989,6 +1041,9 @@ export class Sync2Manager {
     } finally {
       this.commitInProgress = false; // ALWAYS release (deadlock guard)
       this.currentCommitTarget = null;
+      // A cancel belongs to the section it was aimed at: one that arrived
+      // after the scan must not stop the NEXT commit. A reset keeps it up.
+      if (!this.resetHold) this.commitCancelRequested = false;
     }
     return total;
   }
@@ -1070,6 +1125,7 @@ export class Sync2Manager {
     let checksDone = 0;
     if (target === null) {
       changes = await this.deps.detector.findChanges({
+        cancelled: () => this.commitCancelRequested,
         onPlan: (p) => {
           plan = p;
           total = p.checks + p.unhashedAdds + p.deletions;
@@ -1133,48 +1189,56 @@ export class Sync2Manager {
 
     let enqueued = 0;
     let rest = changes;
-    // Offline-accumulate: fold into the queue TAIL first (R3b-safe,
-    // cap-aware — a full tail backs off and we fall through to fresh
-    // batches).
-    if (this.deps.accumulateOfflineSyncs()) {
-      const tailId = await this.deps.batchWriter.consolidateIntoTail(rest);
-      if (tailId !== null) {
-        enqueued += rest.length;
-        rest = [];
-      }
-    }
-    // ≤100-entry slices (MAX_BATCH_ENTRIES) as fresh batches.
-    //
-    // ⚠️ THIS is the slow half of a commit (owner, 2026-10-03): the scan
-    // above counts in well under a second even at 20k files, while every
-    // entry here is hashed and its bytes copied into `sync_store/`. A
-    // static "Commit N files…" across all of it would be the same
-    // silence the early message was meant to end, just later — so each
-    // batch reports. One update per ≤100 files means a vault under that
-    // size sees exactly one text, as before.
-    // Stage 3 of the counter: what stage 2 did not already count —
-    // deletions, and new files emitted unhashed (no queue; tests).
-    let stage3 = 0;
-    let unhashedLeft = (plan as ScanPlan | null)?.unhashedAdds ?? 0;
-    for (let i = 0; i < rest.length; i += MAX_BATCH_ENTRIES) {
-      const slice = rest.slice(i, i + MAX_BATCH_ENTRIES);
-      const id = await this.deps.batchWriter.writeBatch(slice);
-      if (id !== null) enqueued += slice.length;
-      if (total > 0) {
-        for (const c of slice) {
-          if (c.kind === "deleted") stage3 += 1;
-          else if (c.kind === "added" && c.sha === undefined && unhashedLeft > 0) {
-            unhashedLeft -= 1;
-            stage3 += 1;
-          }
+    // The queue changes below; whatever way this section ends — written,
+    // or stopped by a cancel between batches (H15 b) — the index of it
+    // must be rebuilt, or the next commit compares against a stale queue.
+    try {
+      // Offline-accumulate: fold into the queue TAIL first (R3b-safe,
+      // cap-aware — a full tail backs off and we fall through to fresh
+      // batches).
+      if (this.deps.accumulateOfflineSyncs()) {
+        const tailId = await this.deps.batchWriter.consolidateIntoTail(rest);
+        if (tailId !== null) {
+          enqueued += rest.length;
+          rest = [];
         }
-        this.deps.onCommitChecked?.(Math.min(total, checksDone + stage3), total);
       }
+      // ≤100-entry slices (MAX_BATCH_ENTRIES) as fresh batches.
+      //
+      // ⚠️ THIS is the slow half of a commit (owner, 2026-10-03): the scan
+      // above counts in well under a second even at 20k files, while every
+      // entry here is hashed and its bytes copied into `sync_store/`. A
+      // static "Commit N files…" across all of it would be the same
+      // silence the early message was meant to end, just later — so each
+      // batch reports. One update per ≤100 files means a vault under that
+      // size sees exactly one text, as before.
+      // Stage 3 of the counter: what stage 2 did not already count —
+      // deletions, and new files emitted unhashed (no queue; tests).
+      let stage3 = 0;
+      let unhashedLeft = (plan as ScanPlan | null)?.unhashedAdds ?? 0;
+      for (let i = 0; i < rest.length; i += MAX_BATCH_ENTRIES) {
+        if (this.commitCancelRequested) throw new CancelledError();
+        const slice = rest.slice(i, i + MAX_BATCH_ENTRIES);
+        const id = await this.deps.batchWriter.writeBatch(slice);
+        if (id !== null) enqueued += slice.length;
+        if (total > 0) {
+          for (const c of slice) {
+            if (c.kind === "deleted") stage3 += 1;
+            else if (c.kind === "added" && c.sha === undefined && unhashedLeft > 0) {
+              unhashedLeft -= 1;
+              stage3 += 1;
+            }
+          }
+          this.deps.onCommitChecked?.(Math.min(total, checksDone + stage3), total);
+        }
+      }
+
+    } finally {
+      this.queueIndex = null; // the queue just changed — rebuild lazily
     }
 
     lap("writeBatchesMs");
     this.logCommitTiming(target, ph, t0, changes.length);
-    this.queueIndex = null; // the queue just changed — rebuild lazily
     await this.fireQueueDepth();
     // GITKEEP I37 (owner, 2026-10-29): .gitkeep counts like any file —
     // the true number, and the paths in the log line, so a user who

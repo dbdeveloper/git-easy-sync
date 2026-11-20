@@ -74,7 +74,14 @@ function pluginAfterReset(): {
   };
   p.logger = { info: () => {}, warn: () => {}, error: () => {} };
   p.intervalScheduler = { stop: () => {}, start: () => {} };
-  p.sync2Manager = { cancelDrain: () => {}, isDrainRunning: () => false };
+  p.sync2Manager = {
+    cancelDrain: () => {},
+    isDrainRunning: () => false,
+    // Reset's hold (H15, 2026-11-20) — the real manager has it.
+    holdForReset: () => {},
+    releaseResetHold: () => {},
+    isIdleForReset: () => true,
+  };
   p.tokenExpiredFlag = { clear: () => {} };
   p.hotMeta = { load: async () => {} };
   p.baselines = { clear: async () => {} };

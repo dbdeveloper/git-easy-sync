@@ -96,6 +96,14 @@ export interface ResetDeps {
   // the stop. `.runtime/` is never wiped under a live drain.
   cancelDrain(): void;
   isDrainRunning(): boolean;
+  // H15 (owner, 2026-11-20, option b): the manager's hold. While it stands
+  // no Sync, drain or commit starts and the commit scan in flight stops at
+  // its next file; the wipe waits for isIdleForReset() — nothing running
+  // and no commit section open — not merely for the drain. Optional for
+  // compositions without a manager (they keep the drain-only wait).
+  holdForReset?(): void;
+  releaseResetHold?(): void;
+  isIdleForReset?(): boolean;
   // In-memory re-initialization of every store that caches runtime
   // state (hot metadata, baselines cache, invariant state, conflict
   // index, pending deletions, conflict counter). Runs AFTER the wipe;
@@ -117,17 +125,23 @@ export async function resetRuntimeState(
   const drainWaitMs = opts?.drainWaitMs ?? 60_000;
   const pollMs = opts?.pollMs ?? 200;
 
-  if (deps.isDrainRunning()) {
-    deps.cancelDrain();
+  deps.holdForReset?.();
+  try {
+    const idle = (): boolean =>
+      deps.isIdleForReset ? deps.isIdleForReset() : !deps.isDrainRunning();
+    if (deps.isDrainRunning()) deps.cancelDrain();
     const deadline = Date.now() + drainWaitMs;
-    while (deps.isDrainRunning()) {
+    while (!idle()) {
       if (Date.now() > deadline) return "drain-stuck";
       await new Promise((r) => setTimeout(r, pollMs));
     }
-  }
 
-  await writeResetMarker(deps.vault, deps.selfPluginId);
-  await wipeRuntimeDir(deps.vault, deps.selfPluginId);
-  await deps.reinitStores();
-  return "done";
+    await writeResetMarker(deps.vault, deps.selfPluginId);
+    await wipeRuntimeDir(deps.vault, deps.selfPluginId);
+    await deps.reinitStores();
+    return "done";
+  } finally {
+    // Every way out — done, stuck, or a throw — gives the plugin back.
+    deps.releaseResetHold?.();
+  }
 }
