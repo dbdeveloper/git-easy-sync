@@ -441,40 +441,6 @@ describe("ChangeDetector", () => {
     });
   });
 
-  describe("recordSync()", () => {
-    it("after a push, subsequent findChanges short-circuits", async () => {
-      writeFile(f.root, "Notes/x.md", "v1");
-      const out1 = await f.detector.findChanges();
-      expect(out1).toMatchObject([{ kind: "added", path: "Notes/x.md" }]);
-
-      const sha = await shaOf("v1");
-      await f.detector.recordSync("Notes/x.md", sha);
-
-      const out2 = await f.detector.findChanges();
-      expect(out2).toEqual([]);
-    });
-
-    it("if file vanished between push and recordSync, snapshot drops", async () => {
-      writeFile(f.root, "Notes/x.md", "v1");
-      await f.detector.recordSync("Notes/x.md", "abc");
-      fs.rmSync(path.join(f.root, "Notes/x.md"));
-      await f.detector.recordSync("Notes/x.md", "def");
-      expect(await f.store.get("Notes/x.md")).toBeUndefined();
-    });
-  });
-
-  describe("recordDeletions()", () => {
-    it("snapshot is removed", async () => {
-      await f.store.set("Notes/x.md", {
-        baselineSha: "abc",
-        mtime: 1,
-        size: 1,
-      });
-      await f.detector.recordDeletions(["Notes/x.md"]);
-      expect(await f.store.get("Notes/x.md")).toBeUndefined();
-    });
-  });
-
   describe("findChangeForPath()", () => {
     it("file present, no snapshot → added", async () => {
       writeFile(f.root, "Notes/x.md", "v1");

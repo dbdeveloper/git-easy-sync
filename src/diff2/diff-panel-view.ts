@@ -84,10 +84,6 @@ export interface DiffEditViewDeps {
   // returns the rest — one walk, not two (owner, 2026-10-12).
   scanDotSpaceConflicts?: (clean: boolean) => Promise<ConflictEntry[]>;
   conflictAnalyzer: ConflictAnalyzer;
-  // Snapshot store passed to atomicWriteFile so the post-write
-  // recordSync step lines up with the snapshot's expectations.
-  // Optional in test fixtures; required in production for
-  // crash-safety per PSEUDO-MERGE-MODE.md §9.3 5-step protocol.
   // Local device label for the top-marker / "Keep all local
   // (<label>)" button text. Falls back to "local" when undefined.
   localDeviceLabel?: () => string;

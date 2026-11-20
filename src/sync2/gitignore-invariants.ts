@@ -450,9 +450,6 @@ export interface SectionAnomalyReport {
 // Owner of the two managed gitignore files. Public surface:
 //   - enforce(): bring both files into canonical state, skipping work
 //                when on-disk mtime+hash match the cached state.
-//   - notePathSelfWritten(path): used by Sync2Manager.recordSync after
-//                a sync2-driven push of one of these files, so the
-//                next enforce() sees an immediate cache hit.
 export default class GitignoreInvariants {
   private readonly vault: Vault;
   private readonly configDirGitignorePath: string;
@@ -492,11 +489,6 @@ export default class GitignoreInvariants {
     this.selfPluginGitignorePath = `${this.pluginsDir}/${deps.selfPluginId}/.gitignore`;
   }
 
-  // Path of <configDir>/.gitignore. Exposed so callers (e.g.
-  // Sync2Manager.recordSync) can recognise self-written paths.
-  get configDirPath(): string {
-    return this.configDirGitignorePath;
-  }
 
   get selfPluginPath(): string {
     return this.selfPluginGitignorePath;

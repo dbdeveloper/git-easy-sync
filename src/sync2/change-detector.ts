@@ -1005,47 +1005,6 @@ export default class ChangeDetector {
     };
   }
 
-  // Called by Sync2Manager after a successful upload of `path` with the
-  // new GitHub blob SHA. Re-stats the file so subsequent findChanges()
-  // short-circuits via the baseline stat-cache. Single-path variant for
-  // call sites with network round-trips between paths (adoption); batch
-  // epilogues MUST use recordSyncMany (§2.2.1).
-  async recordSync(path: string, newBaselineSha: string): Promise<void> {
-    await this.recordSyncMany([{ path, sha: newBaselineSha }]);
-  }
-
-  // Grouped variant (§2.2.1): re-stats every path, then lands all
-  // baselines with ONE bucket-grouped setMany (and one removeMany for
-  // paths that vanished between push and record).
-  async recordSyncMany(
-    entries: Array<{ path: string; sha: string }>,
-  ): Promise<void> {
-    const sets: Array<{ path: string } & FileBaseline> = [];
-    const gone: string[] = [];
-    for (const { path, sha } of entries) {
-      const stat = await this.vault.adapter.stat(path);
-      if (!stat) {
-        gone.push(path);
-        continue;
-      }
-      sets.push({
-        path,
-        baselineSha: sha,
-        mtime: stat.mtime,
-        size: stat.size,
-      });
-    }
-    if (sets.length > 0) await this.baselines.setMany(sets);
-    if (gone.length > 0) await this.baselines.removeMany(gone);
-  }
-
-  // Called after remote-driven deletions are applied locally. Grouped
-  // (§2.2.1) — the batch epilogue passes all of a batch's deletions at
-  // once.
-  async recordDeletions(paths: string[]): Promise<void> {
-    if (paths.length > 0) await this.baselines.removeMany(paths);
-  }
-
   // Public so Sync2Manager.pullIfNeeded can ask the same question for
   // remote-driven paths arriving via compare(). Same predicate that
   // findChanges/findChangeForPath consult internally.
