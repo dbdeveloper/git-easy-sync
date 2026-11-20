@@ -42,6 +42,13 @@ export interface IntervalSchedulerDeps {
   fullSync: (reason: "interval" | "startup") => Promise<void>;
 
   logError: (label: string, err: string) => void;
+  // Owner, 2026-11-20/21: while the connection fields (token, owner,
+  // repository, branch) are being edited in Settings, nothing starts on
+  // its own — a tick would read a half-typed name and, since a changed
+  // repository stops the run in progress, kill it for nothing. Each
+  // deferred run is logged.
+  settingsBeingEdited?: () => boolean;
+  logInfo?: (msg: string) => void;
 
   // Timer hooks. Defaults wire to window.setInterval/clearInterval in
   // production; tests inject a fake-timer so they can advance time
@@ -101,6 +108,10 @@ export class IntervalScheduler {
   }
 
   private async fullCycle(label: "Interval" | "Startup"): Promise<void> {
+    if (this.deps.settingsBeingEdited?.()) {
+      this.deps.logInfo?.(`${label} sync deferred: the connection settings are being edited`);
+      return;
+    }
     if (this.deps.syncStartsWithCommit()) {
       try {
         await this.deps.fullSync(label === "Interval" ? "interval" : "startup");

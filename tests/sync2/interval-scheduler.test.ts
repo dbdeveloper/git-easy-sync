@@ -338,3 +338,45 @@ describe("IntervalScheduler — fullSync says why it runs", () => {
     expect(reasons).toEqual(["interval", "startup"]);
   });
 });
+
+// Owner, 2026-11-20/21: while the connection fields (token, owner,
+// repository, branch) are being edited in Settings, nothing starts on its
+// own — a tick would read a half-typed name (a repository GitHub does not
+// know, or worse, a real but wrong one) and, since a changed repository
+// now stops the run in progress, kill it for nothing. The edit ends when
+// Settings close. Every deferred run is logged.
+describe("🔑 IntervalScheduler — nothing automatic while the connection fields are being edited", () => {
+  for (const autoCommit of [true, false]) {
+    const shape = autoCommit ? "Sync with a Commit" : "drain only";
+
+    it(`a tick is deferred and logged; the next tick after the edit runs (${shape})`, async () => {
+      const ops = makeOps();
+      const timer = fakeTimer();
+      let editing = true;
+      const info: string[] = [];
+      const s = new IntervalScheduler({
+        ...makeDeps(ops, timer, { intervalEnabled: true, autoCommit }),
+        settingsBeingEdited: () => editing,
+        logInfo: (m) => info.push(m),
+      });
+      await s.tick();
+      expect(ops.calls).toEqual([]);
+      expect(info.length).toBe(1);
+      editing = false;
+      await s.tick();
+      expect(ops.calls).toEqual([autoCommit ? "fullSync" : "drain"]);
+    });
+
+    it(`the start-up sync is deferred the same way (${shape})`, async () => {
+      const ops = makeOps();
+      const timer = fakeTimer();
+      const s = new IntervalScheduler({
+        ...makeDeps(ops, timer, { autoCommit }),
+        settingsBeingEdited: () => true,
+        logInfo: () => {},
+      });
+      await s.runStartup();
+      expect(ops.calls).toEqual([]);
+    });
+  }
+});

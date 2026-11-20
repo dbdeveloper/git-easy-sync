@@ -329,6 +329,14 @@ recorded or wiped, nothing on screen — "Sync failed" is for real failures — 
 run in progress, or the next one, switches. Code: `Sync2Manager.stopForRepoSwitch`,
 called by every Commit and Sync entry, and the guard in `reconcileRemoteIdentity`.
 
+**Not while the fields are being typed.** A change of the token, owner, repository or
+branch in Settings raises a flag that holds the timer and the plugin's start-up sync
+back until Settings close; each skipped run is logged. Otherwise a tick could read a
+half-typed name and, by the rule above, stop the run in progress for nothing. The
+flag lives in memory only and Settings lower it on every way they close
+(`IntervalScheduler`, `connectionSettingsBeingEdited`). A person's own Commit or Sync
+is never held back by it.
+
 ### 1.5.2 Baselines
 
 **For.** The *base* of every decision. A baseline records, for one file, the

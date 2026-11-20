@@ -3199,6 +3199,16 @@ export default class GitHubSyncPlugin extends Plugin {
   private syncNoticeHideTimer: number | null = null;
   private inFullSync = false;
   private syncCancelRequested = false;
+  // Owner, 2026-11-20/21: raised by the token, owner, repository and branch
+  // fields in Settings, lowered when Settings close (the tab's hide(), which
+  // Obsidian 1.14.5 runs on every way the page closes). While it stands the
+  // timer and the start-up sync do not start (IntervalScheduler). Memory
+  // only: a restart clears it.
+  connectionSettingsBeingEdited = false;
+
+  noteConnectionSettingEdited(): void {
+    this.connectionSettingsBeingEdited = true;
+  }
   private syncProgressTimer: number | null = null;
   private syncProgressActive = false;
   // ── THE TWO-SECTION NOTICE ──────────────────────────────────────
@@ -4455,6 +4465,8 @@ export default class GitHubSyncPlugin extends Plugin {
       logError: (label, err) => {
         void this.logger.error(label, err);
       },
+      settingsBeingEdited: () => this.connectionSettingsBeingEdited,
+      logInfo: (msg) => this.logger.info(msg),
       setInterval: (fn, ms) => window.setInterval(fn, ms),
       clearInterval: (id) => window.clearInterval(id),
     });

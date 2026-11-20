@@ -77,6 +77,9 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     this.drainStatusUnsubscribe?.();
     this.drainStatusUnsubscribe = null;
     this.plugin.networkErrorRepaint = null;
+    // The connection fields' edit ends here: automatic sync may start again
+    // (IntervalScheduler). Every way Settings close comes through hide().
+    this.plugin.connectionSettingsBeingEdited = false;
     if (this.drainStatusTickTimer !== null) {
       clearInterval(this.drainStatusTickTimer);
       this.drainStatusTickTimer = null;
@@ -159,6 +162,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
             // here so a paste-then-leave-field sequence doesn't save a
             // token that 401s against GitHub for "no apparent reason".
             this.plugin.settings.githubToken = value.trim();
+            this.plugin.noteConnectionSettingEdited();
             await this.plugin.saveSettings();
             // §35: editing a Remote-Repository field is the ONLY thing that
             // clears the sticky token-expired latch — the user is reconfiguring
@@ -190,6 +194,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
           .setValue(this.plugin.settings.githubOwner)
           .onChange(async (value) => {
             this.plugin.settings.githubOwner = value.trim();
+            this.plugin.noteConnectionSettingEdited();
             await this.plugin.saveSettings();
             this.plugin.tokenExpiredFlag?.clear(); // §35 — see token onChange
             this.drainStatusRefresh?.();
@@ -206,6 +211,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
           .setValue(this.plugin.settings.githubRepo)
           .onChange(async (value) => {
             this.plugin.settings.githubRepo = value.trim();
+            this.plugin.noteConnectionSettingEdited();
             await this.plugin.saveSettings();
             this.plugin.tokenExpiredFlag?.clear(); // §35 — see token onChange
             this.drainStatusRefresh?.();
@@ -222,6 +228,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
           .setValue(this.plugin.settings.githubBranch)
           .onChange(async (value) => {
             this.plugin.settings.githubBranch = value.trim();
+            this.plugin.noteConnectionSettingEdited();
             await this.plugin.saveSettings();
             this.refreshTokenHelp();
           }),
