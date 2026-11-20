@@ -2049,8 +2049,9 @@ export default class GitHubSyncPlugin extends Plugin {
     // one step there). Here only the user's feedback is decided:
     //   background → skip quietly (a background run never opens a modal);
     //   otherwise → the Cancel/Keep modal below. [Cancel sync] stops a
-    //     running drain; in the Sync's COMMIT part the commit finishes and
-    //     the drain is not started (owner, 2026-10-09).
+    //     running drain; in the Sync's COMMIT part the scan stops at its
+    //     next file (owner, 2026-11-20, H15 b — it used to run to the end)
+    //     and the drain is not started (owner, 2026-10-09).
     if (this.sync2Manager.isSyncBusy() && background) {
       this.logger.warn("Background sync skipped: a sync is already running");
       return;
