@@ -9,7 +9,8 @@
 // of this round sat in main.ts paths no test ran, so the wiring is pinned
 // here. Object.create(prototype), as in project-main-ts-unit-testable.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DiffPanelView } from "../src/diff2/diff-panel-view";
 import * as fs from "fs";
 import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
@@ -150,6 +151,33 @@ describe("🔑 every Reset closes the diff editors and the History lists", () =>
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   for (const which of ["resetPluginState", "resetKeepingSettings"] as const) {
+    // Advisor review: the tabs closed BEFORE the Reset was certain; a sync
+    // that did not stop left nothing wiped but every tab gone.
+    it(`${which}: a sync that does not stop in time → nothing wiped, NO tab closed`, async () => {
+      vi.useFakeTimers();
+      try {
+        p.sync2Manager.isIdleForReset = () => false;
+        const run = p[which]();
+        await vi.advanceTimersByTimeAsync(61_000);
+        await run;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(leaves["diff2-editor-view"].some((l) => l.detached)).toBe(false);
+      expect(leaves["diff2-history-view"].some((l) => l.detached)).toBe(false);
+    });
+
+    // tracked → synthetic shows at once: the analyzer's signature does not
+    // change on it, so the open panel is told explicitly.
+    it(`${which}: an open Diff Panel re-reads its conflicts`, async () => {
+      const panel = Object.create(DiffPanelView.prototype) as { refreshConflicts: () => Promise<void> };
+      let refreshed = 0;
+      panel.refreshConflicts = async () => void (refreshed += 1);
+      leaves["diff2-panel-view"][0].view = panel;
+      await p[which]();
+      expect(refreshed).toBe(1);
+    });
+
     it(`${which}: every editor and History list closes; the Diff Panel stays`, async () => {
       await p[which]();
       expect(leaves["diff2-editor-view"].every((l) => l.detached)).toBe(true);

@@ -1285,7 +1285,6 @@ export default class GitHubSyncPlugin extends Plugin {
     // after data.json) → wipe → in-memory re-inits → latch → settings
     // → marker gone LAST → scheduler back on.
     if (this.intervalScheduler) this.intervalScheduler.stop();
-    this.closeDiffTabsForReset();
 
     const outcome = await resetRuntimeState({
       vault: this.app.vault,
@@ -1300,8 +1299,8 @@ export default class GitHubSyncPlugin extends Plugin {
       releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
       isIdleForReset: () => this.idleForReset(),
       reinitStores: () => this.reinitRuntimeStores(),
+      onQuiet: () => this.closeDiffTabsForReset(),
     });
-    this.closeDiffTabsForReset(); // one whose [←] finished without closing it
     if (outcome === "drain-stuck") {
       // O3: never wipe under a live drain. The cancel was requested;
       // something (a long network retry) is holding it past the
@@ -1335,9 +1334,12 @@ export default class GitHubSyncPlugin extends Plugin {
   // goes, and with it their autosave sessions, the History caches and the
   // conflict ledger; an editor left open would lose every later edit
   // silently (its autosave folder is gone, and [←] would count zero edits).
-  // An editor in the middle of its own [←] is let finish: the wipe waits for
-  // it (idleForReset), and it is closed after if it is still open. The Diff
-  // Panel stays and re-reads. The conflict copies stay in the vault and are
+  // Called by resetRuntimeState once quiet is reached — the Reset is then
+  // certain (one that gives up closes nothing) and no editor is in the
+  // middle of its own [←] (idleForReset waits for that). History tabs close
+  // under the Reset's hold, so the store sweep their release asks for does
+  // not start beside the wipe. The Diff Panel stays and re-reads
+  // (reinitRuntimeStores); the conflict copies stay in the vault and are
   // found again as conflicts without a record.
   private closeDiffTabsForReset(): void {
     const ws = this.app?.workspace;
@@ -1377,6 +1379,11 @@ export default class GitHubSyncPlugin extends Plugin {
     this.commitStats?.reset();
     this.conflictAnalyzer?.invalidate();
     await this.conflictAnalyzer?.refresh();
+    // A copy that was tracked is synthetic now; the analyzer's signature
+    // does not change on that, so the open panel is told explicitly.
+    for (const leaf of this.app?.workspace?.getLeavesOfType(DIFF2_PANEL_VIEW_TYPE) ?? []) {
+      if (leaf.view instanceof DiffPanelView) void leaf.view.refreshConflicts();
+    }
   }
 
   // The "repository settings changed" window's Reset (owner, 2026-11-21):
@@ -1387,7 +1394,6 @@ export default class GitHubSyncPlugin extends Plugin {
   // them. "drain-stuck": nothing was wiped.
   async resetKeepingSettings(): Promise<"done" | "drain-stuck"> {
     if (this.intervalScheduler) this.intervalScheduler.stop();
-    this.closeDiffTabsForReset();
     try {
       const outcome = await resetRuntimeState(
         {
@@ -1399,11 +1405,11 @@ export default class GitHubSyncPlugin extends Plugin {
           releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
           isIdleForReset: () => this.idleForReset(),
           reinitStores: () => this.reinitRuntimeStores(),
+          onQuiet: () => this.closeDiffTabsForReset(),
         },
         { keepSettings: true },
       );
-      this.closeDiffTabsForReset(); // one whose [←] finished without closing it
-      if (outcome === "drain-stuck") {
+        if (outcome === "drain-stuck") {
         this.logger.warn("Reset (keeping settings) aborted: the running sync did not finish within the wait limit");
         return outcome;
       }

@@ -141,6 +141,10 @@ export interface ResetDeps {
   // without it, write-through would resurrect pre-reset ghosts from
   // RAM — the spec §1's original motivating bug.
   reinitStores(): Promise<void>;
+  // Called once quiet is reached — the Reset is now certain — right before
+  // the marker and the wipe (owner, 2026-11-21: every Reset closes the diff
+  // editors and History lists; a Reset that gives up closes nothing).
+  onQuiet?(): void;
 }
 
 export type ResetOutcome = "done" | "drain-stuck";
@@ -170,6 +174,7 @@ export async function resetRuntimeState(
       await new Promise((r) => setTimeout(r, pollMs));
     }
 
+    deps.onQuiet?.();
     const keepSettings = opts?.keepSettings ?? false;
     await writeResetMarker(deps.vault, deps.selfPluginId, keepSettings);
     await wipeRuntimeDir(deps.vault, deps.selfPluginId);

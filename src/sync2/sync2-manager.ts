@@ -1377,6 +1377,12 @@ export class Sync2Manager {
   // It does NOT count as "busy" for Sync: a Sync's commit part retains
   // its blobs under pins, which the sweep never removes.
   sweepStore(): Promise<void> {
+    // A Reset is wiping .runtime/ (owner, 2026-11-21): the History tabs it
+    // closes ask for a sweep on their way out — not beside the wipe.
+    if (this.resetHold) {
+      this.deps.logger.info("sync_store sweep skipped: a reset is in progress");
+      return Promise.resolve();
+    }
     if (this.running) {
       this.deps.logger.info("sync_store sweep skipped: a drain is running");
       return Promise.resolve();

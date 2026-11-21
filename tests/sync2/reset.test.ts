@@ -139,6 +139,27 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
     expect(fs.existsSync(path.join(pluginDir(), KEEP_SETTINGS_RESET_MARKER_NAME))).toBe(false);
   });
 
+  // Owner, 2026-11-21: a Reset closes the diff editors — but only once it is
+  // certain to happen: at the moment of quiet, right before the marker. A
+  // Reset that gives up ("drain-stuck") wipes nothing and closes nothing.
+  it("onQuiet: called once quiet is reached, before the marker and the wipe; never on drain-stuck", async () => {
+    await seedEverything();
+    const seen: string[] = [];
+    const done = await resetRuntimeState({
+      ...deps(),
+      onQuiet: () => seen.push(`quiet: marker=${fs.existsSync(markerAbs())} runtime=${fs.existsSync(runtimeAbs())}`),
+    });
+    expect(done).toBe("done");
+    expect(seen).toEqual(["quiet: marker=false runtime=true"]);
+    seen.length = 0;
+    const stuck = await resetRuntimeState(
+      { ...deps({ running: () => true }), onQuiet: () => seen.push("quiet") },
+      { drainWaitMs: 20, pollMs: 5 },
+    );
+    expect(stuck).toBe("drain-stuck");
+    expect(seen).toEqual([]);
+  });
+
   it("GHOSTS DO NOT RESURRECT: post-reset write-through persists no pre-reset value", async () => {
     await seedEverything();
     await resetRuntimeState(deps());

@@ -711,6 +711,20 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
   });
 
+  // A Reset closes the History tabs, and closing one releases its cache and
+  // asks for a standalone sync_store sweep — which would then run while the
+  // Reset wipes .runtime/. Under the Reset's hold no sweep starts.
+  it("🔑 no standalone sync_store sweep under a Reset's hold", async () => {
+    const sha = "a".repeat(40);
+    const blob = path.join(dir, CONFIG_DIR, "plugins", PLUGIN_ID, ".runtime", "sync_store", sha);
+    fs.mkdirSync(path.dirname(blob), { recursive: true });
+    fs.writeFileSync(blob, "orphan");
+    manager.holdForReset();
+    await manager.sweepStore();
+    expect(fs.existsSync(blob), "untouched under the hold").toBe(true);
+    manager.releaseResetHold();
+  });
+
   // ── H3: drain re-entrancy collapse ─────────────────────────────────
 
   it("H3: a second entry point arriving MID-DRAIN collapses into the running drain", async () => {

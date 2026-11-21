@@ -15,6 +15,7 @@ import {
   uniqueBranchName,
   writeRemoteFile,
 } from "../../../helpers";
+import { findAllConflicts } from "../../../../../src/diff2/synthetic-detector";
 import {
   createSync2Client,
   Sync2TestClient,
@@ -89,6 +90,13 @@ describe.skipIf(!integrationEnabled())(
         await createBranchFromHead(branchB, headA);
         client.settings.githubBranch = branchB;
         await resetKeepingSettings(client);
+        // Right after the Reset, before any sync (owner, 2026-11-21: "check
+        // that tracked becomes synthetic"): the record is gone, the copy is
+        // still in the vault, and the conflict model now calls it synthetic.
+        expect((await client.conflictStore.load()).entries.size).toBe(0);
+        expect(fs.existsSync(path.join(client.vaultPath, copy))).toBe(true);
+        const found = await findAllConflicts(client.vault, client.conflictStore);
+        expect(found.entries.find((e) => e.siblingPath === copy)?.kind).toBe("synthetic");
 
         await sync2AllAndAssertNoErrors(client);
         const cb2 = client.hotMeta.getConflictBranch()?.name;
