@@ -46,6 +46,15 @@ export class ConnectionChangedModal extends Modal {
     super(app);
   }
 
+  // While [Reset and continue] works, closing is held back: "X changes
+  // nothing" must stay true, and a reset half-done in the background would
+  // not be "nothing" (advisor review, 2026-11-21). It takes seconds — a
+  // GitHub request and the wipe.
+  close(): void {
+    if (this.busy) return;
+    super.close();
+  }
+
   ask(): Promise<ConnectionChoice> {
     return new Promise((resolve) => {
       this.onClose = () => resolve(this.choice);
@@ -74,6 +83,7 @@ export class ConnectionChangedModal extends Modal {
           .then((why) => {
             if (why === null) {
               this.choice = "reset";
+              this.busy = false;
               this.close();
               return;
             }

@@ -95,3 +95,12 @@ describe("🔑 fieldsMatchRecord — do the Settings fields name the recorded re
     expect(fieldsMatchRecord({ githubOwner: "me", githubRepo: "vault", githubBranch: "main" }, null)).toBe(false);
   });
 });
+
+// An empty Branch must never be RECORDED as "": the window would then open
+// on every run and [Put back] could not clear it (advisor review).
+describe("🔑 engineIdentity — an empty branch is main", () => {
+  it("nothing recorded, the Branch field emptied → main", () => {
+    const view = engineConnection({ ...DEFAULT_SETTINGS, githubOwner: "me", githubRepo: "vault", githubBranch: "" }, () => null);
+    expect(engineIdentity(view).branch).toBe("main");
+  });
+});

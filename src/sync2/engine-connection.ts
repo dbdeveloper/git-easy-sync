@@ -73,6 +73,9 @@ export function engineIdentity(view: GitHubSyncSettings): RemoteIdentity {
   return {
     owner: view.githubOwner ?? "",
     repo: view.githubRepo ?? "",
-    branch: view.githubBranch ?? "main",
+    // `||`, not `??`: an empty Branch IS "main", as everywhere else
+    // (fieldsMatchRecord, the drain's main branch, the load-time
+    // normalisation) — never recorded as "".
+    branch: view.githubBranch || "main",
   };
 }

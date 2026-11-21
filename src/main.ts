@@ -1052,6 +1052,7 @@ export default class GitHubSyncPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
+    this.connectionModal?.close();
     // §II.16 — the sync notice has duration 0. If the plugin goes away
     // mid-sync (disable, or the self-update reload) nothing else will
     // ever hide it, and it would outlive the plugin that made it.
@@ -3282,6 +3283,10 @@ export default class GitHubSyncPlugin extends Plugin {
   // renewed token for the same repository is ordinary.
   private settingsTab: GitHubSyncSettingsTab | null = null;
   private connectionWindowOpen = false;
+  // Closed with the plugin (onunload): a window left from an unloaded
+  // instance would run its Reset under the NEW instance, whose manager it
+  // does not hold. Closing it is "X": nothing changes.
+  private connectionModal: ConnectionChangedModal | null = null;
 
   // The fields no longer name the recorded repository. Nothing recorded
   // (first sync, after a Reset) → false: the fields are the ones to use.
@@ -3323,11 +3328,13 @@ export default class GitHubSyncPlugin extends Plugin {
       // ⚠️ An automatic run opens this window too (owner, 2026-11-21) — the
       // one exception to "a background run never opens a modal": the
       // person must choose, and closing it changes nothing.
-      const choice = await new ConnectionChangedModal(
+      const modal = new ConnectionChangedModal(
         this.app,
         { recordedRepo: `${recorded.owner}/${recorded.repo}`, recordedBranch: recorded.branch },
         () => this.resetForNewConnection(),
-      ).ask();
+      );
+      this.connectionModal = modal;
+      const choice = await modal.ask();
       if (choice === "restore") {
         await this.restoreConnectionFields();
         return true;
@@ -3337,6 +3344,7 @@ export default class GitHubSyncPlugin extends Plugin {
       return false;
     } finally {
       this.connectionWindowOpen = false;
+      this.connectionModal = null;
     }
   }
 

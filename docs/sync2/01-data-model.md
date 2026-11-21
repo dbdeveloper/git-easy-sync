@@ -367,8 +367,9 @@ unchanged and is not read (§1.4, step 1).
 - the **release of a held plugin update**, which puts back the baselines it set
   aside, and records the files it then installs (chapter 7).
 
-Two operations erase baselines wholesale: the identity check (§1.5.1) and Reset, a
-command in the settings that returns the plugin to a clean state.
+Two operations erase baselines wholesale, both a Reset: the one in the settings, which
+returns the plugin to a clean state, and the one of the "Repository settings changed"
+window, which keeps the settings (§1.5.1).
 
 The Commit never records a new agreed fingerprint. It only updates the stored size
 and time of a file it found unchanged, and drops the baselines of files that are no
@@ -594,9 +595,8 @@ conflict branch can only be fetched from GitHub. So any code that rewrites an
 entry — for example to update the list of copies — must keep the conflict-branch
 half exactly as it was.
 
-**Written by** the drain. The only other writers are the identity check (§1.5.1)
-and the recovery that sends the whole vault again when a deleted branch cannot be put
-back (§4.7), which empty it, and Reset, which deletes it.
+**Written by** the drain. The only other writers are the recovery that sends the whole vault again when a deleted branch cannot be put
+back (§4.7), which empties it, and both Resets (§1.5.1), which delete it.
 Everything else — the plugin's conflict views, the Commit — only reads it, together
 with the files on disk, to answer one question: *is this conflict still in force?*
 Every part of the plugin answers it by the same rule: a copy that is gone, or

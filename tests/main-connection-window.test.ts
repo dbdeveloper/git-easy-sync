@@ -290,6 +290,15 @@ describe("🔑 the automatic runs and the Settings page reach the window", () =>
   it("the start-up sync's condition", () => {
     expect(main).toMatch(/this\.settings\.syncOnStartup &&\s*\(this\.isConfigured\(\) \|\| this\.connectionChangedFromRecord\(\)\)/);
   });
+  // A window left from an unloaded instance would run its Reset under the
+  // NEW instance (a reload, a self-update), whose manager it does not hold.
+  it("the window closes with the plugin (onunload)", () => {
+    expect(main).toMatch(/async onunload\(\): Promise<void> \{\s*this\.connectionModal\?\.close\(\);/);
+  });
+  it("X is held back while [Reset and continue] works (\"X changes nothing\")", () => {
+    const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
+    expect(modal).toMatch(/close\(\): void \{\s*if \(this\.busy\) return;\s*super\.close\(\);/);
+  });
   it("Settings opened with the fields already changed raises the edit latch", () => {
     expect(tab).toMatch(/display\(\): void \{[\s\S]{0,400}if \(this\.plugin\.connectionChangedFromRecord\(\)\) this\.plugin\.noteConnectionSettingEdited\(\);/);
   });
