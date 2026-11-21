@@ -70,7 +70,13 @@ describe.skipIf(!integrationEnabled())(
       await deleteBranchIfExists(branchB);
     });
 
-    it(
+    // ⏸ RETIRED 2026-11-21 (owner: no on-the-fly change of owner / repository /
+    // branch). This switched by assigning `client.settings.githubBranch`
+    // mid-session; the engine now addresses the RECORDED repository
+    // (engine-connection.ts), so that assignment switches nothing — the
+    // test would fail (I6) or pass for nothing (I7). It moves to the real
+    // route, the window's Reset that keeps the settings, with that window.
+    it.skip(
       "branch change in settings → next syncAll adopts the new branch's content into the same vault",
       async () => {
         // Pre-populate branchA with content unique to that branch.

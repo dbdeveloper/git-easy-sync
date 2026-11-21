@@ -947,15 +947,14 @@ The drain is one function, `drainOnce` in `src/sync2/drain.ts`. `Sync2Manager`
 `resumeQueue()` only a drain, `commitOnly()` only a Commit. One guard lets only one
 Sync or drain run at a time; a second request is answered "busy". Before
 `drainOnce`, the manager restores the managed `.gitignore` files (chapter 2) and
-checks whether the repository settings changed (owner, repository, branch); if they
-did, it clears the records of the old repository so the drain starts as on a new
-device — but only after GitHub has confirmed that the new repository exists. Until
-then nothing is recorded and nothing is cleared: without a network the Sync ends as
-a network failure (a Commit says "Commit waits for GitHub: repository changed"), and
-a repository GitHub does not know ends as "unknown repo" with a red sync icon. A
-mistyped name, reverted, therefore costs nothing. The very first sync of a device is
-confirmed the same way ("initial commit"). The same check runs at the start of every
-Commit, so a Commit makes a network request only in this one case.
+checks which repository it works with. While one is recorded, that is the one — the
+Settings fields are not read (chapter 1, §1.5.1: no change on the fly). With none
+recorded (the first sync of a device, or the first after a Reset) it takes the fields,
+but records them only after GitHub has confirmed that the repository exists. Until
+then nothing is recorded: without a network the Sync ends as a network failure (a
+Commit says "Commit waits for GitHub: initial commit"), and a repository GitHub does
+not know ends as "unknown repo" with a red sync icon. The same check runs at the start
+of every Commit, so a Commit makes a network request only in this one case.
 
 | Phase / part | Code |
 |---|---|

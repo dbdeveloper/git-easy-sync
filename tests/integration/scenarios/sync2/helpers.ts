@@ -23,6 +23,7 @@ import GithubClient from "../../../../src/github/client";
 import Logger from "../../../../src/logger";
 import GI, { whitelistedGitignoreDirs } from "../../../../src/gi";
 import { Sync2Manager } from "../../../../src/sync2/sync2-manager";
+import { engineConnection, engineIdentity } from "../../../../src/sync2/engine-connection";
 import HotMetadataStore from "../../../../src/sync2/hot-metadata";
 import FileBaselinesStore from "../../../../src/sync2/file-baselines";
 import ChangeDetector from "../../../../src/sync2/change-detector";
@@ -160,13 +161,19 @@ export async function createSync2Client(
   const worker = opts.cancelSignal
     ? new WorkerClient({ cancelSignal: opts.cancelSignal })
     : undefined;
-  const client = new GithubClient(settings, logger, worker);
+  // As the plugin builds it (main.ts initSync2): the engine addresses the
+  // RECORDED repository, the fields only while nothing is recorded (owner,
+  // 2026-11-21). hotMeta is created just below; nothing asks GitHub before.
+  let hotMetaRef: HotMetadataStore | null = null;
+  const engineSettings = engineConnection(settings, () => hotMetaRef?.getRemoteIdentity() ?? null);
+  const client = new GithubClient(engineSettings, logger, worker);
 
   const hotMeta = new HotMetadataStore({
     vault,
     selfPluginId: SELF_PLUGIN_ID,
   });
   await hotMeta.load();
+  hotMetaRef = hotMeta;
   const baselines = new FileBaselinesStore({
     vault,
     selfPluginId: SELF_PLUGIN_ID,
@@ -286,14 +293,10 @@ export async function createSync2Client(
 
   conflictAnalyzerRef = conflictAnalyzer;
   const manager = new Sync2Manager({
-    // As the plugin wires them (main.ts): the identity read LIVE from the
-    // settings, and GitHub's confirmation before it is recorded or
-    // switched (owner, 2026-11-17, variant "в").
-    remoteIdentity: () => ({
-      owner: settings.githubOwner ?? "",
-      repo: settings.githubRepo ?? "",
-      branch: settings.githubBranch ?? "main",
-    }),
+    // As the plugin wires them (main.ts): the identity the engine works
+    // against — the record while one exists — and GitHub's confirmation
+    // before a first one is recorded (owner, 2026-11-17, variant "в").
+    remoteIdentity: () => engineIdentity(engineSettings),
     repoExists: (o: { retry: boolean }) => client.repoExists(o),
     conflictAnalyzer,
     cancelSignal: opts.cancelSignal,
@@ -321,7 +324,7 @@ export async function createSync2Client(
     invariants,
     gitignoreSeeds,
     isSyncable: (p) => detector.checkSyncable(p),
-    mainBranch: () => settings.githubBranch,
+    mainBranch: () => engineSettings.githubBranch,
     // Pass through live getter so I-series tests can mutate
     // `settings.deviceLabel` between syncs and the next push picks
     // up the new value.

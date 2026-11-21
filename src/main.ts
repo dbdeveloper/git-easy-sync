@@ -67,6 +67,7 @@ import { describeError, calculateGitBlobSHA } from "./utils";
 import GithubClient from "./github/client";
 import GI, { whitelistedGitignoreDirs } from "./gi";
 import HotMetadataStore from "./sync2/hot-metadata";
+import { engineConnection, engineIdentity } from "./sync2/engine-connection";
 import FileBaselinesStore from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile } from "./sync2/atomic-write";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
@@ -452,6 +453,11 @@ export default class GitHubSyncPlugin extends Plugin {
   historyCache!: HistoryCache;
   syncStore!: SyncStore;
   githubClient: GithubClient | null = null;
+  // What the engine addresses on GitHub: the RECORDED owner / repository /
+  // branch, the Settings fields only when nothing is recorded (owner,
+  // 2026-11-21 — no on-the-fly change; see sync2/engine-connection.ts).
+  // Set in initSync2; the History deps fall back to the fields before it.
+  private engineSettings: GitHubSyncSettings | null = null;
   conflictWatcher!: ConflictWatcher;
   // GITKEEP I15 — folder events mark the commit's folder journal.
   private folderWatcher: FolderWatcher | null = null;
@@ -1344,8 +1350,14 @@ export default class GitHubSyncPlugin extends Plugin {
       .sha1Engine()
       .then((engine) => this.logger.info("SHA-1 engine for files ≥ 100 KB", { engine }))
       .catch((err) => this.logger.warn("SHA-1 engine check failed", { err: `${err}` }));
-    const client = new GithubClient(
+    // The recorded repository is read through this.hotMeta, set just below.
+    const engineSettings = engineConnection(
       this.settings,
+      () => this.hotMeta?.getRemoteIdentity() ?? null,
+    );
+    this.engineSettings = engineSettings;
+    const client = new GithubClient(
+      engineSettings,
       this.logger,
       this.workerClient,
     );
@@ -1789,7 +1801,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // uses locally (hardcoded blocklist + per-device configDir gate +
       // gitignore), so push and pull agree on scope (SYNC2 §3.3).
       isSyncable: (p) => detector.checkSyncable(p),
-      mainBranch: () => this.settings.githubBranch || "main",
+      mainBranch: () => engineSettings.githubBranch || "main",
       // Label read live from settings so the user can change it in
       // the settings tab and the next sync picks up the new value.
       deviceLabel: () => this.settings.deviceLabel ?? "Obsidian",
@@ -1838,15 +1850,12 @@ export default class GitHubSyncPlugin extends Plugin {
         await this.app.fileManager.renameFile(file, newPath);
       },
       // 1 — the click registered. No number exists yet.
-      // ⚠️ Read LIVE from settings, never captured: the whole point is
-      // to notice when the user retypes them. Settings are normalised
-      // on load (trimmed, branch defaulted), so this compares the same
-      // shape the client uses for its URLs.
-      remoteIdentity: () => ({
-        owner: this.settings.githubOwner ?? "",
-        repo: this.settings.githubRepo ?? "",
-        branch: this.settings.githubBranch ?? "main",
-      }),
+      // The identity the engine works against (engine-connection.ts): the
+      // record itself while one exists, so a retyped field never switches
+      // anything here — it is decided in the window (owner, 2026-11-21).
+      // With nothing recorded it is the fields, and the first sync confirms
+      // and records them (variant "в").
+      remoteIdentity: () => engineIdentity(engineSettings),
       // Variant "в" (owner, 2026-11-17): the device records or changes
       // which repository it syncs with only after GitHub confirmed it.
       repoExists: (opts: { retry: boolean }) =>
@@ -2423,7 +2432,7 @@ export default class GitHubSyncPlugin extends Plugin {
     const r = await deleteMigratedFromRemote({
       migration: this.migrationDeps(),
       client,
-      branch: this.settings.githubBranch || "main",
+      branch: (this.engineSettings ?? this.settings).githubBranch || "main",
       deviceLabel: this.settings.deviceLabel ?? "Obsidian",
     });
     if (r.outcome === "nothing-pending") return;
@@ -4595,7 +4604,7 @@ export default class GitHubSyncPlugin extends Plugin {
     return {
       queue: () => this.batchHistorySource ?? null,
       client: () => this.githubClient ?? null,
-      branch: () => this.settings.githubBranch,
+      branch: () => (this.engineSettings ?? this.settings).githubBranch,
       localDeviceLabel: () => this.settings.deviceLabel ?? "Obsidian",
       logger: this.logger,
       // §35 — history is a GitHub interaction: gate it on the marker + latch on 401.

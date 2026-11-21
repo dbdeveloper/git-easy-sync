@@ -288,30 +288,32 @@ repository looks exactly like a repository in which every file was deleted — a
 pulling that "deletion" would empty the vault. Only the identity tells the two
 apart.
 
-So before every Sync, and before every Commit or drain that runs on its own (a drain
-also runs by itself when the plugin starts, for example), `remoteIdentity` is
-compared with the Repo named in the settings. On a mismatch everything recorded
-against the old Repo is wiped: progress log, journal, baselines, queue, conflict
-ledger, and finally the anchor, which is rewritten with the new identity and with
-no held plugin updates (each held update carries a copy of the old Repo's
-baselines; the new Repo's first drain decides its own holds).
+**No change on the fly (owner, 2026-11-21).** Owner, repository and branch are the
+cornerstone of a vault's link to its Repo: changing them is in effect a Reset, meant
+to be rare and conscious, and the plugin's job is to keep the harm smallest. So the
+engine never reads them from the Settings fields while an identity is recorded: every
+request to GitHub, the drain's main branch, History and the remote `.gitignore`
+cleanup address the **recorded** Repo (`src/sync2/engine-connection.ts`). The fields
+count only while nothing is recorded — the first sync of a device, and the first after
+a Reset — and that sync records them. A field the person changes therefore does
+nothing by itself: a sync already running goes on with the recorded Repo, and the
+change is decided by the person in a window — put the old values back, or reset
+everything except the settings and start again (in progress, 2026-11-21; until it
+lands, a changed field is simply not used).
 
-Nothing the person wrote is lost by this. The vault is untouched, and with no
-baselines the next Commit records every file in it afresh against the new Repo.
-What disappears is only what exists nowhere in the vault — chiefly a deletion still
-waiting in the queue — because it referred to the old Repo. Conflict copies stay in
-the vault, and the sync store stays too: a version named by its fingerprint is the
-same in any repository, and the store's cleanup (§1.5.3) removes what nothing needs
-any more.
+Why this matters, found by probe against real GitHub (2026-11-21): the client used
+to read the fields live. Editing Branch while a sync ran — no click needed — sent the
+rest of that sync elsewhere: with another existing branch the edits landed there and
+the vault lost every file that branch lacks (read as "deleted on GitHub"); with a
+name that did not exist the engine created that branch on GitHub with the whole
+vault, unasked. The older automatic switch (wipe the records on a mismatch, then
+record the new identity) could also run under a sync still in progress.
 
 The very first check on a device — or the first after an update from a build that
 did not record the identity — finds no identity on record. It records the current one
 and wipes nothing; treating it as a mismatch would cost every existing installation
 its baselines once, for nothing.
 
-The order is what makes the wipe safe to interrupt. The new identity is written
-**last**. Until then, a crash leaves the old identity on record, the next sync sees
-the same mismatch, and the whole wipe runs again.
 
 **Not while the fields are being typed.** A change of the token, owner, repository or
 branch in Settings raises a flag that holds the timer and the plugin's start-up sync
@@ -640,7 +642,7 @@ later chapters. The records' share is this:
 | I2 — no remote change overwritten | The baseline is the base of every decision, so "both changed" is always recognized. When baselines are lost, a note gets a conflict copy, not an overwrite. |
 | I3 — synchronization settles | The anchor moves forward only after a complete drain; `.recheck-paths` keeps every skipped file on the list until it is settled. |
 | I4 — a batch is all-or-nothing | A batch is assembled in `push-queue-staging/` and enters the queue in one move; the marker files decide which batches a drain may take. |
-| I5 — consistent bookkeeping | Baselines change only on an agreement with the Repo. The progress log is replayed before the next Commit looks for changes. The identity check wipes everything that belongs to another Repo. |
+| I5 — consistent bookkeeping | Baselines change only on an agreement with the Repo. The progress log is replayed before the next Commit looks for changes. Another Repo is reached only through a Reset (§1.5.1). |
 | I6 — nothing retries forever | Every record can be left as it is at any point, so the drain can stop and let the next run continue. |
 | I7 — a crash after any batch is harmless | The journal is written after each batch, the progress log after each confirmed write, and the anchor only at the end. Every record's write is safe to interrupt (§1.7). |
 

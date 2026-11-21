@@ -61,7 +61,13 @@ describe.skipIf(!integrationEnabled())(
       for (const b of conflictBranches) await deleteBranchIfExists(b);
     });
 
-    it(
+    // ⏸ RETIRED 2026-11-21 (owner: no on-the-fly change of owner / repository /
+    // branch). This switched by assigning `client.settings.githubBranch`
+    // mid-session; the engine now addresses the RECORDED repository
+    // (engine-connection.ts), so that assignment switches nothing — the
+    // test would fail (I6) or pass for nothing (I7). It moves to the real
+    // route, the window's Reset that keeps the settings, with that window.
+    it.skip(
       "🔑 conflict on A, the person writes into the copy, switch to B (same version): the edited copy is kept",
       async () => {
         await writeRemoteFile(branchA, "note.md", "shared baseline\n", "[seed] baseline");

@@ -242,13 +242,16 @@ describe("load-bearing optional deps are actually wired", () => {
     ).toBe(true);
   });
 
-  it("…and reads it from settings, not from a captured snapshot", () => {
+  it("…and reads it live through the engine view, not from a captured snapshot", () => {
     // A captured value would be the Reset defect all over again: the
     // client held the settings OBJECT and kept using the old token.
-    const m = /\bremoteIdentity:\s*\(\)\s*=>\s*\(\{([^}]*)\}\)/.exec(mainSrc);
-    expect(m, "remoteIdentity must be a live getter").not.toBeNull();
-    expect(m![1]).toContain("this.settings.githubOwner");
-    expect(m![1]).toContain("this.settings.githubRepo");
-    expect(m![1]).toContain("this.settings.githubBranch");
+    // Owner, 2026-11-21 (no on-the-fly repository change): the identity is
+    // the RECORDED one while it exists, the fields only before that — read
+    // on every call through engine-connection.ts, over the settings object
+    // itself and the hot metadata.
+    expect(mainSrc).toMatch(/\bremoteIdentity:\s*\(\)\s*=>\s*engineIdentity\(engineSettings\)/);
+    expect(mainSrc).toMatch(
+      /const engineSettings = engineConnection\(\s*this\.settings,\s*\(\) => this\.hotMeta\?\.getRemoteIdentity\(\) \?\? null,\s*\);/,
+    );
   });
 });
