@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
-import { engineConnection, engineIdentity } from "../../src/sync2/engine-connection";
+import { engineConnection, engineIdentity, fieldsMatchRecord } from "../../src/sync2/engine-connection";
 import { DEFAULT_SETTINGS, type GitHubSyncSettings } from "../../src/settings/settings";
 import type { RemoteIdentity } from "../../src/sync2/hot-metadata";
 
@@ -70,5 +70,28 @@ describe("🔑 main.ts addresses GitHub only through the engine view", () => {
     ["History", /branch: \(\) => \(this\.engineSettings \?\? this\.settings\)\.githubBranch,/],
   ])("%s", (_label, re) => {
     expect(src).toMatch(re);
+  });
+});
+
+describe("🔑 fieldsMatchRecord — do the Settings fields name the recorded repository?", () => {
+  const rec: RemoteIdentity = { owner: "me", repo: "vault", branch: "main" };
+  it("same owner, repository and branch → yes; the token does not count", () => {
+    expect(fieldsMatchRecord({ githubOwner: "me", githubRepo: "vault", githubBranch: "main", githubToken: "x" }, rec)).toBe(true);
+  });
+  it.each([
+    ["owner", { githubOwner: "you", githubRepo: "vault", githubBranch: "main" }],
+    ["repository", { githubOwner: "me", githubRepo: "vaul", githubBranch: "main" }],
+    ["branch", { githubOwner: "me", githubRepo: "vault", githubBranch: "dev" }],
+  ])("another %s → no", (_l, f) => {
+    expect(fieldsMatchRecord(f, rec)).toBe(false);
+  });
+  // The same rule as the drain's main branch (`|| "main"`) and the load-time
+  // normalisation: an empty Branch IS "main".
+  it("an empty or missing branch reads as main", () => {
+    expect(fieldsMatchRecord({ githubOwner: "me", githubRepo: "vault", githubBranch: "" }, rec)).toBe(true);
+    expect(fieldsMatchRecord({ githubOwner: "me", githubRepo: "vault" }, rec)).toBe(true);
+  });
+  it("nothing recorded → no", () => {
+    expect(fieldsMatchRecord({ githubOwner: "me", githubRepo: "vault", githubBranch: "main" }, null)).toBe(false);
   });
 });

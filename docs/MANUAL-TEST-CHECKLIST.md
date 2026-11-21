@@ -751,6 +751,10 @@ keeps a copy when History deletes a file; these items wait for the UI.
       first. A `.gitignore` in conflict still stops a Commit. *(Field 2026-10-31.)*
 - [x] **The ribbon order survives a plugin disable + enable.** Drag `[Commit]` after `[Sync]`, keep a diff tab
       open, disable and enable the plugin: the icons stay where you put them. *(Field 2026-10-31, B.)*
+- [ ] 🖥️📱 **The copy of the last working settings** (new 2026-11-21 — the hook and its guard are unit-tested on
+      stubs only). After a successful Sync, `<configDir>/plugins/git-easy-sync/.runtime/data.json` has the same
+      content as the plugin's `data.json`. Start a long Sync, change **Branch** in Settings while it runs, close
+      Settings: when the Sync ends, `.runtime/data.json` still names the OLD branch.
 - [ ] 🖥️📱 **History works right after a Cancel** (new 2026-11-21). Start a Sync, press **Cancel sync**, then
       open a file's History: the list of versions loads (it used to fail with "Sync cancelled" until the next
       sync).

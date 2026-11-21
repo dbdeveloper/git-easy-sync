@@ -43,13 +43,27 @@ async function readText(vault: Vault, p: string): Promise<string | null> {
 }
 
 // true when it wrote. Throws only on a failed write (the caller logs it and
-// the drain's outcome stays as it was).
+// the drain's outcome stays as it was). `accept` judges the very text that
+// would be copied, as read from disk — not the settings in memory, which the
+// Settings tab changes BEFORE it saves (a check on memory could pass while a
+// newer, unconfirmed data.json is the one copied).
 export async function writeSettingsCopyIfChanged(
   vault: Vault,
   selfPluginId: string,
+  accept?: (onDisk: Partial<GitHubSyncSettings>) => boolean,
 ): Promise<boolean> {
   const source = await readText(vault, dataJsonPath(vault.configDir, selfPluginId));
   if (source === null) return false;
+  if (accept) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(source);
+    } catch {
+      return false;
+    }
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    if (!accept(parsed as Partial<GitHubSyncSettings>)) return false;
+  }
   const copyPath = settingsCopyPath(vault.configDir, selfPluginId);
   if ((await readText(vault, copyPath)) === source) return false;
   const dir = normalizePath(`${vault.configDir}/plugins/${selfPluginId}/.runtime`);

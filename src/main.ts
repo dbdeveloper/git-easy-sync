@@ -67,7 +67,7 @@ import { describeError, calculateGitBlobSHA } from "./utils";
 import GithubClient from "./github/client";
 import GI, { whitelistedGitignoreDirs } from "./gi";
 import HotMetadataStore from "./sync2/hot-metadata";
-import { engineConnection, engineIdentity } from "./sync2/engine-connection";
+import { engineConnection, engineIdentity, fieldsMatchRecord } from "./sync2/engine-connection";
 import { writeSettingsCopyIfChanged } from "./sync2/settings-copy";
 import FileBaselinesStore from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile } from "./sync2/atomic-write";
@@ -3200,15 +3200,13 @@ export default class GitHubSyncPlugin extends Plugin {
   async copySettingsAfterSuccessfulSync(): Promise<void> {
     if (this.connectionSettingsBeingEdited) return;
     const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
-    if (recorded === null) return;
+    if (!fieldsMatchRecord(this.settings, recorded)) return;
+    // The bytes copied are the bytes checked: data.json as read from disk.
     if (
-      (this.settings.githubOwner ?? "") !== recorded.owner ||
-      (this.settings.githubRepo ?? "") !== recorded.repo ||
-      (this.settings.githubBranch ?? "main") !== recorded.branch
+      await writeSettingsCopyIfChanged(this.app.vault, manifest.id, (onDisk) =>
+        fieldsMatchRecord(onDisk, recorded),
+      )
     ) {
-      return;
-    }
-    if (await writeSettingsCopyIfChanged(this.app.vault, manifest.id)) {
       this.logger.info("Settings copy updated (the last working connection)");
     }
   }

@@ -60,6 +60,20 @@ describe("🔑 the settings copy is written only for the connection that just wo
     expect(copied()).toBe(false);
   });
 
+  // Advisor review 2026-11-21: the guard checked the fields in MEMORY, the
+  // copy takes data.json from DISK. The tab changes memory first and saves
+  // after; a keystroke between the check and the read would slip an
+  // unconfirmed value into the copy. The bytes copied are the bytes checked.
+  it("memory matches the record but data.json on disk names another repository → not copied", async () => {
+    const p = plugin({ repo: "vault", branch: "main" });
+    fs.writeFileSync(
+      path.join(root, `.obsidian/plugins/${manifest.id}/data.json`),
+      JSON.stringify({ ...p.settings, githubRepo: "half-ty" }),
+    );
+    await p.copySettingsAfterSuccessfulSync();
+    expect(copied()).toBe(false);
+  });
+
   it("nothing recorded yet (no sync has reached a repository) → not copied", async () => {
     const p = plugin({ repo: "vault", branch: "main" });
     p.hotMeta = { getRemoteIdentity: () => null };

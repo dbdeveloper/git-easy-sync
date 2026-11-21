@@ -49,6 +49,22 @@ export function engineConnection(
   });
 }
 
+// Do these Settings fields name the recorded repository? Owner / repository
+// / branch only — the token is not part of a repository's identity. An empty
+// or missing branch IS "main" (the drain's main branch and the load-time
+// normalisation read it the same way). Nothing recorded → false.
+export function fieldsMatchRecord(
+  fields: Partial<GitHubSyncSettings>,
+  recorded: RemoteIdentity | null,
+): boolean {
+  if (recorded === null) return false;
+  return (
+    (fields.githubOwner ?? "") === recorded.owner &&
+    (fields.githubRepo ?? "") === recorded.repo &&
+    (fields.githubBranch || "main") === recorded.branch
+  );
+}
+
 // The identity the engine works against, in the shape the identity check
 // compares. With something recorded it IS the record, so the check never
 // sees a change: a changed field is decided in the window, never by a
