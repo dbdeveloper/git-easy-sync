@@ -720,17 +720,11 @@ keeps a copy when History deletes a file; these items wait for the UI.
         viewer (tab, window, 📱 modal) closes.
 - [x] **Changing a switch never scrolls the page (new 2026-10-07).** *(Field 2026-10-26: owner — the page stays put.)* Scroll down to *Logging* and toggle **Enable logging** on and off: the page stays where it is, and the *Clean logs* row appears/disappears in place. (Tab/Shift-Tab between fields is not expected to work — Obsidian's settings behave that way for every plugin.)
 - [x] Changing the **device label** makes new commits carry the new `(label)` suffix.
-- [x] Switching repositories resets state correctly. ⚠️ **Change it in the SETTINGS UI,
-      not by editing `data.json`.** A hand edit while Obsidian runs does nothing: the
-      plugin holds its settings in memory and never re-reads that file, so the sync goes
-      to the OLD repo with the OLD token and reports a perfectly healthy "0 pushed" —
-      and the next `saveSettings()` silently overwrites your edit back. Hit in the field
-      2026-10-03; the only tell was the repo-sized payload in the log
-      (`GET tree/<old-head>` answering 200 against a repo the new token cannot even
-      reach). If you must hand-edit, disable+enable the plugin before syncing.
-      (A switch made through the UI is handled as the force-push class — §6.4: the stale
-      anchor stops being an ancestor, `compare` 404s, and discovery falls back to a
-      full-tree diff.)
+- [ ] Switching repositories (⚠️ **rewritten 2026-11-21** — there is no switch on the fly any more; see the
+      "Repository settings changed" item in §6). ⚠️ **Change it in the SETTINGS UI, not by editing `data.json`.**
+      A hand edit while Obsidian runs does nothing: the plugin holds its settings in memory and never re-reads
+      that file, and the next `saveSettings()` silently overwrites the edit. After a hand edit and a plugin
+      reload, the window appears on the next Commit or Sync.
 - [x] The **max auto-merge size** setting prevents very large files from being auto-merged.
       ⚠️ **Re-test after the own diff3 (docs/tasks/DIFF3-MYERS.md, 2026-10-30).** At 1024 KB a 2 MB note changed on
       both sides became a manual conflict at once (correct); at 4000 KB the OLD merge hung for many minutes. Pass

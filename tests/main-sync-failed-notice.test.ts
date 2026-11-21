@@ -56,8 +56,6 @@ describe("syncFailedNoticeText — two texts only (owner, 2026-11-14)", () => {
 
   it("🔑 [Commit] waiting for GitHub says why; an ordinary failure is not reworded", () => {
     expect(commitWaitsNoticeText(new IdentityUnverifiedError("initial commit"))).toBe("Commit waits for GitHub: initial commit");
-    expect(commitWaitsNoticeText(new IdentityUnverifiedError("repository changed"))).toBe("Commit waits for GitHub: repository changed");
-    expect(commitWaitsNoticeText(new IdentityUnverifiedError("branch changed"))).toBe("Commit waits for GitHub: branch changed");
     expect(commitWaitsNoticeText(new UnknownRepoError("me/x"))).toBe("Commit waits for GitHub: unknown repo. See Settings for details");
     expect(commitWaitsNoticeText(new Error("disk full"))).toBeNull();
   });

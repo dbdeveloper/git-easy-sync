@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../../src/errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, RepositoryMismatchError, UnknownRepoError } from "../../src/errors";
 import BatchClaimer from "../../src/sync2/get-batch";
 import { resetRuntimeState } from "../../src/sync2/reset";
 import { ATTEMPTED_COMMIT_MARKER } from "../../src/sync2/batch-metafile";
@@ -1045,58 +1045,10 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     );
   });
 
-  it("🔴 a repo switch must not sync with baselines from the PREVIOUS repo", async () => {
-    // The guard the surviving comment in hot-metadata.ts already
-    // promises: "(owner, repo, branch) the metadata was built against.
-    // The manager compares this to current settings at the start of
-    // every syncAll; a mismatch means the user pointed the plugin at a
-    // different remote and the local baseline is no longer
-    // authoritative."
-    //
-    // ⚠️ The FIELD IS WRITTEN AND READ BY NOBODY — `reconcileRemoteIdentity`
-    // was deleted at THE SWITCH and its storage survived. What the
-    // comment describes does not exist.
-    //
-    // Why it matters is pinned separately in
-    // `repo-substitution-data-loss.test.ts`: with foreign baselines, an
-    // empty repo reads as "everything was deleted remotely", and rule
-    // 4.3 turns that into a clean pull — i.e. the vault is emptied. The
-    // owner only escaped because §II.7.1 skipped discovery entirely.
-    await hotMetaRef.update({
-      remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
-      lastSyncCommitSha: "commit-from-repo-A",
-    });
-    await baselinesRef.setMany([
-      { path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 },
-      { path: "b.md", baselineSha: "sha-b", mtime: 0, size: 1 },
-    ]);
-    // The user retyped owner/repo in Settings — a different remote.
-    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-      () => ({ owner: "me", repo: "repo-B", branch: "main" });
-
-    await manager.syncAll();
-
-    // The local baseline is no longer authoritative, so it must be gone
-    // BEFORE anything compares the vault against the new remote.
-    expect(
-      await baselinesRef.allPaths(),
-      "baselines built against repo-A may not describe repo-B",
-    ).toEqual([]);
-    expect(
-      hotMetaRef.getLastSyncCommitSha(),
-      "an anchor from repo-A is meaningless in repo-B",
-    ).toBeNull();
-    expect(hotMetaRef.getRemoteIdentity()).toEqual({
-      owner: "me",
-      repo: "repo-B",
-      branch: "main",
-    });
-  });
-
   // Owner, 2026-11-17 (variant "в"): the device records or changes which
   // repository it syncs with ONLY after GitHub confirmed the repository
   // exists. Until then nothing is recorded and nothing is wiped.
-  describe("the repository must be confirmed before it is recorded or switched to", () => {
+  describe("the repository must be confirmed before it is recorded", () => {
     type Deps = { remoteIdentity: () => unknown; repoExists?: (o: { retry: boolean }) => Promise<boolean> };
     let asked: boolean[];
     const answer = (r: boolean | Error) => {
@@ -1131,32 +1083,6 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(asked).toEqual([]);
     });
 
-    it("🔑 Commit, repository changed, no network → waits: nothing recorded, nothing wiped; asked ONCE", async () => {
-      await onRepoA();
-      switchTo("repo-B");
-      answer(new NetworkError("Failed to fetch"));
-      let scanned = false;
-      deps.detector.findChanges = async () => {
-        scanned = true;
-        return [];
-      };
-      const err = await manager.commitOnly().catch((e) => e);
-      expect(err).toBeInstanceOf(IdentityUnverifiedError);
-      expect((err as IdentityUnverifiedError).what).toBe("repository changed");
-      expect(asked).toEqual([false]);
-      expect(scanned).toBe(false);
-      await untouched();
-    });
-
-    it("Commit, only the branch changed, no network → 'branch changed'", async () => {
-      await onRepoA();
-      switchTo("repo-A", "notes");
-      answer(new NetworkError("Failed to fetch"));
-      const err = await manager.commitOnly().catch((e) => e);
-      expect((err as IdentityUnverifiedError).what).toBe("branch changed");
-      await untouched();
-    });
-
     it("🔑 first sync of a fresh install, no network → 'initial commit', nothing recorded", async () => {
       switchTo("repo-B");
       answer(new NetworkError("Failed to fetch"));
@@ -1165,45 +1091,91 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(hotMetaRef.getRemoteIdentity()).toBeNull();
     });
 
-    it("🔑 Sync, no such repository → UnknownRepoError, nothing wiped, the red-icon mark names the repo", async () => {
-      await onRepoA();
+    it("🔑 first Sync, no such repository → UnknownRepoError, nothing recorded, the red-icon mark names the repo", async () => {
       switchTo("repo-B");
       answer(false);
       const err = await manager.syncAll().catch((e) => e);
       expect(err).toBeInstanceOf(UnknownRepoError);
       expect(asked).toEqual([true]); // a Sync retries as usual
-      await untouched();
+      expect(hotMetaRef.getRemoteIdentity()).toBeNull();
       const mark = await readNetworkErrorMark(vault as never, PLUGIN_ID);
       expect(mark?.kind).toBe("unknown-repo");
       expect(mark?.message).toBe("me/repo-B");
     });
 
-    it("Sync, no network → the ordinary network failure (NetworkError + mark), nothing wiped", async () => {
-      await onRepoA();
+    it("first Sync, no network → the ordinary network failure (NetworkError + mark), nothing recorded", async () => {
       switchTo("repo-B");
       answer(new NetworkError("Failed to fetch"));
       const err = await manager.syncAll().catch((e) => e);
       expect(err).toBeInstanceOf(NetworkError);
       expect((await readNetworkErrorMark(vault as never, PLUGIN_ID))?.kind).toBe("network");
-      await untouched();
+      expect(hotMetaRef.getRemoteIdentity()).toBeNull();
     });
 
-    it("🔑 confirmed (200) → switched: old state wiped, the new repository recorded", async () => {
-      await onRepoA();
+    it("🔑 first Sync, confirmed (200) → the repository is recorded", async () => {
       switchTo("repo-B");
       answer(true);
       await manager.syncAll();
-      expect(await baselinesRef.allPaths()).toEqual([]);
       expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-B", branch: "main" });
     });
 
     it("the same gate guards a drain-only run", async () => {
-      await onRepoA();
       switchTo("repo-B");
       answer(false);
       const err = await manager.resumeQueue().catch((e) => e);
       expect(err).toBeInstanceOf(UnknownRepoError);
-      await untouched();
+      expect(hotMetaRef.getRemoteIdentity()).toBeNull();
+    });
+
+    // Owner, 2026-11-21: no change of owner / repository / branch on the
+    // fly. The plugin hands the check the RECORD (engine-connection.ts); a
+    // person's change is the "Repository settings changed" window's
+    // question, whose Reset clears the record. Handed another repository,
+    // the manager refuses and changes NOTHING — every Sync, Commit and drain
+    // alike, before a scan, a drain or a request. What once went wrong when
+    // it switched on the spot (a wipe under a running drain; repo A's
+    // baselines, progress lines, journal or held plugin updates reaching
+    // repo B) cannot start here.
+    describe("🔑 another repository than the recorded one is refused — never a switch", () => {
+      const SELF = `${CONFIG_DIR}/plugins/${PLUGIN_ID}`;
+      const seedRepoA = async () => {
+        await onRepoA();
+        await hotMetaRef.update({
+          heldPluginUpdates: {
+            "some-plugin": { minAppVersion: "99.0.0", heldVersion: "2.0.0", baselines: [] },
+          },
+        });
+        await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: "sha-a-from-repo-A", size: 1 }]);
+        const journal = (deps as unknown as { journal: DrainJournal }).journal;
+        await journal.persist(emptyDrainState());
+        return journal;
+      };
+      it.each([
+        ["Sync", () => manager.syncAll()],
+        ["Commit", () => manager.commitOnly()],
+        ["a standalone drain", () => manager.resumeQueue()],
+      ] as const)("%s", async (_label, run) => {
+        const journal = await seedRepoA();
+        switchTo("repo-B");
+        answer(true);
+        let reached = "";
+        deps.detector.findChanges = async () => {
+          reached += "scan;";
+          return [];
+        };
+        deps.drainFn = async () => {
+          reached += "drain;";
+          return okResult();
+        };
+        const err = await run().catch((e) => e);
+        expect(err).toBeInstanceOf(RepositoryMismatchError);
+        expect(reached).toBe("");
+        expect(asked, "GitHub is not even asked").toEqual([]);
+        await untouched();
+        expect(hotMetaRef.getHeldPluginUpdates()).toHaveProperty("some-plugin");
+        expect(await vault.adapter.exists(progressFilePath(SELF))).toBe(true);
+        expect(await journal.load()).not.toBeNull();
+      });
     });
   });
 
@@ -1260,107 +1232,6 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(await baselinesRef.allPaths()).toEqual([]);
       expect(hotMetaRef.getLastSyncCommitSha()).toBeNull();
     });
-  });
-
-  // §II.19 — the same class through the progress log: a drain against
-  // repo A died and left its lines; the user switches to repo B; the next
-  // commit pass would replay A's lines into B's freshly wiped baselines.
-  it("🔴 a repo switch also drops the PREVIOUS repo's progress log — its lines never reach the new baselines", async () => {
-    const SELF = `${CONFIG_DIR}/plugins/${PLUGIN_ID}`;
-    await hotMetaRef.update({
-      remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
-      lastSyncCommitSha: "commit-from-repo-A",
-    });
-    await appendProgress(vault.adapter as never, SELF, [
-      { path: "a.md", sha: "sha-a-from-repo-A", size: 1 },
-    ]);
-    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-      () => ({ owner: "me", repo: "repo-B", branch: "main" });
-    let seen: string[] | null = null;
-    deps.detector.findChanges = async () => {
-      seen = await baselinesRef.allPaths();
-      return [];
-    };
-
-    await manager.syncAll();
-
-    expect(seen, "repo-A's progress lines may not seed repo-B's baselines").toEqual([]);
-    expect(await vault.adapter.exists(progressFilePath(SELF))).toBe(false);
-  });
-
-  // Probed 2026-10-10 against the real engine: a drain on repo A died
-  // after A had deleted P.md (the deletion not yet applied); the user
-  // switched to repo B, where P.md does not exist. The surviving journal
-  // still carried "P.md: remote DELETED", no delta from B touched it, and
-  // the Vault-step DELETED the user's file. The journal belongs to repo A
-  // exactly as the baselines do.
-  it("🔴 a repo switch also drops the PREVIOUS repo's drain journal — its pending deletions never reach the vault", async () => {
-    await hotMetaRef.update({
-      remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
-      lastSyncCommitSha: "commit-from-repo-A",
-    });
-    const journal = (deps as unknown as { journal: DrainJournal }).journal;
-    const state = emptyDrainState();
-    state.trackedFiles.set("P.md", {
-      base: { path: "P.md", sha: "sha-p", size: 1, mtime: 0, blob: null, mode: "", deviceLabel: null },
-      remote: { path: "P.md", sha: DELETED_SHA_HASH, size: null, mtime: null, blob: null, mode: DELETED, deviceLabel: null },
-      isManualConflict: false,
-    });
-    await journal.persist(state);
-    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-      () => ({ owner: "me", repo: "repo-B", branch: "main" });
-    let journalAtDrain: unknown = "drain not reached";
-    deps.drainFn = async () => {
-      journalAtDrain = await journal.load();
-      return okResult();
-    };
-
-    await manager.syncAll();
-
-    expect(journalAtDrain, "repo-A's journal may not drive a drain against repo-B").toBeNull();
-  });
-
-  // Found 2026-10-10 while closing the journal hole above: only syncAll
-  // checked the identity. A standalone drain (startup pulse, watchdog, the
-  // interval with commit off) and a standalone commit went straight to
-  // repo B with repo A's journal, anchor and baselines.
-  const switchToRepoB = async (): Promise<DrainJournal> => {
-    await hotMetaRef.update({
-      remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
-      lastSyncCommitSha: "commit-from-repo-A",
-    });
-    await baselinesRef.setMany([{ path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 }]);
-    const journal = (deps as unknown as { journal: DrainJournal }).journal;
-    await journal.persist(emptyDrainState());
-    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-      () => ({ owner: "me", repo: "repo-B", branch: "main" });
-    return journal;
-  };
-
-  it("🔴 a STANDALONE drain (startup pulse / commit-off interval) checks the identity first", async () => {
-    const journal = await switchToRepoB();
-    let seen: unknown = "drain not reached";
-    deps.drainFn = async () => {
-      seen = {
-        journal: await journal.load(),
-        baselines: await baselinesRef.allPaths(),
-        anchor: hotMetaRef.getLastSyncCommitSha(),
-      };
-      return okResult();
-    };
-    await manager.resumeQueue();
-    expect(seen).toEqual({ journal: null, baselines: [], anchor: null });
-  });
-
-  it("🔴 a STANDALONE commit checks the identity first (no batch is built on repo A's baselines)", async () => {
-    await switchToRepoB();
-    let seen: unknown = "detector not reached";
-    deps.detector.findChanges = async () => {
-      seen = await baselinesRef.allPaths();
-      return [];
-    };
-    await manager.commitOnly();
-    expect(seen).toEqual([]);
   });
 
   // Owner, 2026-10-11: "Cancel sync" must reach the retry loops and the
@@ -1465,100 +1336,6 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
     expect(await baselinesRef.allPaths()).toEqual(["a.md"]);
   });
-
-  // Found 2026-11-11 while documenting the check (owner: fix it). A held
-  // plugin update carries a COPY of that plugin's baselines — repo A's — and
-  // the hold lift puts them back FIRST. Surviving the switch, it would write
-  // repo A's agreements into repo B's freshly wiped baselines: the same
-  // repo-substitution class as the progress log and the journal above.
-  it("🔴 a repo switch also drops the PREVIOUS repo's held plugin updates (their baseline copies are repo A's)", async () => {
-    await hotMetaRef.update({
-      remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
-      lastSyncCommitSha: "commit-from-repo-A",
-      heldPluginUpdates: {
-        "some-plugin": {
-          minAppVersion: "99.0.0",
-          heldVersion: "2.0.0",
-          baselines: [
-            { path: ".obsidian/plugins/some-plugin/main.js", baselineSha: "sha-from-repo-A", mtime: 0, size: 1 },
-          ],
-        },
-      },
-    });
-    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-      () => ({ owner: "me", repo: "repo-B", branch: "main" });
-
-    await manager.syncAll();
-
-    expect(hotMetaRef.getHeldPluginUpdates(), "repo A's held updates may not reach repo B").toEqual({});
-  });
-
-  // Found 2026-11-11 while documenting the check. The wipe is idempotent ONLY
-  // while the new identity is not yet recorded: once "repo-B" is written, the
-  // next sync sees B == B and never wipes again. The identity used to be
-  // written BEFORE the queue and the conflict ledger were cleared, so a power
-  // loss between the two left repo A's batches (pushed into B as new files —
-  // a file the user deleted could reappear in B) and repo A's ledger (a clean
-  // file held as a manual conflict in B) — for good. The identity must be the
-  // LAST write; a crash anywhere before it repeats the whole wipe.
-  it.each([
-    ["the queue removal", "queue"],
-    ["the conflict-ledger save", "ledger"],
-  ] as const)(
-    "🔴 a power loss during %s leaves the OLD identity, and the next sync finishes the wipe",
-    async (_label, where) => {
-      const QUEUE_ROOT = `${CONFIG_DIR}/plugins/${PLUGIN_ID}/.runtime/push-queue`;
-      await hotMetaRef.update({
-        remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },
-        lastSyncCommitSha: "commit-from-repo-A",
-      });
-      await baselinesRef.setMany([{ path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 }]);
-      // A batch committed against repo A, still waiting to be pushed.
-      fs.mkdirSync(path.join(dir, QUEUE_ROOT, "batch-from-repo-A"), { recursive: true });
-      fs.writeFileSync(path.join(dir, QUEUE_ROOT, "batch-from-repo-A", "meta.json"), "{}");
-      // A conflict recorded against repo A.
-      const f = (mtime: number) => ({ path: "note.md", size: 1, mtime, sha: `s${mtime}`, blob: null, mode: "" as const, deviceLabel: "X" });
-      const ledger = await deps.conflictStore.load();
-      ledger.entries.set("note.md", { conflictBase: f(1), siblings: [f(2)] });
-      await deps.conflictStore.save(ledger);
-      (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-        () => ({ owner: "me", repo: "repo-B", branch: "main" });
-
-      // The power loss: the chosen step throws, and nothing after it runs.
-      // mock-obsidian's `adapter` getter builds a fresh object per access —
-      // pin one so the patched rmdir is the one the manager calls.
-      const adapter = vault.adapter as unknown as { rmdir: (p: string, r: boolean) => Promise<void> };
-      Object.defineProperty(vault, "adapter", { get: () => adapter, configurable: true });
-      const realRmdir = adapter.rmdir.bind(adapter);
-      const realSave = deps.conflictStore.save.bind(deps.conflictStore);
-      if (where === "queue") {
-        adapter.rmdir = async (p, r) => {
-          if (p === QUEUE_ROOT) throw new Error("power loss");
-          return realRmdir(p, r);
-        };
-      } else {
-        deps.conflictStore.save = async () => {
-          throw new Error("power loss");
-        };
-      }
-      await expect(manager.syncAll()).rejects.toThrow("power loss");
-
-      expect(
-        hotMetaRef.getRemoteIdentity(),
-        "the new identity may be recorded only after everything of repo A is gone",
-      ).toEqual({ owner: "me", repo: "repo-A", branch: "main" });
-
-      // Power is back.
-      adapter.rmdir = realRmdir;
-      deps.conflictStore.save = realSave;
-      await manager.syncAll();
-
-      expect(fs.existsSync(path.join(dir, QUEUE_ROOT, "batch-from-repo-A")), "repo A's batch").toBe(false);
-      expect((await deps.conflictStore.load()).entries.size, "repo A's conflict records").toBe(0);
-      expect(await baselinesRef.allPaths()).toEqual([]);
-      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-B", branch: "main" });
-    },
-  );
 
   it("🔑 §II.16: the progress snapshot is cleared at the SYNC start, not at the drain start", async () => {
     // FIELD REPORT 2026-10-03 — the owner glimpsed "258" in the notice

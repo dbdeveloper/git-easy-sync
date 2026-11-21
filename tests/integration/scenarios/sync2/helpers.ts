@@ -25,6 +25,7 @@ import GI, { whitelistedGitignoreDirs } from "../../../../src/gi";
 import { Sync2Manager } from "../../../../src/sync2/sync2-manager";
 import { engineConnection, engineIdentity } from "../../../../src/sync2/engine-connection";
 import HotMetadataStore from "../../../../src/sync2/hot-metadata";
+import { resetRuntimeState } from "../../../../src/sync2/reset";
 import FileBaselinesStore from "../../../../src/sync2/file-baselines";
 import ChangeDetector from "../../../../src/sync2/change-detector";
 import GitignoreInvariants from "../../../../src/sync2/gitignore-invariants";
@@ -398,6 +399,34 @@ export async function createSync2Client(
 export type IntSyncMode = "sync" | "split";
 export function intSyncMode(): IntSyncMode {
   return process.env.INT_SYNC_MODE === "split" ? "split" : "sync";
+}
+
+// The "Repository settings changed" window's [Reset and continue], as the
+// plugin runs it (main.ts resetKeepingSettings): the manager's hold, the
+// wipe of .runtime/, the stores re-read — and the settings left as typed.
+// With nothing recorded afterwards, the next sync takes the fields, confirms
+// them and records them. (Owner, 2026-11-21: the only way to another
+// repository or branch.)
+export async function resetKeepingSettings(c: Sync2TestClient): Promise<void> {
+  const outcome = await resetRuntimeState(
+    {
+      vault: c.vault,
+      selfPluginId: SELF_PLUGIN_ID,
+      cancelDrain: () => c.manager.cancelDrain(),
+      isDrainRunning: () => c.manager.isDrainRunning(),
+      holdForReset: () => c.manager.holdForReset(),
+      releaseResetHold: () => c.manager.releaseResetHold(),
+      isIdleForReset: () => c.manager.isIdleForReset(),
+      reinitStores: async () => {
+        await c.hotMeta.load();
+        await c.baselines.clear();
+        await c.deletedStore.load();
+        await c.conflictStore.load();
+      },
+    },
+    { keepSettings: true },
+  );
+  if (outcome !== "done") throw new Error(`reset (keeping settings): ${outcome}`);
 }
 
 export async function sync2AllAndAssertNoErrors(

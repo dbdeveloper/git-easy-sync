@@ -444,7 +444,15 @@ Settings tab layout matches what you'll see in Obsidian under
 - **GitHub token** — fine-grained PAT or classic token with
   read+write Contents access on the repository.
 - **Owner / Repository / Repository branch** — case-sensitive
-  identifiers.
+  identifiers. They tie this vault to one repository and branch;
+  changing them later is in effect a restart. The next Commit or Sync
+  shows a **Repository settings changed** window: **Put back the old
+  settings**, or **Reset and continue** — the plugin first checks the
+  new repository with GitHub, then clears everything it keeps about
+  the old one (commits not yet sent, the Deleted bin, conflict
+  records; your files stay) and checks the whole vault again against
+  the new one. A sync already running keeps working with the old
+  repository until you decide.
 - **Test connection** — one-shot read-only probe that verifies all
   four fields above at once and reports back exactly what's wrong
   if anything fails (see [Test the connection](#4-test-the-connection)).

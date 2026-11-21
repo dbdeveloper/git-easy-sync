@@ -18,6 +18,7 @@ import {
 import {
   createSync2Client,
   Sync2TestClient,
+  resetKeepingSettings,
   sync2AllAndAssertNoErrors,
   trackedSiblingPathsFor,
 } from "../helpers";
@@ -61,13 +62,10 @@ describe.skipIf(!integrationEnabled())(
       for (const b of conflictBranches) await deleteBranchIfExists(b);
     });
 
-    // ⏸ RETIRED 2026-11-21 (owner: no on-the-fly change of owner / repository /
-    // branch). This switched by assigning `client.settings.githubBranch`
-    // mid-session; the engine now addresses the RECORDED repository
-    // (engine-connection.ts), so that assignment switches nothing — the
-    // test would fail (I6) or pass for nothing (I7). It moves to the real
-    // route, the window's Reset that keeps the settings, with that window.
-    it.skip(
+    // Owner, 2026-11-21: the switch to B is the "Repository settings
+    // changed" window's [Reset and continue] (resetKeepingSettings) — never
+    // a field changed on the fly.
+    it(
       "🔑 conflict on A, the person writes into the copy, switch to B (same version): the edited copy is kept",
       async () => {
         await writeRemoteFile(branchA, "note.md", "shared baseline\n", "[seed] baseline");
@@ -90,6 +88,7 @@ describe.skipIf(!integrationEnabled())(
         if (!headA) throw new Error("branch A head missing");
         await createBranchFromHead(branchB, headA);
         client.settings.githubBranch = branchB;
+        await resetKeepingSettings(client);
 
         await sync2AllAndAssertNoErrors(client);
         const cb2 = client.hotMeta.getConflictBranch()?.name;

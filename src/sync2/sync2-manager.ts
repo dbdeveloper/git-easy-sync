@@ -65,7 +65,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, RepositoryMismatchError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -443,91 +443,42 @@ export class Sync2Manager {
     if (!this.deps.remoteIdentity) return;
     const current = this.deps.remoteIdentity();
     const recorded = this.deps.hotMeta.getRemoteIdentity();
-    if (
-      recorded !== null &&
-      recorded.owner === current.owner &&
-      recorded.repo === current.repo &&
-      recorded.branch === current.branch
-    ) {
-      return; // the everyday case: no request at all
+    if (recorded !== null) {
+      if (
+        recorded.owner === current.owner &&
+        recorded.repo === current.repo &&
+        recorded.branch === current.branch
+      ) {
+        return; // the everyday case: no request at all
+      }
+      // ⚠️ NEVER a switch here (owner, 2026-11-21: no change of owner /
+      // repository / branch on the fly). The plugin hands this check the
+      // RECORD itself (engine-connection.ts), so it never differs; a
+      // person's change is decided in the "Repository settings changed"
+      // window, whose Reset clears the record. A mismatch here means a
+      // composition handed the engine the Settings fields: refuse and
+      // change nothing — wiping and re-recording on the spot is what once
+      // let a sync in progress write the old repository's anchor and
+      // baselines next to the new identity.
+      this.deps.logger.error("Sync2: handed another repository than the recorded one — refused", {
+        recorded,
+        given: current,
+      });
+      throw new RepositoryMismatchError(
+        `${recorded.owner}/${recorded.repo} (${recorded.branch})`,
+        `${current.owner}/${current.repo} (${current.branch})`,
+      );
     }
-    // Owner, 2026-11-17 (variant "в"): the device records or changes
-    // which repository it syncs with ONLY after GitHub confirmed the
-    // repository exists. Until then nothing is recorded and nothing is
-    // wiped: a mistyped name reverted costs nothing, online or offline.
-    // A first sync is gated too (owner): the vault may have been synced
-    // for years by another git plugin, or be empty against a full repo —
-    // the first Commit decides how this vault meets the repository.
-    await this.confirmRepository(
-      mode,
-      recorded === null
-        ? "initial commit"
-        : recorded.owner !== current.owner || recorded.repo !== current.repo
-          ? "repository changed"
-          : "branch changed",
-      `${current.owner}/${current.repo}`,
-    );
-    if (recorded === null) {
-      // First observation, now confirmed — record and continue; there is
-      // nothing of another repository to wipe.
-      await this.deps.hotMeta.update({ remoteIdentity: current });
-      return;
-    }
-    this.deps.logger.warn("Sync2 remote identity changed; wiping local state", {
-      from: recorded,
-      to: current,
-    });
-    // ⚠️ EVERYTHING of repo A first, the new identity LAST — the order is
-    // what makes this safe to crash in the middle: while the identity
-    // still reads A, the next sync detects the same mismatch and repeats
-    // the whole wipe. Once B is recorded the check passes and never wipes
-    // again, so any step left AFTER that write is lost for good on a power
-    // loss (until 2026-11-11 the queue and the conflict ledger were, and
-    // repo A's batches and conflict records survived into repo B).
-    //
-    // §II.19: repo A's progress log goes FIRST — the commit pass replays
-    // it before scanning, and its lines would seed repo B's empty
-    // baselines with repo A's shas (the repo-substitution class).
-    await clearProgress(
-      this.deps.vault.adapter,
-      `${this.deps.vault.configDir}/plugins/${this.deps.selfPluginId}`,
-    );
-    // The drain journal is repo A's too (probed 2026-10-10 against the
-    // real engine): a run that died after A deleted P.md left
-    // "P.md: remote DELETED" in it; after the switch no delta from B
-    // touched P.md, and the Vault-step deleted the user's file. Its
-    // conflict-branch name is A's as well.
-    await this.deps.journal.clear();
-    await this.deps.baselines.clear();
-    // The queue holds batches built against repo A's baselines: a file
-    // committed there and since deleted locally would be pushed into
-    // repo B as a new file. The wipe guarantees the next commit pass
-    // re-enqueues everything that is really in the vault, so keeping the
-    // batches buys nothing. (The bytes in sync_store are content-addressed
-    // and repo-independent; they stay.)
-    const queueRoot = normalizePath(
-      `${this.deps.vault.configDir}/plugins/${this.deps.selfPluginId}/${QUEUE_DIRNAME}`,
-    );
-    if (await this.deps.vault.adapter.exists(queueRoot)) {
-      await this.deps.vault.adapter.rmdir(queueRoot, true);
-    }
-    // Conflict RECORDS reference repo A's blobs; the sibling FILES stay
-    // in the vault untouched, exactly as a Reset leaves them, and the
-    // reconciler re-detects them as orphans on the next pass.
-    const conflicts = await this.deps.conflictStore.load();
-    conflicts.entries.clear();
-    await this.deps.conflictStore.save(conflicts);
-    // LAST — see the order note above. Held plugin updates go in the same
-    // write: each carries a COPY of repo A's baselines, which the hold lift
-    // would put back into repo B's. Repo B's own holds are decided afresh
-    // by its first drain, against its own content.
-    await this.deps.hotMeta.update({
-      lastSyncCommitSha: null,
-      conflictBranch: null,
-      heldPluginUpdates: {},
-      remoteIdentity: current,
-    });
+    // Owner, 2026-11-17 (variant "в"): the device records which repository
+    // it syncs with ONLY after GitHub confirmed the repository exists. Until
+    // then nothing is recorded: a mistyped name costs nothing, online or
+    // offline. A first sync is gated too (owner): the vault may have been
+    // synced for years by another git plugin, or be empty against a full
+    // repo — the first Commit decides how this vault meets the repository.
+    await this.confirmRepository(mode, "initial commit", `${current.owner}/${current.repo}`);
+    await this.deps.hotMeta.update({ remoteIdentity: current });
   }
+
 
   // ONE guard for a Sync (commit + drain) and a standalone drain (owner,
   // 2026-10-09): while one runs, the other is NOT started — "busy" goes back
@@ -841,7 +792,7 @@ export class Sync2Manager {
   //   a token problem / the request limit → their own errors.
   private async confirmRepository(
     mode: "commit" | "sync",
-    what: "initial commit" | "repository changed" | "branch changed",
+    what: "initial commit",
     repo: string,
   ): Promise<void> {
     if (!this.deps.repoExists) return;

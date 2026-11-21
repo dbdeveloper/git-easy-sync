@@ -41,6 +41,13 @@
 // skipped entirely when `head === lastSyncCommitSha` (§II.7.1), and
 // after the first sync seeded the new repo that was true. Remove that
 // coincidence and the loss is reachable.
+//
+// What guards it now (owner, 2026-11-21): the engine addresses ONLY the
+// recorded repository (engine-connection.ts), the manager refuses one it
+// was not built for (RepositoryMismatchError), and the person's way to
+// another repository is the "Repository settings changed" window's Reset,
+// which clears the baselines first. This test stays because the chain it
+// proves is why none of those may ever be relaxed.
 
 import { describe, expect, it } from "vitest";
 import {

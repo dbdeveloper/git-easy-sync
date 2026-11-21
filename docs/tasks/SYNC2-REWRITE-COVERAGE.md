@@ -91,6 +91,9 @@ MASTER-PLAN §6–§7 (витяг і звірка з кодом — агент, 
   → крок 2б: Reset без Settings (`resetRuntimeState` з `keepSettings`, власна мітка
   `.reset-keep-settings-in-progress`); вікно «Repository settings changed» першим у кожному Commit/Sync (клік і
   таймер), перевірка в GitHub перед стиранням (`probeGitHubConnection.kind`), «створити гілку?», X = скасувати.
+  → крок 3: мертве автоматичне перемикання прибрано; розбіжність тепер ВІДМОВЛЯЄ (`RepositoryMismatchError`),
+  нічого не змінюючи; `IdentityUnverifiedError` — лише «initial commit»; тексти «repository/branch changed» і тести
+  стирання при перемиканні видалено; I6/I7 переведено на Reset із вікна (справжній GitHub, зелені).
 - 2026-11-21 (власник): поки в Settings редагують токен/owner/repo/branch, таймер і синхронізація при старті не
   запускаються; пропущена синхронізація при старті виконується раз при закритті Settings (прапорець у пам'яті;
   ставлять 4 поля, знімає hide() — у Obsidian 1.14.5 на кожному шляху закриття). `IntervalScheduler`. Розділ 1 §1.5.1.
