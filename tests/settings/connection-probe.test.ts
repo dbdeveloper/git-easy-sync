@@ -149,3 +149,38 @@ describe("probeGitHubConnection — §35 auth parity + repo errors", () => {
     expect(o.authKind).toBeUndefined();
   });
 });
+
+// Owner, 2026-11-21: the "repository settings changed" window acts on what
+// the probe found, not on its text — a missing branch asks to create it, a
+// 404 / token / network answer leaves everything as it was.
+describe("probeGitHubConnection — the structured kind", () => {
+  const branchOk: Resp = { status: 200, json: { commit: { sha: "abcdef1" } } };
+  it.each([
+    ["ok", { repo: okRepo, branch: branchOk }, "ok"],
+    ["an empty repository", { repo: okRepo, branch: { status: 404 }, list: { status: 200, json: [] } }, "empty-repo"],
+    ["a missing branch", { repo: okRepo, branch: { status: 404 }, list: { status: 200, json: [{ name: "main" }] } }, "branch-missing"],
+    ["404 on the repository", { repo: { status: 404 } }, "not-found"],
+    ["401", { repo: { status: 401 } }, "auth"],
+    ["403", { repo: { status: 403 } }, "auth"],
+    ["5xx", { repo: { status: 502 } }, "server"],
+  ] as Array<[string, { repo: Resp; branch?: Resp; list?: Resp }, string]>)("%s → %s", async (_l, cfg, kind) => {
+    const outcome = await probeGitHubConnection({ ...base, branch: "main", httpGet: fakeHttpGet(cfg) });
+    expect(outcome.kind).toBe(kind);
+  });
+
+  it("a network failure → network", async () => {
+    const outcome = await probeGitHubConnection({
+      ...base,
+      branch: "main",
+      httpGet: async () => {
+        throw new Error("Failed to fetch");
+      },
+    });
+    expect(outcome.kind).toBe("network");
+  });
+
+  it("an empty field → missing-fields", async () => {
+    const outcome = await probeGitHubConnection({ ...base, repo: "", branch: "main", httpGet: fakeHttpGet({ repo: okRepo }) });
+    expect(outcome.kind).toBe("missing-fields");
+  });
+});

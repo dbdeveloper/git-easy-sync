@@ -751,6 +751,23 @@ keeps a copy when History deletes a file; these items wait for the UI.
       first. A `.gitignore` in conflict still stops a Commit. *(Field 2026-10-31.)*
 - [x] **The ribbon order survives a plugin disable + enable.** Drag `[Commit]` after `[Sync]`, keep a diff tab
       open, disable and enable the plugin: the icons stay where you put them. *(Field 2026-10-31, B.)*
+- [ ] 🖥️📱🌐 **"Repository settings changed" window** (new 2026-11-21 — the logic is unit-tested on stubs; the
+      window itself is UI). After a successful Sync, change **Repository** (or **Branch**) in Settings, close
+      Settings, press **Sync**: the window names the repository this vault syncs with.
+      - **Put back the old settings** → the fields (and the token) show the old values in Settings; the Sync runs
+        against the old repository.
+      - **X** / **Esc** / the phone's **back** → nothing syncs, the fields keep the new values; with the timer on,
+        the window comes back on the next tick, but NOT while Settings are open.
+      - **Reset and continue** with a misspelled repository → the window stays and says GitHub does not know it;
+        nothing in `.runtime/` changed. Aeroplane mode → "No network — nothing was changed".
+      - **Reset and continue** with a branch that does not exist → "create it from this vault?"; **Cancel** →
+        nothing changed; **Yes** → the reset, then the Sync creates the branch without asking again.
+      - **Reset and continue** with a valid new repository → the Sync runs from scratch ("Checking all files…")
+        and the new repository gets the vault; the old one gets nothing.
+      - Empty the **Repository** field and press **Sync**: with a previous successful sync the window opens; on a
+        fresh install it says "Sync plugin not configured".
+      - Change the repository, then reload the plugin (or restart Obsidian): the window appears on the next
+        Commit or Sync — no silent switch.
 - [ ] 🖥️📱 **The copy of the last working settings** (new 2026-11-21 — the hook and its guard are unit-tested on
       stubs only). After a successful Sync, `<configDir>/plugins/git-easy-sync/.runtime/data.json` has the same
       content as the plugin's `data.json`. Start a long Sync, change **Branch** in Settings while it runs, close

@@ -98,6 +98,11 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
   }
 
   display(): void {
+    // Opening the page with the connection fields already changed counts as
+    // editing them (owner, 2026-11-21): otherwise a tick could open the
+    // "repository settings changed" window over this page before the first
+    // keystroke.
+    if (this.plugin.connectionChangedFromRecord()) this.plugin.noteConnectionSettingEdited();
     const { containerEl } = this;
     containerEl.empty();
     this.stopLogSizeTimer();

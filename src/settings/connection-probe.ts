@@ -21,8 +21,22 @@
 
 export type ProbeAuthKind = "invalid" | "scope";
 
+// What the probe found, for a caller that acts on it rather than showing
+// the text (the "repository settings changed" window, owner 2026-11-21).
+export type ProbeKind =
+  | "ok"
+  | "empty-repo" // reachable, no commits yet: the branch is created on the first sync
+  | "branch-missing" // the repository has branches, not this one
+  | "not-found" // 404: no such repository, or the token cannot see it
+  | "auth" // 401 / 403
+  | "network"
+  | "server" // 5xx
+  | "missing-fields"
+  | "unexpected";
+
 export interface ProbeOutcome {
   level: "ok" | "err";
+  kind: ProbeKind;
   message: string;
   // Present only on 401/403 — the caller sets the token-expired latch.
   authKind?: ProbeAuthKind;
@@ -65,6 +79,7 @@ function githubHeaders(token: string): Record<string, string> {
 function networkError(err: unknown): ProbeOutcome {
   return {
     level: "err",
+    kind: "network",
     message: "✗ Network error: " + String((err as Error)?.message ?? err).slice(0, 200),
   };
 }
@@ -72,7 +87,7 @@ function networkError(err: unknown): ProbeOutcome {
 export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutcome> {
   const { owner, repo, branch, token, httpGet } = args;
   if (!token || !owner || !repo) {
-    return { level: "err", message: "✗ Fill in token, owner, and repo first." };
+    return { level: "err", kind: "missing-fields", message: "✗ Fill in token, owner, and repo first." };
   }
   const headers = githubHeaders(token);
 
@@ -86,6 +101,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
   if (repoRes.status === 401) {
     return {
       level: "err",
+      kind: "auth",
       authKind: "invalid",
       message:
         "✗ 401 Unauthorized — token invalid or expired.\n" +
@@ -95,6 +111,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
   if (repoRes.status === 403) {
     return {
       level: "err",
+      kind: "auth",
       authKind: "scope",
       message:
         "✗ 403 Forbidden — token lacks the required scope.\n" +
@@ -105,6 +122,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
   if (repoRes.status === 404) {
     return {
       level: "err",
+      kind: "not-found",
       message:
         `✗ 404 Not Found — \`${owner}/${repo}\` is unreachable for this token.\n` +
         "Likely causes:\n" +
@@ -120,6 +138,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
       "";
     return {
       level: "err",
+      kind: "server",
       message:
         `✗ ${repoRes.status} GitHub server error. Retry later.\n` +
         (reqId ? `Request ID: ${reqId}` : ""),
@@ -128,6 +147,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
   if (repoRes.status < 200 || repoRes.status >= 400) {
     return {
       level: "err",
+      kind: "unexpected",
       message: `✗ Unexpected status ${repoRes.status}.\n` + String(repoRes.text ?? "").slice(0, 200),
     };
   }
@@ -165,6 +185,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
     if (bare === true) {
       return {
         level: "ok",
+        kind: "empty-repo",
         message:
           `✓ Repo \`${fullName}\` accessible (${visibility}), but EMPTY (no commits yet).\n` +
           emptyNote +
@@ -173,6 +194,7 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
     }
     return {
       level: "err",
+      kind: "branch-missing",
       message:
         `✗ Repo OK, but branch \`${effectiveBranch}\` not found.\n` +
         emptyNote +
@@ -181,13 +203,14 @@ export async function probeGitHubConnection(args: ProbeArgs): Promise<ProbeOutco
     };
   }
   if (branchRes.status < 200 || branchRes.status >= 400) {
-    return { level: "err", message: `✗ Branch check failed: status ${branchRes.status}.` };
+    return { level: "err", kind: branchRes.status >= 500 ? "server" : "unexpected", message: `✗ Branch check failed: status ${branchRes.status}.` };
   }
 
   const branchSha =
     String((branchRes.json as { commit?: { sha?: string } })?.commit?.sha ?? "").slice(0, 7) || "?";
   return {
     level: "ok",
+    kind: "ok",
     message:
       `✓ All good. Repo \`${fullName}\` (${visibility}), ` +
       emptyNote +

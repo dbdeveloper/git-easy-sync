@@ -19,6 +19,7 @@ import {
   Notice,
   TFile,
   normalizePath,
+  requestUrl,
   setTooltip,
 } from "obsidian";
 import {
@@ -68,7 +69,9 @@ import GithubClient from "./github/client";
 import GI, { whitelistedGitignoreDirs } from "./gi";
 import HotMetadataStore from "./sync2/hot-metadata";
 import { engineConnection, engineIdentity, fieldsMatchRecord } from "./sync2/engine-connection";
-import { writeSettingsCopyIfChanged } from "./sync2/settings-copy";
+import { readSettingsCopy, writeSettingsCopyIfChanged } from "./sync2/settings-copy";
+import { ConnectionChangedModal } from "./ui/connection-changed-modal";
+import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
 import FileBaselinesStore from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile } from "./sync2/atomic-write";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
@@ -748,7 +751,8 @@ export default class GitHubSyncPlugin extends Plugin {
         }
       }
 
-      this.addSettingTab(new GitHubSyncSettingsTab(this.app, this));
+      this.settingsTab = new GitHubSyncSettingsTab(this.app, this);
+      this.addSettingTab(this.settingsTab);
       this.logger.info("Plugin onload: settings tab registered");
 
       await this.initSync2();
@@ -823,7 +827,10 @@ export default class GitHubSyncPlugin extends Plugin {
           // restored release their cache, the sweep runs, and only AFTER it
           // the startup sync — so the two never overlap.
           void this.releaseClosedHistoryTabs({ startup: true }).then(() => {
-            if (this.settings.syncOnStartup && this.isConfigured()) {
+            if (
+              this.settings.syncOnStartup &&
+              (this.isConfigured() || this.connectionChangedFromRecord())
+            ) {
               return this.runStartupSync();
             }
           });
@@ -2087,9 +2094,15 @@ export default class GitHubSyncPlugin extends Plugin {
     opts: { background?: boolean; quietTooLarge?: boolean } = {},
   ): Promise<void> {
     const background = opts.background ?? false;
+    // FIRST (owner, 2026-11-21): changed connection settings are decided in
+    // the window before anything else answers — "not configured" for an
+    // emptied field, or Cancel/Keep for a sync still running.
+    if (!(await this.connectionGate(background ? "auto" : "user"))) return;
     if (!this.isConfigured()) {
       this.logger?.warn("Sync plugin not configured — command ignored");
-      new Notice("Sync plugin not configured");
+      // The timer reaches here only when a field was emptied with no copy
+      // to restore from: say it on a click, not on every tick.
+      if (!background) new Notice("Sync plugin not configured");
       return;
     }
     // §35 — pre-flight gate: a latched token short-circuits BEFORE any network.
@@ -2222,6 +2235,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // Settings and shown as "Sync failed: …" (owner, 2026-11-14 — it used to
   // be swallowed).
   async backgroundDrain(): Promise<void> {
+    if (!(await this.connectionGate("auto"))) return;
     if (!this.isConfigured()) return;
     // §35 — automatic path: a latched token short-circuits silently (a brief
     // "Sync skipped" Notice, never the modal).
@@ -3259,6 +3273,155 @@ export default class GitHubSyncPlugin extends Plugin {
     }
   }
 
+  // ── "Repository settings changed" (owner, 2026-11-21) ─────────────
+  // No change of owner / repository / branch on the fly: the engine keeps
+  // addressing the recorded repository (engine-connection.ts), and a Commit
+  // or Sync — a click or the timer — first asks the person in a window:
+  // put the old values back and go on, or reset everything except the
+  // settings and start again. The token is not part of the question: a
+  // renewed token for the same repository is ordinary.
+  private settingsTab: GitHubSyncSettingsTab | null = null;
+  private connectionWindowOpen = false;
+
+  // The fields no longer name the recorded repository. Nothing recorded
+  // (first sync, after a Reset) → false: the fields are the ones to use.
+  connectionChangedFromRecord(): boolean {
+    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
+    return recorded !== null && !fieldsMatchRecord(this.settings, recorded);
+  }
+
+  // The copy of data.json, only when it belongs to the RECORDED connection.
+  private async validSettingsCopy(): Promise<Partial<GitHubSyncSettings> | null> {
+    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
+    const copy = await readSettingsCopy(this.app.vault, manifest.id);
+    return copy !== null && fieldsMatchRecord(copy, recorded) ? copy : null;
+  }
+
+  // An EMPTIED owner or repository opens the window only when there is a
+  // copy to restore from (owner, 2026-11-21); without one it is plain
+  // "not configured".
+  private async connectionWindowNeeded(): Promise<boolean> {
+    if (!this.connectionChangedFromRecord()) return false;
+    const emptied =
+      (this.settings.githubOwner ?? "").trim() === "" ||
+      (this.settings.githubRepo ?? "").trim() === "";
+    if (emptied && (await this.validSettingsCopy()) === null) return false;
+    return true;
+  }
+
+  // true: go on. false: this Commit / Sync does not run. One window at a
+  // time; the timer does not open it while the fields are being edited.
+  private async connectionGate(origin: "user" | "auto"): Promise<boolean> {
+    if (this.connectionWindowOpen) return false;
+    if (!(await this.connectionWindowNeeded())) return true;
+    if (origin === "auto" && this.connectionSettingsBeingEdited) return false;
+    if (this.connectionWindowOpen) return false; // another entry got there first
+    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
+    if (recorded === null) return true;
+    this.connectionWindowOpen = true;
+    try {
+      // ⚠️ An automatic run opens this window too (owner, 2026-11-21) — the
+      // one exception to "a background run never opens a modal": the
+      // person must choose, and closing it changes nothing.
+      const choice = await new ConnectionChangedModal(
+        this.app,
+        { recordedRepo: `${recorded.owner}/${recorded.repo}`, recordedBranch: recorded.branch },
+        () => this.resetForNewConnection(),
+      ).ask();
+      if (choice === "restore") {
+        await this.restoreConnectionFields();
+        return true;
+      }
+      if (choice === "reset") return true;
+      this.logger.info("Repository settings changed: window closed without a choice — this run is cancelled");
+      return false;
+    } finally {
+      this.connectionWindowOpen = false;
+    }
+  }
+
+  // [Reset and continue]: GitHub is asked about the NEW repository first —
+  // a mistyped name costs nothing. A string is why nothing was changed
+  // (shown in the window, which stays open); "" = the person said no to
+  // creating the branch; null = reset done.
+  private async resetForNewConnection(): Promise<string | null> {
+    const owner = (this.settings.githubOwner ?? "").trim();
+    const repo = (this.settings.githubRepo ?? "").trim();
+    const branch = (this.settings.githubBranch ?? "").trim() || "main";
+    const outcome = await probeGitHubConnection({
+      owner,
+      repo,
+      branch,
+      token: this.settings.githubToken ?? "",
+      httpGet: this.probeHttpGet(),
+    });
+    let createBranch: string | null = null;
+    switch (outcome.kind) {
+      case "ok":
+      case "empty-repo":
+        break;
+      case "branch-missing":
+        if (!(await new CreateBranchModal(this.app, branch).ask())) return "";
+        createBranch = branch;
+        break;
+      case "not-found":
+        return `GitHub does not know the repository ${owner}/${repo}. Check the name in Settings.`;
+      case "auth":
+        // Not the token-expired latch: these values are not confirmed yet.
+        return `This token cannot read ${owner}/${repo}.`;
+      case "network":
+        return "No network — nothing was changed. Try again later.";
+      case "missing-fields":
+        return "Fill in the token, owner and repository in Settings first.";
+      default:
+        return "GitHub did not answer as expected — nothing was changed. Try again later.";
+    }
+    const r = await this.resetKeepingSettings();
+    if (r === "drain-stuck") return "A sync is still finishing — nothing was changed. Try again in a moment.";
+    // The person already said yes to the new branch: do not ask again.
+    if (createBranch !== null) this.sync2Manager.allowBranchCreation(createBranch);
+    this.logger.info("Repository settings changed: reset done, starting again with the new settings");
+    return null;
+  }
+
+  // [Put back the old settings]: owner / repository / branch — and the
+  // token — from the copy of the last working connection; without a copy,
+  // the three from the record and the token as it is. In place (the client
+  // holds this object), saved, and the Settings page redrawn if it is open.
+  private async restoreConnectionFields(): Promise<void> {
+    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
+    if (recorded === null) return;
+    const copy = await this.validSettingsCopy();
+    this.settings.githubOwner = copy?.githubOwner ?? recorded.owner;
+    this.settings.githubRepo = copy?.githubRepo ?? recorded.repo;
+    this.settings.githubBranch = copy?.githubBranch || recorded.branch;
+    if (copy && typeof copy.githubToken === "string") this.settings.githubToken = copy.githubToken;
+    await this.saveSettings();
+    this.logger.info("Repository settings changed: the old settings were put back");
+    if (this.settingsTab?.containerEl?.isConnected) this.settingsTab.display();
+  }
+
+  // The connection probe's transport, as the Settings tab builds it — the
+  // ONE other caller allowed to reach GitHub past WorkerClient (sync2-engine
+  // rule): it checks values the engine has not adopted yet.
+  private probeHttpGet(): ProbeHttpGet {
+    return async (url, headers) => {
+      const res = await requestUrl({ url, method: "GET", headers, throw: false });
+      let json: unknown;
+      try {
+        json = res.json;
+      } catch {
+        json = undefined;
+      }
+      return {
+        status: res.status,
+        json,
+        text: res.text ?? "",
+        headers: (res.headers ?? {}) as Record<string, string>,
+      };
+    };
+  }
+
   noteConnectionSettingEdited(): void {
     this.connectionSettingsBeingEdited = true;
   }
@@ -4129,6 +4292,7 @@ export default class GitHubSyncPlugin extends Plugin {
     // how a [Commit] during the background analysis could put a second
     // enforce() on the same files. NOT the tracked-conflict reminder (owner,
     // 2026-10-31): a commit sends nothing, and that window is about sending.
+    if (!(await this.connectionGate("user"))) return;
     if (!(await this.gitignoreGate())) return;
     try {
       await this.sync2Manager.commitOnly();
@@ -4151,6 +4315,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // backgroundDrain() but as a user-facing command so the toast +
   // log path goes through the same error-handling shape as sync().
   async uploadOnly(): Promise<void> {
+    if (!(await this.connectionGate("user"))) return;
     if (!this.isConfigured()) {
       this.logger?.warn("Sync plugin not configured — command ignored");
       new Notice("Sync plugin not configured");
@@ -4198,6 +4363,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // .gitignore so the user understands why their explicit commit
   // was a no-op.
   async commitFile(): Promise<void> {
+    if (!(await this.connectionGate("user"))) return;
     if (!this.isConfigured()) {
       this.logger?.warn("Sync plugin not configured — command ignored");
       new Notice("Sync plugin not configured");
@@ -4500,7 +4666,9 @@ export default class GitHubSyncPlugin extends Plugin {
     // wires the settings predicates, the Sync2Manager ops, and the
     // OS-level setInterval handle.
     this.intervalScheduler = new IntervalScheduler({
-      isConfigured: () => this.isConfigured(),
+      // Changed connection settings count too (owner, 2026-11-21): the
+      // timer reaches sync(), whose first step is the window.
+      isConfigured: () => this.isConfigured() || this.connectionChangedFromRecord(),
       intervalEnabled: () => this.settings.syncStrategy === "interval",
       intervalMinutes: () => this.settings.syncInterval,
       syncStartsWithCommit: () => this.settings.syncStartsWithCommit ?? true,

@@ -297,9 +297,25 @@ cleanup address the **recorded** Repo (`src/sync2/engine-connection.ts`). The fi
 count only while nothing is recorded — the first sync of a device, and the first after
 a Reset — and that sync records them. A field the person changes therefore does
 nothing by itself: a sync already running goes on with the recorded Repo, and the
-change is decided by the person in a window — put the old values back, or reset
-everything except the settings and start again (in progress, 2026-11-21; until it
-lands, a changed field is simply not used). The old values come from `.runtime/data.json`,
+change is decided by the person in a window, "Repository settings changed", which every
+Commit and Sync opens first — a click or the timer alike (the one window a background
+run may open), one at a time, and never while the fields are being typed:
+
+- **Put back the old settings** — owner, repository, branch and token return, and the
+  Commit or Sync goes on.
+- **Reset and continue** — GitHub is asked about the new repository first; if it does
+  not know it, the token cannot read it, or there is no network, nothing changes and
+  the window says why. A missing branch is the usual question, "create it from this
+  vault?", and "no" changes nothing. Then everything the plugin keeps about the old Repo
+  is cleared but the settings stay (`resetRuntimeState` with `keepSettings`, its own
+  marker), and the Commit or Sync starts again: with nothing recorded it takes the
+  fields, and its first sync records them.
+- **X, Esc, the phone's back** — this Commit or Sync does not run; nothing changes. The
+  timer asks again on its next tick.
+
+An emptied owner or repository field opens the window only when there is a copy to put
+back; otherwise it is plain "not configured". A plugin reload changes nothing of this:
+the record is on disk, so the window comes after a reload too. The old values come from `.runtime/data.json`,
 a copy of the settings of the last working connection (§1.5.7): it is refreshed
 after a drain that ended ok, and only while the fields still match the recorded
 identity and are not being edited — a sync that began before a field was retyped
