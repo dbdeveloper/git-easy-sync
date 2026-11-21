@@ -133,6 +133,8 @@ import { recoverAutosaveDirs } from "./diff2/onload-recovery";
 import { setAutosaveRoot, AUTOSAVE_ROOT, autosaveDir } from "./diff2/autosave-store";
 import {
   hasResetMarker,
+  hasKeepSettingsResetMarker,
+  removeKeepSettingsResetMarker,
   removeResetMarker,
   resetRuntimeState,
   wipeRuntimeDir,
@@ -622,6 +624,15 @@ export default class GitHubSyncPlugin extends Plugin {
           } catch {
             // Notice may be unavailable in some environments
           }
+        }
+        // The window's Reset keeps the settings (owner, 2026-11-21): an
+        // interrupted one is finished by the wipe alone — the token and the
+        // fields the person typed stay. After the full Reset above, which
+        // has wiped already, this only drops its marker.
+        if (await hasKeepSettingsResetMarker(this.app.vault, manifest.id)) {
+          await wipeRuntimeDir(this.app.vault, manifest.id);
+          await removeKeepSettingsResetMarker(this.app.vault, manifest.id);
+          this.logger?.warn("An interrupted settings-keeping reset was completed on load");
         }
       } catch (err) {
         try {
@@ -1279,24 +1290,7 @@ export default class GitHubSyncPlugin extends Plugin {
       holdForReset: () => this.sync2Manager?.holdForReset(),
       releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
       isIdleForReset: () => this.sync2Manager?.isIdleForReset() ?? true,
-      reinitStores: async () => {
-        // Every store that caches runtime state re-reads the (now
-        // empty) disk — without this, write-through would resurrect
-        // pre-reset ghosts from RAM (RESET-PLUGIN §1's motivating
-        // bug). The Deleted bin re-reads below for the same reason.
-        await this.hotMeta?.load();
-        await this.baselines?.clear();
-        await this.deletedStore?.load();
-        // THE SWITCH: conflicts.json cache must also re-read the now-
-        // empty disk, or the UI would resurrect pre-reset conflicts.
-        await this.conflictStoreV2?.load();
-        // The stats file died with .runtime/; forget the in-memory copy
-        // too, or the next flush would write the old numbers back — and
-        // the first commit after a RESET must say "Checking all files…".
-        this.commitStats?.reset();
-        this.conflictAnalyzer?.invalidate();
-        await this.conflictAnalyzer?.refresh();
-      },
+      reinitStores: () => this.reinitRuntimeStores(),
     });
     if (outcome === "drain-stuck") {
       // O3: never wipe under a live drain. The cancel was requested;
@@ -1324,6 +1318,60 @@ export default class GitHubSyncPlugin extends Plugin {
     await removeResetMarker(this.app.vault, manifest.id);
 
     if (this.intervalScheduler) this.intervalScheduler.start();
+  }
+
+  // Every store that caches runtime state re-reads the (now empty) disk —
+  // without this, write-through would resurrect pre-reset ghosts from RAM
+  // (RESET-PLUGIN §1's motivating bug). Shared by both Resets.
+  private async reinitRuntimeStores(): Promise<void> {
+    await this.hotMeta?.load();
+    await this.baselines?.clear();
+    // The Deleted bin re-reads for the same reason.
+    await this.deletedStore?.load();
+    // THE SWITCH: conflicts.json cache must also re-read the now-
+    // empty disk, or the UI would resurrect pre-reset conflicts.
+    await this.conflictStoreV2?.load();
+    // The stats file died with .runtime/; forget the in-memory copy
+    // too, or the next flush would write the old numbers back — and
+    // the first commit after a RESET must say "Checking all files…".
+    this.commitStats?.reset();
+    this.conflictAnalyzer?.invalidate();
+    await this.conflictAnalyzer?.refresh();
+  }
+
+  // The "repository settings changed" window's Reset (owner, 2026-11-21):
+  // everything the plugin keeps about the old repository goes — the same
+  // hold, wipe and re-init as the full Reset — but the settings stay as
+  // the person typed them. With nothing recorded afterwards, the next
+  // Commit or Sync takes the fields, confirms them with GitHub and records
+  // them. "drain-stuck": nothing was wiped.
+  async resetKeepingSettings(): Promise<"done" | "drain-stuck"> {
+    if (this.intervalScheduler) this.intervalScheduler.stop();
+    try {
+      const outcome = await resetRuntimeState(
+        {
+          vault: this.app.vault,
+          selfPluginId: manifest.id,
+          cancelDrain: () => this.sync2Manager?.cancelDrain(),
+          isDrainRunning: () => this.sync2Manager?.isDrainRunning() ?? false,
+          holdForReset: () => this.sync2Manager?.holdForReset(),
+          releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
+          isIdleForReset: () => this.sync2Manager?.isIdleForReset() ?? true,
+          reinitStores: () => this.reinitRuntimeStores(),
+        },
+        { keepSettings: true },
+      );
+      if (outcome === "drain-stuck") {
+        this.logger.warn("Reset (keeping settings) aborted: the running sync did not finish within the wait limit");
+        return outcome;
+      }
+      // The disk marker died with .runtime/; drop the in-memory latch too.
+      this.tokenExpiredFlag?.clear();
+      this.logger.info("Reset (keeping settings) done");
+      return outcome;
+    } finally {
+      if (this.intervalScheduler) this.intervalScheduler.start();
+    }
   }
 
   // ── engine init ─────────────────────────────────────────────────────

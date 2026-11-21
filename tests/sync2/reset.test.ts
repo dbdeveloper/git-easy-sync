@@ -14,6 +14,8 @@ import {
   resetRuntimeState,
   wipeRuntimeDir,
   RESET_MARKER_NAME,
+  KEEP_SETTINGS_RESET_MARKER_NAME,
+  hasKeepSettingsResetMarker,
 } from "../../src/sync2/reset";
 
 // RESET-PLUGIN core (Phase 1.6). The load-bearing test is GHOST
@@ -95,6 +97,46 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
     expect(fs.existsSync(markerAbs())).toBe(true);
     await removeResetMarker(vault as never, PLUGIN_ID);
     expect(fs.existsSync(markerAbs())).toBe(false);
+  });
+
+  // Owner, 2026-11-21: the "repository settings changed" window resets
+  // everything EXCEPT the settings. Its own marker, never the full one: an
+  // interrupted write can leave a marker file empty, and an empty
+  // .reset-in-progress means a full Reset — the next start would erase the
+  // token and the values just typed.
+  it("🔑 keepSettings: its own marker, gone at the end; .runtime wiped; the full Reset's marker never written", async () => {
+    await seedEverything();
+    let markerDuringWipe = false;
+    const outcome = await resetRuntimeState(
+      {
+        ...deps(),
+        reinitStores: async () => {
+          markerDuringWipe = fs.existsSync(path.join(pluginDir(), KEEP_SETTINGS_RESET_MARKER_NAME));
+          await hot.load();
+          await baselines.clear();
+        },
+      },
+      { keepSettings: true },
+    );
+    expect(outcome).toBe("done");
+    expect(markerDuringWipe, "the marker stands while .runtime is wiped").toBe(true);
+    expect(fs.existsSync(runtimeAbs())).toBe(false);
+    expect(fs.existsSync(path.join(pluginDir(), KEEP_SETTINGS_RESET_MARKER_NAME))).toBe(false);
+    expect(fs.existsSync(markerAbs())).toBe(false);
+    expect(hot.getRemoteIdentity()).toBeNull();
+    expect(await hasKeepSettingsResetMarker(vault as never, PLUGIN_ID)).toBe(false);
+  });
+
+  it("keepSettings, a sync that does not stop in time: nothing wiped, no marker", async () => {
+    await seedEverything();
+    const outcome = await resetRuntimeState(deps({ running: () => true }), {
+      keepSettings: true,
+      drainWaitMs: 20,
+      pollMs: 5,
+    });
+    expect(outcome).toBe("drain-stuck");
+    expect(fs.existsSync(runtimeAbs())).toBe(true);
+    expect(fs.existsSync(path.join(pluginDir(), KEEP_SETTINGS_RESET_MARKER_NAME))).toBe(false);
   });
 
   it("GHOSTS DO NOT RESURRECT: post-reset write-through persists no pre-reset value", async () => {

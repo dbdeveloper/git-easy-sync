@@ -635,6 +635,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `history/<tab>.json` | One per open History tab (not part of the engine), named by a fingerprint of the file's path: the file's whole list of GitHub versions, and for each version opened in it, its fingerprint in the sync store or "the file is absent there". The sweep keeps the versions it names. A restored tab shows the list at once. Deleted when the tab closes, and at start for a tab that did not come back; the sweep then removes the versions nothing else names. |
 | `deleted.json`, `diff2-autosave/` | The state of the plugin's conflict editor and of its **Deleted bin**, which keeps recently deleted files for a while so they can be restored. Not part of the engine; the sweep keeps the versions the bin still needs. |
 | `../.reset-in-progress`, `../.gitignore-migration-in-progress` | Markers that must survive **Reset** — a command in the settings that returns the plugin to a clean state and deletes `.runtime/` entirely — so they live one folder up. |
+| `../.reset-keep-settings-in-progress` | The Reset of the "repository settings changed" window (§1.5.1): `.runtime/` is deleted but the settings stay. Its own marker, never a variant of `.reset-in-progress` — an interrupted write can leave a marker empty, and an empty `.reset-in-progress` means the full Reset, which would erase the token and the fields just typed. Finished at the next start by the wipe alone. |
 
 ## 1.6 Which record keeps which promise
 

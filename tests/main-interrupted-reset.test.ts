@@ -76,3 +76,41 @@ describe("onload finishes an interrupted Reset", () => {
     expect(fs.readFileSync(path.join(dir, PLUGIN_DIR, ".runtime", "conflicts.json"), "utf8")).toBe('{"after":"reset"}');
   });
 });
+
+// Owner, 2026-11-21: the window's Reset keeps the settings. Interrupted,
+// it is finished at the next start the same way — .runtime/ wiped — and
+// the token and the connection fields the person just typed stay.
+describe("onload finishes an interrupted settings-keeping Reset", () => {
+  let dir: string;
+  let saved: unknown[];
+  let p: any;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "main-interrupted-keep-"));
+    fs.mkdirSync(path.join(dir, PLUGIN_DIR, ".runtime", "push-queue"), { recursive: true });
+    fs.writeFileSync(path.join(dir, PLUGIN_DIR, ".runtime", "conflicts.json"), "{}");
+    fs.writeFileSync(path.join(dir, PLUGIN_DIR, ".reset-keep-settings-in-progress"), "");
+    saved = [];
+    p = Object.create(GitHubSyncPlugin.prototype);
+    p.app = { vault: new Vault(dir), workspace: { onLayoutReady: () => {} } };
+    p.loadData = async () => ({ ...DEFAULT_SETTINGS, githubToken: "new-token", githubRepo: "new-repo" });
+    p.saveData = async (d: unknown) => {
+      saved.push(JSON.parse(JSON.stringify(d)));
+    };
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("🔑 .runtime/ wiped, marker gone, settings untouched", async () => {
+    try {
+      await p.onload();
+    } catch {
+      // Steps after the reset block need a real Obsidian; not under test.
+    }
+    expect(fs.existsSync(path.join(dir, PLUGIN_DIR, ".reset-keep-settings-in-progress"))).toBe(false);
+    expect(fs.existsSync(path.join(dir, PLUGIN_DIR, ".runtime", "conflicts.json"))).toBe(false);
+    for (const d of saved as Array<Record<string, unknown>>) {
+      expect(d.githubToken).toBe("new-token");
+      expect(d.githubRepo).toBe("new-repo");
+    }
+  });
+});

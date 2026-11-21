@@ -55,3 +55,43 @@ describe("resetPluginState hands the manager's hold to the reset", () => {
     expect(release).toBeGreaterThan(idle);
   });
 });
+
+// Owner, 2026-11-21: the window's Reset — everything EXCEPT the settings.
+// Same hold, same wipe, same in-memory re-init as the full Reset; the
+// token and the connection fields stay exactly as the person typed them.
+describe("resetKeepingSettings", () => {
+  let dir: string;
+  let p: any;
+  let reinits: number;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "main-reset-keep-"));
+    fs.mkdirSync(path.join(dir, ".obsidian/plugins/git-easy-sync/.runtime"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".obsidian/plugins/git-easy-sync/.runtime/conflicts.json"), "{}");
+    reinits = 0;
+    p = Object.create(GitHubSyncPlugin.prototype);
+    p.app = { vault: new Vault(dir), workspace: { getLeavesOfType: () => [] } };
+    p.logger = { info() {}, warn() {}, error() {} };
+    p.settings = { ...DEFAULT_SETTINGS, githubToken: "new-token", githubRepo: "new-repo" };
+    p.saveData = async () => {
+      throw new Error("the settings must not be saved by this reset");
+    };
+    p.hotMeta = { load: async () => void (reinits += 1) };
+    p.sync2Manager = {
+      cancelDrain: () => {},
+      isDrainRunning: () => false,
+      holdForReset: () => {},
+      releaseResetHold: () => {},
+      isIdleForReset: () => true,
+    };
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("🔑 .runtime/ wiped, stores re-read, settings untouched", async () => {
+    expect(await p.resetKeepingSettings()).toBe("done");
+    expect(fs.existsSync(path.join(dir, ".obsidian/plugins/git-easy-sync/.runtime"))).toBe(false);
+    expect(reinits).toBe(1);
+    expect(p.settings.githubToken).toBe("new-token");
+    expect(p.settings.githubRepo).toBe("new-repo");
+  });
+});

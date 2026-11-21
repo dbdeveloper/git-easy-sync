@@ -29,6 +29,12 @@
 import { normalizePath, type Vault } from "obsidian";
 
 export const RESET_MARKER_NAME = ".reset-in-progress";
+// The "repository settings changed" window's Reset — everything EXCEPT the
+// settings (owner, 2026-11-21). Its OWN marker, never a kind written into
+// the one above: a power loss can leave a marker file empty, and an empty
+// .reset-in-progress means the full Reset — the next start would erase the
+// token and the connection fields the person just typed.
+export const KEEP_SETTINGS_RESET_MARKER_NAME = ".reset-keep-settings-in-progress";
 
 function pluginDir(vault: Vault, selfPluginId: string): string {
   return normalizePath(`${vault.configDir}/plugins/${selfPluginId}`);
@@ -44,6 +50,27 @@ function markerPath(vault: Vault, selfPluginId: string): string {
   );
 }
 
+function keepSettingsMarkerPath(vault: Vault, selfPluginId: string): string {
+  return normalizePath(
+    `${pluginDir(vault, selfPluginId)}/${KEEP_SETTINGS_RESET_MARKER_NAME}`,
+  );
+}
+
+export async function hasKeepSettingsResetMarker(
+  vault: Vault,
+  selfPluginId: string,
+): Promise<boolean> {
+  return vault.adapter.exists(keepSettingsMarkerPath(vault, selfPluginId));
+}
+
+export async function removeKeepSettingsResetMarker(
+  vault: Vault,
+  selfPluginId: string,
+): Promise<void> {
+  const marker = keepSettingsMarkerPath(vault, selfPluginId);
+  if (await vault.adapter.exists(marker)) await vault.adapter.remove(marker);
+}
+
 export async function hasResetMarker(
   vault: Vault,
   selfPluginId: string,
@@ -54,6 +81,7 @@ export async function hasResetMarker(
 async function writeResetMarker(
   vault: Vault,
   selfPluginId: string,
+  keepSettings = false,
 ): Promise<void> {
   // The plugin dir always exists in production (our own code runs
   // from it); the segment walk covers tests.
@@ -63,7 +91,10 @@ async function writeResetMarker(
     acc = acc === "" ? part : `${acc}/${part}`;
     if (!(await vault.adapter.exists(acc))) await vault.adapter.mkdir(acc);
   }
-  await vault.adapter.write(markerPath(vault, selfPluginId), "");
+  await vault.adapter.write(
+    keepSettings ? keepSettingsMarkerPath(vault, selfPluginId) : markerPath(vault, selfPluginId),
+    "",
+  );
 }
 
 // D1 wipe: one recursive rmdir. Idempotent — a missing dir is fine.
@@ -120,7 +151,10 @@ export type ResetOutcome = "done" | "drain-stuck";
 // last) → scheduler restart.
 export async function resetRuntimeState(
   deps: ResetDeps,
-  opts?: { drainWaitMs?: number; pollMs?: number },
+  // keepSettings: the window's Reset (owner, 2026-11-21). Its own marker,
+  // and nothing is left for the caller to finish — the settings stay — so
+  // the marker goes right after the in-memory re-init.
+  opts?: { drainWaitMs?: number; pollMs?: number; keepSettings?: boolean },
 ): Promise<ResetOutcome> {
   const drainWaitMs = opts?.drainWaitMs ?? 60_000;
   const pollMs = opts?.pollMs ?? 200;
@@ -136,9 +170,11 @@ export async function resetRuntimeState(
       await new Promise((r) => setTimeout(r, pollMs));
     }
 
-    await writeResetMarker(deps.vault, deps.selfPluginId);
+    const keepSettings = opts?.keepSettings ?? false;
+    await writeResetMarker(deps.vault, deps.selfPluginId, keepSettings);
     await wipeRuntimeDir(deps.vault, deps.selfPluginId);
     await deps.reinitStores();
+    if (keepSettings) await removeKeepSettingsResetMarker(deps.vault, deps.selfPluginId);
     return "done";
   } finally {
     // Every way out — done, stuck, or a throw — gives the plugin back.
