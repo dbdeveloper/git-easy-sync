@@ -660,6 +660,57 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
   });
 
+  // Owner, 2026-11-21: the copy of data.json (the last WORKING connection's
+  // settings) is written after a drain that ended ok — every drain, so the
+  // hook lives in the manager, not in one click handler. A failure to write
+  // it never changes how the drain ended.
+  describe("🔑 afterSuccessfulDrain — only after a drain that ended ok", () => {
+    const withHook = (impl: () => Promise<void> = async () => {}) => {
+      let calls = 0;
+      (deps as never as { afterSuccessfulDrain: () => Promise<void> }).afterSuccessfulDrain = async () => {
+        calls += 1;
+        await impl();
+      };
+      manager = new Sync2Manager(deps);
+      return () => calls;
+    };
+
+    it("ok → called once", async () => {
+      const calls = withHook();
+      await manager.resumeQueue();
+      expect(calls()).toBe(1);
+    });
+
+    it.each([
+      ["cancelled", { status: "cancelled" }],
+      ["token-expired", { status: "token-expired", authErrorStatus: 401 }],
+    ])("%s → not called", async (_label, over) => {
+      const calls = withHook();
+      drainResult = okResult(over as Partial<DrainResult>);
+      await manager.resumeQueue().catch(() => {});
+      expect(calls()).toBe(0);
+    });
+
+    it("a drain that throws → not called", async () => {
+      const calls = withHook();
+      deps.drainFn = async () => {
+        drainCalls += 1;
+        throw new Error("disk full");
+      };
+      manager = new Sync2Manager(deps);
+      await manager.resumeQueue().catch(() => {});
+      expect(calls()).toBe(0);
+    });
+
+    it("the hook failing leaves the drain ok", async () => {
+      withHook(async () => {
+        throw new Error("copy write failed");
+      });
+      expect(await manager.resumeQueue()).toBe("done");
+      expect(manager.wasLastDrainFailed()).toBe(false);
+    });
+  });
+
   // ── H3: drain re-entrancy collapse ─────────────────────────────────
 
   it("H3: a second entry point arriving MID-DRAIN collapses into the running drain", async () => {

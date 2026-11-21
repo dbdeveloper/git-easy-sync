@@ -68,6 +68,7 @@ import GithubClient from "./github/client";
 import GI, { whitelistedGitignoreDirs } from "./gi";
 import HotMetadataStore from "./sync2/hot-metadata";
 import { engineConnection, engineIdentity } from "./sync2/engine-connection";
+import { writeSettingsCopyIfChanged } from "./sync2/settings-copy";
 import FileBaselinesStore from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile } from "./sync2/atomic-write";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
@@ -1856,6 +1857,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // With nothing recorded it is the fields, and the first sync confirms
       // and records them (variant "в").
       remoteIdentity: () => engineIdentity(engineSettings),
+      afterSuccessfulDrain: () => this.copySettingsAfterSuccessfulSync(),
       // Variant "в" (owner, 2026-11-17): the device records or changes
       // which repository it syncs with only after GitHub confirmed it.
       repoExists: (opts: { retry: boolean }) =>
@@ -3187,6 +3189,29 @@ export default class GitHubSyncPlugin extends Plugin {
   // timer and the start-up sync do not start (IntervalScheduler). Memory
   // only: a restart clears it.
   connectionSettingsBeingEdited = false;
+
+  // After a drain that ended ok: copy data.json into .runtime/ — the LAST
+  // WORKING connection's settings, what the "connection settings changed"
+  // window restores (owner, 2026-11-21; settings-copy.ts). Only while
+  // owner / repository / branch still equal the recorded repository and
+  // nobody is editing them: a sync that started before a field was retyped
+  // still ends ok against the OLD repository, and copying then would store
+  // values GitHub never confirmed.
+  async copySettingsAfterSuccessfulSync(): Promise<void> {
+    if (this.connectionSettingsBeingEdited) return;
+    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
+    if (recorded === null) return;
+    if (
+      (this.settings.githubOwner ?? "") !== recorded.owner ||
+      (this.settings.githubRepo ?? "") !== recorded.repo ||
+      (this.settings.githubBranch ?? "main") !== recorded.branch
+    ) {
+      return;
+    }
+    if (await writeSettingsCopyIfChanged(this.app.vault, manifest.id)) {
+      this.logger.info("Settings copy updated (the last working connection)");
+    }
+  }
 
   noteConnectionSettingEdited(): void {
     this.connectionSettingsBeingEdited = true;

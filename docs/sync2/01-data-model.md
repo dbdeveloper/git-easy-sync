@@ -299,7 +299,11 @@ a Reset — and that sync records them. A field the person changes therefore doe
 nothing by itself: a sync already running goes on with the recorded Repo, and the
 change is decided by the person in a window — put the old values back, or reset
 everything except the settings and start again (in progress, 2026-11-21; until it
-lands, a changed field is simply not used).
+lands, a changed field is simply not used). The old values come from `.runtime/data.json`,
+a copy of the settings of the last working connection (§1.5.7): it is refreshed
+after a drain that ended ok, and only while the fields still match the recorded
+identity and are not being edited — a sync that began before a field was retyped
+still ends ok against the old Repo and must not copy values GitHub never confirmed.
 
 Why this matters, found by probe against real GitHub (2026-11-21): the client used
 to read the fields live. Editing Branch while a sync ran — no click needed — sent the
@@ -624,6 +628,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `.gitignore-migration-done` | A one-time cleanup of older `.gitignore` rules has run (chapter 2). |
 | `.self-update-applied` | What the plugin's start-up code installed when a new version of the plugin arrived through sync, so the baselines can learn it (chapter 7). |
 | `.token_expired` | The last known state of the GitHub token, for the settings page and the status bar. The value in memory decides; the file only carries it across restarts. |
+| `data.json` | A copy of the plugin's settings file as it was when a drain last ended ok while owner / repository / branch still matched the recorded identity and nobody was editing them in Settings — the settings of the last **working** connection, token included (§1.5.1). Written only when missing or different in content. Its presence says the device has reached its Repo at least once; it goes only with `.runtime/` (a Reset). Never logged, never synced. |
 | `commit-stats.json` | Timings from which the Commit estimates how long it will take, to decide whether to show a progress notice (chapter 9). It can never affect data. |
 | `push-queue/<batch>/uploaded-blobs.json` | Contents of a batch already uploaded to GitHub, so a retried send continues instead of uploading again (chapter 4). |
 | `push-queue-staging/` | Where a new batch is assembled before it is moved into the queue in one step (chapter 3). |

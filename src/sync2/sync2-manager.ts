@@ -173,6 +173,10 @@ export interface Sync2ManagerDeps {
   // §35 latch setter — fired when a drain ends "token-expired".
   onTokenExpired?(status: 401 | 403): void;
   trashHooks?: TrashHooks | null;
+  // After every drain that ended ok (owner, 2026-11-21): main.ts copies
+  // data.json into .runtime/ — the last WORKING connection's settings
+  // (settings-copy.ts). A failure is logged; the drain stays ok.
+  afterSuccessfulDrain?: () => Promise<void>;
   // Obsidian-aware rename for the local filename sanitize pass.
   renameFile?: (oldPath: string, newPath: string) => Promise<void>;
   // ⚠️ Fires the INSTANT a commit begins — before `enforce()`, before
@@ -1609,6 +1613,15 @@ export class Sync2Manager {
               );
             } catch (err) {
               this.deps.logger.warn("Sync2 drain: deleted-bin prune failed", {
+                err: `${err}`,
+              });
+            }
+          }
+          if (this.deps.afterSuccessfulDrain) {
+            try {
+              await this.deps.afterSuccessfulDrain();
+            } catch (err) {
+              this.deps.logger.warn("Sync2 drain: after-success step failed", {
                 err: `${err}`,
               });
             }
