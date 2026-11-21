@@ -452,7 +452,10 @@ Settings tab layout matches what you'll see in Obsidian under
   the old one (commits not yet sent, the Deleted bin, conflict
   records; your files stay) and checks the whole vault again against
   the new one. A sync already running keeps working with the old
-  repository until you decide.
+  repository until you decide. Like the full Reset, it closes every
+  open conflict editor and History tab, and edits not yet applied in
+  them are lost — so finish your conflicts and sync once more before
+  changing these fields.
 - **Test connection** — one-shot read-only probe that verifies all
   four fields above at once and reports back exactly what's wrong
   if anything fails (see [Test the connection](#4-test-the-connection)).
@@ -728,7 +731,9 @@ Three buttons live in Settings under **.gitignore**:
   pending conflicts. Type `RESET` to confirm. Your vault is **not**
   touched — notes stay, and `<note>.conflict-from-*` copies stay in
   place, to be picked up as local conflicts if you set the plugin up
-  again. Use after a suspected token leak or to start clean.
+  again. Use after a suspected token leak or to start clean. Every open
+  conflict editor and History tab closes, and edits not yet applied in
+  them are lost.
 
 ### Settings removed in 2.0.1-beta
 

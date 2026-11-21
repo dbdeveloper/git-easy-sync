@@ -1285,6 +1285,7 @@ export default class GitHubSyncPlugin extends Plugin {
     // after data.json) → wipe → in-memory re-inits → latch → settings
     // → marker gone LAST → scheduler back on.
     if (this.intervalScheduler) this.intervalScheduler.stop();
+    this.closeDiffTabsForReset();
 
     const outcome = await resetRuntimeState({
       vault: this.app.vault,
@@ -1297,9 +1298,10 @@ export default class GitHubSyncPlugin extends Plugin {
       // fresh .runtime/ after the wipe.
       holdForReset: () => this.sync2Manager?.holdForReset(),
       releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
-      isIdleForReset: () => this.sync2Manager?.isIdleForReset() ?? true,
+      isIdleForReset: () => this.idleForReset(),
       reinitStores: () => this.reinitRuntimeStores(),
     });
+    this.closeDiffTabsForReset(); // one whose [←] finished without closing it
     if (outcome === "drain-stuck") {
       // O3: never wipe under a live drain. The cancel was requested;
       // something (a long network retry) is holding it past the
@@ -1326,6 +1328,36 @@ export default class GitHubSyncPlugin extends Plugin {
     await removeResetMarker(this.app.vault, manifest.id);
 
     if (this.intervalScheduler) this.intervalScheduler.start();
+  }
+
+  // ANY Reset (owner, 2026-11-21) closes every diff editor — conflict,
+  // History, any origin — and every History list, WITHOUT saving: .runtime/
+  // goes, and with it their autosave sessions, the History caches and the
+  // conflict ledger; an editor left open would lose every later edit
+  // silently (its autosave folder is gone, and [←] would count zero edits).
+  // An editor in the middle of its own [←] is let finish: the wipe waits for
+  // it (idleForReset), and it is closed after if it is still open. The Diff
+  // Panel stays and re-reads. The conflict copies stay in the vault and are
+  // found again as conflicts without a record.
+  private closeDiffTabsForReset(): void {
+    const ws = this.app?.workspace;
+    if (!ws) return;
+    for (const leaf of ws.getLeavesOfType(DIFF2_EDITOR_VIEW_TYPE)) {
+      if ((leaf.view as { isCommitting?: () => boolean } | undefined)?.isCommitting?.()) continue;
+      leaf.detach();
+    }
+    for (const leaf of ws.getLeavesOfType(DIFF2_HISTORY_VIEW_TYPE)) leaf.detach();
+  }
+
+  // Quiet enough to wipe .runtime/: no sync or commit (the manager's hold),
+  // and no diff editor in the middle of its own [←] — that save writes into
+  // its autosave folder to the end.
+  private idleForReset(): boolean {
+    const managerIdle = this.sync2Manager?.isIdleForReset() ?? true;
+    const editorSaving = (this.app?.workspace?.getLeavesOfType(DIFF2_EDITOR_VIEW_TYPE) ?? []).some(
+      (leaf) => (leaf.view as { isCommitting?: () => boolean } | undefined)?.isCommitting?.() === true,
+    );
+    return managerIdle && !editorSaving;
   }
 
   // Every store that caches runtime state re-reads the (now empty) disk —
@@ -1355,6 +1387,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // them. "drain-stuck": nothing was wiped.
   async resetKeepingSettings(): Promise<"done" | "drain-stuck"> {
     if (this.intervalScheduler) this.intervalScheduler.stop();
+    this.closeDiffTabsForReset();
     try {
       const outcome = await resetRuntimeState(
         {
@@ -1364,11 +1397,12 @@ export default class GitHubSyncPlugin extends Plugin {
           isDrainRunning: () => this.sync2Manager?.isDrainRunning() ?? false,
           holdForReset: () => this.sync2Manager?.holdForReset(),
           releaseResetHold: () => this.sync2Manager?.releaseResetHold(),
-          isIdleForReset: () => this.sync2Manager?.isIdleForReset() ?? true,
+          isIdleForReset: () => this.idleForReset(),
           reinitStores: () => this.reinitRuntimeStores(),
         },
         { keepSettings: true },
       );
+      this.closeDiffTabsForReset(); // one whose [←] finished without closing it
       if (outcome === "drain-stuck") {
         this.logger.warn("Reset (keeping settings) aborted: the running sync did not finish within the wait limit");
         return outcome;

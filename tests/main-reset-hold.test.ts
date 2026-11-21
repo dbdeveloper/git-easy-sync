@@ -95,3 +95,85 @@ describe("resetKeepingSettings", () => {
     expect(p.settings.githubRepo).toBe("new-repo");
   });
 });
+
+// Owner, 2026-11-21: ANY Reset — the Settings one and the "Repository
+// settings changed" window's — closes every diff editor (conflict, History,
+// any origin) and every History list, without saving: .runtime/ goes, and
+// with it their autosave sessions, the History caches and the conflict
+// ledger. An editor in the middle of its own [←] is let finish — the wipe
+// waits for it — and is closed after, if it is still open.
+describe("🔑 every Reset closes the diff editors and the History lists", () => {
+  let dir: string;
+  let p: any;
+  let leaves: Record<string, Array<{ detached: boolean; beforeWipe: boolean; committing: boolean; detachedWhileCommitting: boolean; detach(): void; view: unknown }>>;
+  const runtimeExists = () => fs.existsSync(path.join(dir, ".obsidian/plugins/git-easy-sync/.runtime"));
+  const leaf = (committing = false) => {
+    const l = {
+      detached: false,
+      beforeWipe: false,
+      committing,
+      detachedWhileCommitting: false,
+      detach() {
+        l.detached = true;
+        l.beforeWipe = runtimeExists();
+        if (l.committing) l.detachedWhileCommitting = true;
+      },
+      view: { isCommitting: () => l.committing },
+    };
+    return l;
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "main-reset-tabs-"));
+    fs.mkdirSync(path.join(dir, ".obsidian/plugins/git-easy-sync/.runtime"), { recursive: true });
+    leaves = {
+      "diff2-editor-view": [leaf(), leaf()],
+      "diff2-history-view": [leaf()],
+      "diff2-panel-view": [leaf()],
+    };
+    p = Object.create(GitHubSyncPlugin.prototype);
+    p.app = {
+      vault: new Vault(dir),
+      workspace: { getLeavesOfType: (t: string) => (leaves[t] ?? []).filter((l) => !l.detached) },
+    };
+    p.logger = { info() {}, warn() {}, error() {} };
+    p.settings = { ...DEFAULT_SETTINGS, githubToken: "t" };
+    p.saveData = async () => {};
+    p.sync2Manager = {
+      cancelDrain: () => {},
+      isDrainRunning: () => false,
+      holdForReset: () => {},
+      releaseResetHold: () => {},
+      isIdleForReset: () => true,
+    };
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  for (const which of ["resetPluginState", "resetKeepingSettings"] as const) {
+    it(`${which}: every editor and History list closes; the Diff Panel stays`, async () => {
+      await p[which]();
+      expect(leaves["diff2-editor-view"].every((l) => l.detached)).toBe(true);
+      expect(leaves["diff2-history-view"].every((l) => l.detached)).toBe(true);
+      // Closed BEFORE the wipe: whatever a closing editor still writes lands
+      // in a folder that exists, and goes with it.
+      expect(leaves["diff2-editor-view"].every((l) => l.beforeWipe)).toBe(true);
+      expect(leaves["diff2-panel-view"][0].detached).toBe(false);
+    });
+
+    it(`${which}: an editor in the middle of its [←] is let finish — the wipe waits, then it is closed`, async () => {
+      const busy = leaf(true);
+      leaves["diff2-editor-view"].push(busy);
+      // At the moment its save ends, .runtime/ must still be there.
+      let wipedWhileCommitting: boolean | null = null;
+      setTimeout(() => {
+        wipedWhileCommitting = !runtimeExists();
+        busy.committing = false;
+      }, 60);
+      await p[which]();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(wipedWhileCommitting).toBe(false);
+      expect(busy.detachedWhileCommitting, "never closed in the middle of its save").toBe(false);
+      expect(busy.detached).toBe(true);
+    });
+  }
+});
