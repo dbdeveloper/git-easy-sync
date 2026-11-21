@@ -331,8 +331,11 @@ called by every Commit and Sync entry, and the guard in `reconcileRemoteIdentity
 
 **Not while the fields are being typed.** A change of the token, owner, repository or
 branch in Settings raises a flag that holds the timer and the plugin's start-up sync
-back until Settings close; each skipped run is logged. Otherwise a tick could read a
-half-typed name and, by the rule above, stop the run in progress for nothing. The
+back until Settings close; each skipped run is logged. A skipped tick is simply
+followed by the next one; a skipped start-up sync runs once when Settings close. Otherwise
+a tick could read a half-typed name and, by the rule above, stop the run in progress for
+nothing. The run that is itself switching (waiting for GitHub's confirmation, or wiping)
+is never stopped as an "old" run. The
 flag lives in memory only and Settings lower it on every way they close
 (`IntervalScheduler`, `connectionSettingsBeingEdited`). A person's own Commit or Sync
 is never held back by it.

@@ -367,15 +367,38 @@ describe("🔑 IntervalScheduler — nothing automatic while the connection fiel
       expect(ops.calls).toEqual([autoCommit ? "fullSync" : "drain"]);
     });
 
-    it(`the start-up sync is deferred the same way (${shape})`, async () => {
+    // The start-up sync fires 5 s after the layout is ready, and Settings
+    // can be open by then. Dropping it would lose it for the session in
+    // manual mode (no tick to catch up), so it runs when Settings close —
+    // once.
+    it(`the start-up sync is deferred, then runs ONCE when Settings close (${shape})`, async () => {
       const ops = makeOps();
       const timer = fakeTimer();
+      let editing = true;
       const s = new IntervalScheduler({
         ...makeDeps(ops, timer, { autoCommit }),
-        settingsBeingEdited: () => true,
+        settingsBeingEdited: () => editing,
         logInfo: () => {},
       });
       await s.runStartup();
+      expect(ops.calls).toEqual([]);
+      editing = false;
+      await s.settingsEditEnded();
+      expect(ops.calls).toEqual([autoCommit ? "fullSync" : "drain"]);
+      await s.settingsEditEnded();
+      expect(ops.calls.length, "only once").toBe(1);
+    });
+
+    it(`closing Settings runs nothing when no start-up sync was deferred (${shape})`, async () => {
+      const ops = makeOps();
+      const timer = fakeTimer();
+      const s = new IntervalScheduler({
+        ...makeDeps(ops, timer, { intervalEnabled: true, autoCommit }),
+        settingsBeingEdited: () => true,
+        logInfo: () => {},
+      });
+      await s.tick(); // a deferred TICK is not replayed: the next one comes anyway
+      await s.settingsEditEnded();
       expect(ops.calls).toEqual([]);
     });
   }

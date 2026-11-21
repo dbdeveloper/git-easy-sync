@@ -1407,7 +1407,13 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       };
       const old = (await startOldDrain()).done;
       switchToB();
-      const press = (run: () => Promise<unknown>) => manager.stopForRepoSwitch({ pollMs: 5 }).then(run);
+      // Each outcome is caught at once: a press may be refused while the
+      // loop below is still pressing, before anything awaits it.
+      const press = (run: () => Promise<unknown>) =>
+        manager.stopForRepoSwitch({ pollMs: 5 }).then(run).then(
+          () => null,
+          (e: unknown) => e,
+        );
       const presses: Array<Promise<unknown>> = [];
       for (let i = 0; i < 6; i++) {
         presses.push(press(() => manager.commitOnly()));
@@ -1415,14 +1421,60 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
         presses.push(press(() => manager.resumeQueue()));
         await new Promise((r) => setTimeout(r, 2));
       }
-      const settled = await Promise.allSettled([old, ...presses]);
-      const escaped = settled.filter(
-        (x) => x.status === "rejected" && !((x as PromiseRejectedResult).reason instanceof SwitchDeferredError),
-      );
+      await old;
+      const errors = (await Promise.all(presses)).filter((e) => e !== null);
+      const escaped = errors.filter((e) => !(e instanceof SwitchDeferredError));
       expect(escaped).toEqual([]);
       expect(wipes, "exactly one switch").toBe(1);
       await cleanForB();
       expect(await manager.syncAll()).toBe("done");
+    });
+
+    // Advisor review 2026-11-21: the stop raised the COMMIT's cancel flag
+    // even when only a drain ran; with the wait timed out nothing lowered
+    // it, and the next Commit stopped its own scan — silently, nothing
+    // committed.
+    it("a timed-out stop leaves no cancel behind: the next Commit commits", async () => {
+      await setup();
+      honourCancel = false;
+      const old = (await startOldDrain()).done;
+      switchToB();
+      expect(await manager.stopForRepoSwitch({ waitMs: 30, pollMs: 5 })).toBe(false);
+      releaseOld();
+      await old;
+      findChangesResult = [modified("x.md")];
+      put("x.md", "x");
+      expect(await manager.stopForRepoSwitch()).toBe(true);
+      await manager.commitOnly();
+      expect(writtenBatches.length).toBe(1);
+      await cleanForB();
+    });
+
+    // Advisor review 2026-11-21: the run that is SWITCHING is not an old
+    // run. A Commit waiting for GitHub's confirmation still leaves the
+    // switch pending; a tick then cancelled that very Commit — it finished
+    // the switch and dropped its scan.
+    it("the run that is switching is not stopped: a tick during its confirmation leaves the Commit alone", async () => {
+      await setup();
+      noOldDrain = true;
+      switchToB();
+      let answer!: () => void;
+      const asked = new Promise<void>((r) => (answer = r));
+      let askedOnce = false;
+      (deps as never as Deps).repoExists = async () => {
+        askedOnce = true;
+        await asked;
+        return true;
+      };
+      findChangesResult = [modified("x.md")];
+      put("x.md", "x");
+      const commit = manager.commitOnly();
+      while (!askedOnce) await new Promise((r) => setTimeout(r, 1));
+      expect(await manager.stopForRepoSwitch({ waitMs: 50, pollMs: 5 })).toBe(true);
+      answer();
+      await commit;
+      expect(writtenBatches.length).toBe(1);
+      await cleanForB();
     });
 
     it("same repository: stopForRepoSwitch does nothing — the running drain goes on", async () => {

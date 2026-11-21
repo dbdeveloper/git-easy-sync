@@ -25,13 +25,20 @@ describe("🔑 the connection-fields edit latch", () => {
     expect(p.connectionSettingsBeingEdited).toBe(true);
   });
 
-  it("leaving Settings (hide) lowers it", () => {
+  it("leaving Settings (hide) lowers it and lets a deferred start-up sync run", () => {
+    const plugin = Object.create(GitHubSyncPlugin.prototype) as any;
+    plugin.settings = {};
+    plugin.logger = null;
+    plugin.connectionSettingsBeingEdited = true;
+    let resumed = 0;
+    plugin.intervalScheduler = { settingsEditEnded: async () => void (resumed += 1) };
     const tab = Object.create(GitHubSyncSettingsTab.prototype) as any;
-    tab.plugin = { settings: {}, logger: null, connectionSettingsBeingEdited: true };
+    tab.plugin = plugin;
     tab.drainStatusTickTimer = null;
     tab.logSizeTimer = null;
     tab.hide();
-    expect(tab.plugin.connectionSettingsBeingEdited).toBe(false);
+    expect(plugin.connectionSettingsBeingEdited).toBe(false);
+    expect(resumed).toBe(1);
   });
 
   // The tab's fields cannot be driven under mock-obsidian (its Setting does

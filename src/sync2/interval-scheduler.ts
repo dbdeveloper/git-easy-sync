@@ -59,6 +59,7 @@ export interface IntervalSchedulerDeps {
 
 export class IntervalScheduler {
   private timerId: number | null = null;
+  private startupDeferred = false;
 
   constructor(private readonly deps: IntervalSchedulerDeps) {}
 
@@ -102,6 +103,15 @@ export class IntervalScheduler {
   // actual syncStrategy setting. "Sync on startup" means "behave as if
   // I clicked Sync right now"; the strategy switch governs subsequent
   // ticks, not the one-shot startup pulse.
+  // Settings closed. A start-up sync deferred while they were open runs
+  // now, once: it fires 5 s after the layout is ready, Settings may be
+  // open by then, and in manual mode no tick would ever catch it up.
+  async settingsEditEnded(): Promise<void> {
+    if (!this.startupDeferred) return;
+    this.startupDeferred = false;
+    await this.runStartup();
+  }
+
   async runStartup(): Promise<void> {
     if (!this.deps.isConfigured()) return;
     await this.fullCycle("Startup");
@@ -110,6 +120,9 @@ export class IntervalScheduler {
   private async fullCycle(label: "Interval" | "Startup"): Promise<void> {
     if (this.deps.settingsBeingEdited?.()) {
       this.deps.logInfo?.(`${label} sync deferred: the connection settings are being edited`);
+      // A deferred tick needs nothing: the next one comes. The start-up
+      // sync comes once — it runs when Settings close (settingsEditEnded).
+      if (label === "Startup") this.startupDeferred = true;
       return;
     }
     if (this.deps.syncStartsWithCommit()) {

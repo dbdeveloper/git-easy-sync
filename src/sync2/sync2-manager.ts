@@ -657,12 +657,22 @@ export class Sync2Manager {
     opts: { waitMs?: number; pollMs?: number } = {},
   ): Promise<boolean> {
     if (!this.repoSwitchPending() || this.isIdleForReset()) return true;
+    // The run in progress may be the one SWITCHING (it is waiting for
+    // GitHub's confirmation, or wiping): it is not an old run. Stopping it
+    // would drop the very Commit that moves the device to the new
+    // repository (advisor review, 2026-11-21). What comes next meets the
+    // guard, or coalesces into that Commit.
+    if (this.switchInFlight) return true;
     if (this.switchHold) return false; // another click is already stopping them
     this.switchHold = true;
     let idle = false;
     try {
       this.deps.logger.info("Sync2: repository changed — stopping the running sync first");
-      this.commitCancelRequested = true;
+      // The commit scan's cancel only when a commit pass runs: raised with
+      // none, it outlived a timed-out wait and the NEXT Commit stopped its
+      // own scan (advisor review, 2026-11-21). A Sync in its commit part
+      // gets it from cancelDrain().
+      if (this.commitInProgress) this.commitCancelRequested = true;
       this.cancelDrain();
       const deadline = Date.now() + (opts.waitMs ?? 60_000);
       while (!(idle = this.isIdleForReset())) {

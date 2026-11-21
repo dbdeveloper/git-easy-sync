@@ -3209,6 +3209,13 @@ export default class GitHubSyncPlugin extends Plugin {
   noteConnectionSettingEdited(): void {
     this.connectionSettingsBeingEdited = true;
   }
+
+  // Settings closed: automatic sync may start again, and a start-up sync
+  // deferred meanwhile runs now (IntervalScheduler.settingsEditEnded).
+  endConnectionSettingsEdit(): void {
+    this.connectionSettingsBeingEdited = false;
+    void this.intervalScheduler?.settingsEditEnded();
+  }
   private syncProgressTimer: number | null = null;
   private syncProgressActive = false;
   // ── THE TWO-SECTION NOTICE ──────────────────────────────────────

@@ -79,7 +79,7 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     this.plugin.networkErrorRepaint = null;
     // The connection fields' edit ends here: automatic sync may start again
     // (IntervalScheduler). Every way Settings close comes through hide().
-    this.plugin.connectionSettingsBeingEdited = false;
+    this.plugin.endConnectionSettingsEdit();
     if (this.drainStatusTickTimer !== null) {
       clearInterval(this.drainStatusTickTimer);
       this.drainStatusTickTimer = null;
