@@ -953,10 +953,8 @@ device — but only after GitHub has confirmed that the new repository exists. U
 then nothing is recorded and nothing is cleared: without a network the Sync ends as
 a network failure (a Commit says "Commit waits for GitHub: repository changed"), and
 a repository GitHub does not know ends as "unknown repo" with a red sync icon. A
-mistyped name, reverted, therefore costs nothing — unless a Commit or Sync starts
-while a sync is still running: it stops that sync first, because a switch never runs
-beside another run (chapter 1, §1.5.1). The very first sync of a
-device is confirmed the same way ("initial commit"). The same check runs at the start of every
+mistyped name, reverted, therefore costs nothing. The very first sync of a device is
+confirmed the same way ("initial commit"). The same check runs at the start of every
 Commit, so a Commit makes a network request only in this one case.
 
 | Phase / part | Code |

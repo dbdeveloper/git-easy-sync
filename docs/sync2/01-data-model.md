@@ -313,32 +313,13 @@ The order is what makes the wipe safe to interrupt. The new identity is written
 **last**. Until then, a crash leaves the old identity on record, the next sync sees
 the same mismatch, and the whole wipe runs again.
 
-**Never beside another run.** A switch wipes the records that another Sync, drain or
-Commit may still be using; one that ran beside a long drain let the drain write the
-old Repo's anchor and baselines next to the new identity (found 2026-11-20). So every
-Commit or Sync that starts after the change — pressed by the person or started by the
-timer or the plugin's start — first stops whatever still runs, without asking: that
-run works for the old Repo, into the void. It waits until the run has stopped, at most
-a minute, and only then asks GitHub and switches; the stopped run reports "Sync
-canceled". If the run does not stop in time, nothing is switched: a Commit says
-"Commit waits for GitHub: repository changed", a person's Sync opens the usual window
-that asks whether to cancel the running sync, an automatic one skips its turn. Only
-one switch runs at a time. A run that still meets a switch beside another run, in a
-gap the stop did not cover, is refused quietly (`SwitchDeferredError`): nothing
-recorded or wiped, nothing on screen — "Sync failed" is for real failures — and the
-run in progress, or the next one, switches. Code: `Sync2Manager.stopForRepoSwitch`,
-called by every Commit and Sync entry, and the guard in `reconcileRemoteIdentity`.
-
 **Not while the fields are being typed.** A change of the token, owner, repository or
 branch in Settings raises a flag that holds the timer and the plugin's start-up sync
-back until Settings close; each skipped run is logged. A skipped tick is simply
-followed by the next one; a skipped start-up sync runs once when Settings close. Otherwise
-a tick could read a half-typed name and, by the rule above, stop the run in progress for
-nothing. The run that is itself switching (waiting for GitHub's confirmation, or wiping)
-is never stopped as an "old" run. The
-flag lives in memory only and Settings lower it on every way they close
-(`IntervalScheduler`, `connectionSettingsBeingEdited`). A person's own Commit or Sync
-is never held back by it.
+back until Settings close; each skipped run is logged. A skipped tick is simply followed
+by the next one; a skipped start-up sync runs once when Settings close. The flag lives
+in memory only and Settings lower it on every way they close (`IntervalScheduler`,
+`connectionSettingsBeingEdited`). A person's own Commit or Sync is never held back by
+it.
 
 ### 1.5.2 Baselines
 

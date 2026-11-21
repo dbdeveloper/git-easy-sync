@@ -55,7 +55,7 @@ import SyncStore, { PIN_OWNER_COMMIT } from "./sync-store";
 import DrainJournal from "./drain-journal";
 import ConflictStoreV2 from "./conflict-store-v2";
 import SiblingTx from "./sibling-tx";
-import HotMetadataStore, { type RemoteIdentity } from "./hot-metadata";
+import HotMetadataStore from "./hot-metadata";
 import FileBaselinesStore from "./file-baselines";
 import { freeNameFor, needsSanitization, sanitizeFilename } from "./cross-platform";
 import { newBatchId } from "./timestamp-id";
@@ -65,7 +65,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, SwitchDeferredError, UnknownRepoError } from "../errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -454,40 +454,15 @@ export class Sync2Manager {
     // A first sync is gated too (owner): the vault may have been synced
     // for years by another git plugin, or be empty against a full repo —
     // the first Commit decides how this vault meets the repository.
-    //
-    // ⚠️ Never beside another run (owner, 2026-11-20): a switch wipes the
-    // records that run is using. A person's click has already stopped the
-    // others (stopForRepoSwitch, the automatic runs too); what still finds
-    // one here is a gap — refused with SwitchDeferredError: nothing
-    // recorded, nothing wiped, and the Sync paths stay quiet about it. A Sync's own commit part and its
-    // drain come after its own check, so "another" is: for a commit pass
-    // a drain, for a Sync or a drain a commit pass, and for anyone a
-    // switch already under way.
-    const what =
+    await this.confirmRepository(
+      mode,
       recorded === null
         ? "initial commit"
         : recorded.owner !== current.owner || recorded.repo !== current.repo
           ? "repository changed"
-          : "branch changed";
-    if (this.switchInFlight || (mode === "commit" ? this.running : this.commitInProgress)) {
-      this.deps.logger.warn("Sync2: repository changed while another sync runs — not switched now", { what });
-      throw new SwitchDeferredError(what);
-    }
-    this.switchInFlight = true;
-    try {
-      await this.switchRemoteIdentity(mode, what, recorded, current);
-    } finally {
-      this.switchInFlight = false;
-    }
-  }
-
-  private async switchRemoteIdentity(
-    mode: "commit" | "sync",
-    what: "initial commit" | "repository changed" | "branch changed",
-    recorded: RemoteIdentity | null,
-    current: RemoteIdentity,
-  ): Promise<void> {
-    await this.confirmRepository(mode, what, `${current.owner}/${current.repo}`);
+          : "branch changed",
+      `${current.owner}/${current.repo}`,
+    );
     if (recorded === null) {
       // First observation, now confirmed — record and continue; there is
       // nothing of another repository to wipe.
@@ -569,8 +544,8 @@ export class Sync2Manager {
   }
 
   private claimSync(what: string): boolean {
-    if (this.resetHold || this.switchHold) {
-      this.deps.logger.warn(`Sync2 ${what}: a reset or a repository switch is in progress — not started`);
+    if (this.resetHold) {
+      this.deps.logger.warn(`Sync2 ${what}: a reset is in progress — not started`);
       return false;
     }
     if (this.isSyncBusy()) {
@@ -613,91 +588,10 @@ export class Sync2Manager {
     return !this.running && !this.syncBusy && !this.commitInProgress;
   }
 
-  // ── A repository switch never runs beside another run (owner,
-  // 2026-11-20) ─────────────────────────────────────────────────────
-  // Found writing SYNC2 chapter 6, probed: the person changed the
-  // repository in Settings during a long drain and pressed Commit; the
-  // identity check saw the new repository, GitHub confirmed it, and the
-  // wipe ran UNDER the drain — which then wrote repo A's anchor and
-  // baselines next to identity B.
-  //
-  // A PERSON's Commit or Sync after the change stops whatever runs,
-  // unconditionally — no question asked: the click handlers call this
-  // first. It holds new runs off (no await before the flag), cancels the
-  // drain and the commit scan, and waits for quiet with Reset's
-  // deadline. The stopped drain lowers the shared cancel signal at its
-  // end, so the caller's own "does the repository exist?" goes through.
-  // false: the deadline passed; nothing was wiped, and the caller's run
-  // then meets the guard in reconcileRemoteIdentity.
-  //
-  // The automatic runs call it too (owner, 2026-11-20: the old run works
-  // into the void once the repository changed); the timer itself waits
-  // while Settings are being edited. What still meets a switch beside
-  // another run — a gap — is refused by that guard, quietly.
-  private switchHold = false;
-  // A reconcileRemoteIdentity past its mismatch, until it has recorded
-  // the new identity or given up: one switch at a time.
-  private switchInFlight = false;
-
-  // The repository in Settings differs from the one the records were
-  // built against. A first sync (nothing recorded) is not a switch.
-  repoSwitchPending(): boolean {
-    if (!this.deps.remoteIdentity) return false;
-    const recorded = this.deps.hotMeta.getRemoteIdentity();
-    if (recorded === null) return false;
-    const current = this.deps.remoteIdentity();
-    return (
-      recorded.owner !== current.owner ||
-      recorded.repo !== current.repo ||
-      recorded.branch !== current.branch
-    );
-  }
-
-  async stopForRepoSwitch(
-    opts: { waitMs?: number; pollMs?: number } = {},
-  ): Promise<boolean> {
-    if (!this.repoSwitchPending() || this.isIdleForReset()) return true;
-    // The run in progress may be the one SWITCHING (it is waiting for
-    // GitHub's confirmation, or wiping): it is not an old run. Stopping it
-    // would drop the very Commit that moves the device to the new
-    // repository (advisor review, 2026-11-21). What comes next meets the
-    // guard, or coalesces into that Commit.
-    if (this.switchInFlight) return true;
-    if (this.switchHold) return false; // another click is already stopping them
-    this.switchHold = true;
-    let idle = false;
-    try {
-      this.deps.logger.info("Sync2: repository changed — stopping the running sync first");
-      // The commit scan's cancel only when a commit pass runs: raised with
-      // none, it outlived a timed-out wait and the NEXT Commit stopped its
-      // own scan (advisor review, 2026-11-21). A Sync in its commit part
-      // gets it from cancelDrain().
-      if (this.commitInProgress) this.commitCancelRequested = true;
-      this.cancelDrain();
-      const deadline = Date.now() + (opts.waitMs ?? 60_000);
-      while (!(idle = this.isIdleForReset())) {
-        if (Date.now() > deadline) {
-          this.deps.logger.warn("Sync2: the running sync did not stop in time — repository not switched");
-          return false;
-        }
-        await new Promise((r) => setTimeout(r, opts.pollMs ?? 200));
-      }
-      return true;
-    } finally {
-      this.switchHold = false;
-      // Only once nothing runs: a run still stopping keeps its cancel.
-      // (The drain's signal is lowered by the drain itself, at its end.)
-      if (idle) {
-        if (!this.resetHold) this.commitCancelRequested = false;
-        this.cancelBeforeDrain = false;
-      }
-    }
-  }
-
   // After a Sync's commit part: run its drain — unless the user cancelled
   // the Sync meanwhile.
   private async drainUnlessCancelled(): Promise<void> {
-    if (this.cancelBeforeDrain || this.resetHold || this.switchHold) {
+    if (this.cancelBeforeDrain || this.resetHold) {
       this.cancelBeforeDrain = false;
       this.lastDrainWasCancelled = true;
       this.deps.logger.info("Sync2: sync cancelled after its commit part — drain not started");
@@ -1078,8 +972,8 @@ export class Sync2Manager {
   }
 
   private async runCommitPassInner(target: string | null): Promise<number> {
-    if (this.resetHold || this.switchHold) {
-      this.deps.logger.info("Sync2 commit pass: a reset or a repository switch is in progress — not started");
+    if (this.resetHold) {
+      this.deps.logger.info("Sync2 commit pass: a reset is in progress — not started");
       return 0;
     }
     if (this.commitInProgress) {
@@ -1104,7 +998,7 @@ export class Sync2Manager {
         // the while (the no-lost-signal proof in §6).
         this.restartCommit = false;
         this.bellTarget = undefined;
-        if (this.resetHold || this.switchHold) break; // a bell rung before the hold: not re-run
+        if (this.resetHold) break; // a bell rung before the hold: not re-run
         this.currentCommitTarget = t;
         try {
           total += await this.doOneCommitPass(t);
@@ -1149,7 +1043,7 @@ export class Sync2Manager {
       this.currentCommitTarget = null;
       // A cancel belongs to the section it was aimed at: one that arrived
       // after the scan must not stop the NEXT commit. A reset keeps it up.
-      if (!this.resetHold && !this.switchHold) this.commitCancelRequested = false;
+      if (!this.resetHold) this.commitCancelRequested = false;
     }
     return total;
   }

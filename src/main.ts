@@ -175,7 +175,7 @@ import { setCommitStepSink } from "./diff2/exit-commit";
 import { writePreservingOpenViews } from "./preserve-open-views";
 import { TokenExpiredModal } from "./sync2/views/token-expired-modal";
 import { CancelSyncModal } from "./sync2/views/cancel-sync-modal";
-import { AuthError, BranchMissingError, SwitchDeferredError } from "./errors";
+import { AuthError, BranchMissingError } from "./errors";
 import { CreateBranchModal } from "./ui/create-branch-modal";
 import { TokenExpiredFlag } from "./token-expired-flag";
 import {
@@ -2017,21 +2017,6 @@ export default class GitHubSyncPlugin extends Plugin {
 
   // ── sync triggers ───────────────────────────────────────────────────
 
-  // The repository in Settings changed: a Commit or Sync stops whatever
-  // still runs, without asking, and only then goes on (owner, 2026-11-20)
-  // — a switch beside another run wipes what that run uses, and the old
-  // run works into the void anyway. Every entry calls it, the person's
-  // clicks and the automatic runs alike (the timer waits while Settings
-  // are being edited — IntervalScheduler). A Sync it stops is announced
-  // like any other cancel, "Sync canceled" — in its commit part only this
-  // flag makes it say so.
-  private async stopRunningSyncForRepoSwitch(): Promise<boolean> {
-    if (this.sync2Manager.repoSwitchPending() && this.sync2Manager.isSyncBusy()) {
-      this.syncCancelRequested = true;
-    }
-    return this.sync2Manager.stopForRepoSwitch();
-  }
-
   // forceCommit (E2 §7 menu "Sync All") — always commit + drain, ignoring the
   // syncStartsWithCommit toggle. The command + ribbon callers pass no arg, so
   // they keep honouring the toggle.
@@ -2067,7 +2052,6 @@ export default class GitHubSyncPlugin extends Plugin {
     //     running drain; in the Sync's COMMIT part the scan stops at its
     //     next file (owner, 2026-11-20, H15 b — it used to run to the end)
     //     and the drain is not started (owner, 2026-10-09).
-    await this.stopRunningSyncForRepoSwitch();
     if (this.sync2Manager.isSyncBusy() && background) {
       this.logger.warn("Background sync skipped: a sync is already running");
       return;
@@ -2139,12 +2123,6 @@ export default class GitHubSyncPlugin extends Plugin {
       // a failed click left behind was the transient Notice; the
       // log showed nothing, making bug reports actionable only when
       // the user happened to screenshot the toast in time.
-      if (err instanceof SwitchDeferredError) {
-        // Not a failure (owner, 2026-11-20): another run is switching, or
-        // will. Nothing on screen, nothing recorded as the last error.
-        this.logger.info("Sync deferred: the repository is switching in another run");
-        return;
-      }
       this.logger.error("syncAll click failed", { err: describeError(err) });
       // Stage 7: surface in the Settings drain-status section so
       // the user sees "Last error: …" without opening the log.
@@ -2196,17 +2174,12 @@ export default class GitHubSyncPlugin extends Plugin {
     // the automatic Sync with a Commit does. NOT the tracked-conflict
     // reminder: that one lets an automatic run through anyway.
     if (!(await this.gitignoreGate("auto"))) return;
-    await this.stopRunningSyncForRepoSwitch();
     try {
       await this.sync2Manager.resumeQueue();
       // §35: drain-only path — never CLEAR here (an empty queue makes no authed
       // call; a successful sync never clears the latch anyway). SET on an auth
       // error below.
     } catch (err) {
-      if (err instanceof SwitchDeferredError) {
-        this.logger.info("Background drain deferred: the repository is switching in another run");
-        return;
-      }
       void this.logger.error("Interval drain failed", `${err}`);
       this.sync2Manager.recordDrainError(err);
       this.tokenExpiredFlag?.note(err); // §35: AuthError → latch the marker
@@ -4077,7 +4050,6 @@ export default class GitHubSyncPlugin extends Plugin {
     // enforce() on the same files. NOT the tracked-conflict reminder (owner,
     // 2026-10-31): a commit sends nothing, and that window is about sending.
     if (!(await this.gitignoreGate())) return;
-    await this.stopRunningSyncForRepoSwitch();
     try {
       await this.sync2Manager.commitOnly();
     } catch (err) {
@@ -4110,7 +4082,6 @@ export default class GitHubSyncPlugin extends Plugin {
     // queue another drain attempt. The Settings drain-status
     // section + the [Cancel sync] command remain available for
     // direct control.
-    await this.stopRunningSyncForRepoSwitch();
     // The SAME guard as Sync (owner, 2026-10-09): a running Sync — its
     // commit part included — or drain means this drain is not started.
     if (this.sync2Manager.isSyncBusy()) {
@@ -4128,10 +4099,6 @@ export default class GitHubSyncPlugin extends Plugin {
       // §35: drain-only path — a successful sync never clears the latch. SET on
       // an auth error below.
     } catch (err) {
-      if (err instanceof SwitchDeferredError) {
-        this.logger?.info("Upload-only deferred: the repository is switching in another run");
-        return;
-      }
       this.logger?.error("Upload-only command failed", {
         err: describeError(err),
       });
@@ -4164,7 +4131,6 @@ export default class GitHubSyncPlugin extends Plugin {
     // Same gate as commit() above — one file or all of them, the rules
     // deciding what may travel are the same rules (and no reminder either).
     if (!(await this.gitignoreGate())) return;
-    await this.stopRunningSyncForRepoSwitch();
     try {
       const outcome = await this.sync2Manager.commitFile(path);
       if (outcome.kind === "ignored") {

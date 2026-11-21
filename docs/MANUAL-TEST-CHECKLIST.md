@@ -751,25 +751,6 @@ keeps a copy when History deletes a file; these items wait for the UI.
       first. A `.gitignore` in conflict still stops a Commit. *(Field 2026-10-31.)*
 - [x] **The ribbon order survives a plugin disable + enable.** Drag `[Commit]` after `[Sync]`, keep a diff tab
       open, disable and enable the plugin: the icons stay where you put them. *(Field 2026-10-31, B.)*
-- [ ] 🖥️📱🌐 **Changing the repository while a sync runs** (new 2026-11-21 — only unit-tested on stubs; the
-      integration suite never reaches these click paths). Use two test repositories, A and B.
-      - Start a long Sync on A (a first sync of a big vault, or a big file). While it runs, change **Repository**
-        (or **Branch**) to B in Settings, close Settings, and press **Commit**: the running sync ends with
-        **"Sync canceled"**, there is NO Cancel/Keep window, then the commit runs and re-reads the whole vault
-        ("Checking all files…"). The next **Sync** sends everything to **B**; **A** receives nothing after the
-        change.
-      - The same with **Sync** instead of Commit: no Cancel/Keep window, "Sync canceled", then one Sync to B.
-      - With the timer on ("On Interval"), change the repository during a long sync, close Settings and wait
-        for the tick: the same happens without a press.
-      - Press **Commit** many times fast right after the change: no error pop-ups, one switch, the vault is
-        intact and B gets it once.
-- [ ] 🖥️📱 **No automatic sync while the connection fields are being typed** (new 2026-11-21). With the timer on
-      and the log open, start typing in **Token** / **Owner** / **Repository** / **Branch** and keep Settings
-      open across a tick: the log shows `Interval sync deferred: the connection settings are being edited`, and
-      nothing syncs. Close Settings (the X, Esc, another Settings tab, the phone's back, or the pop-out
-      window's own close button): the next tick syncs normally. Restart Obsidian with **Sync on startup** on,
-      open Settings within 5 s and type in a connection field: the start-up sync waits and runs right after
-      Settings close.
 - [ ] 🖥️📱 **History works right after a Cancel** (new 2026-11-21). Start a Sync, press **Cancel sync**, then
       open a file's History: the list of versions loads (it used to fail with "Sync cancelled" until the next
       sync).

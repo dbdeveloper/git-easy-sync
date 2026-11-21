@@ -96,8 +96,6 @@ describe("the periodic sync skips big files silently", () => {
     let fail = false;
     p.sync2Manager = {
       isSyncBusy: () => false,
-      repoSwitchPending: () => false,
-      stopForRepoSwitch: async () => true,
       recordDrainError: () => {},
       syncAll: async () => {
         seen.push(p.tooLargeQuiet);

@@ -29,8 +29,6 @@ function makePlugin(last: { cancelled: boolean; failed: boolean }, startsWithCom
   p.cleanupMigratedGitignoresOnRemote = async () => void (cleanups += 1);
   p.sync2Manager = {
     isSyncBusy: () => false,
-    repoSwitchPending: () => false,
-    stopForRepoSwitch: async () => true,
     recordDrainError: () => {},
     syncAll: async () => "done",
     resumeQueue: async () => "done",

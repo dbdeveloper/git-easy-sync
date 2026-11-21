@@ -342,9 +342,8 @@ describe("IntervalScheduler — fullSync says why it runs", () => {
 // Owner, 2026-11-20/21: while the connection fields (token, owner,
 // repository, branch) are being edited in Settings, nothing starts on its
 // own — a tick would read a half-typed name (a repository GitHub does not
-// know, or worse, a real but wrong one) and, since a changed repository
-// now stops the run in progress, kill it for nothing. The edit ends when
-// Settings close. Every deferred run is logged.
+// know, or worse, a real but wrong one). The edit ends when Settings
+// close. Every deferred run is logged.
 describe("🔑 IntervalScheduler — nothing automatic while the connection fields are being edited", () => {
   for (const autoCommit of [true, false]) {
     const shape = autoCommit ? "Sync with a Commit" : "drain only";

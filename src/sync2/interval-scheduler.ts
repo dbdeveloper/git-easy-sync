@@ -44,9 +44,8 @@ export interface IntervalSchedulerDeps {
   logError: (label: string, err: string) => void;
   // Owner, 2026-11-20/21: while the connection fields (token, owner,
   // repository, branch) are being edited in Settings, nothing starts on
-  // its own — a tick would read a half-typed name and, since a changed
-  // repository stops the run in progress, kill it for nothing. Each
-  // deferred run is logged.
+  // its own — a tick would read a half-typed name (a repository GitHub
+  // does not know, or a real but wrong one). Each deferred run is logged.
   settingsBeingEdited?: () => boolean;
   logInfo?: (msg: string) => void;
 
