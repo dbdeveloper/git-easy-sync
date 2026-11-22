@@ -56,6 +56,7 @@ import SyncStore, { PIN_OWNER_COMMIT } from "./sync-store";
 import { canonicalizeForPath, GITKEEP_TRUNCATED, isGitkeep, shouldCanonicalize } from "./text-normalize";
 import { newBatchId, parseTimestampId } from "./timestamp-id";
 import { FileChange } from "./types";
+import { atomicWriteFile } from "./atomic-write";
 import {
   ATTEMPTED_COMMIT_MARKER,
   ATTEMPTED_MARKER,
@@ -251,7 +252,19 @@ export default class BatchWriter {
     const updated: BatchMetafile = { ...meta, entries: merged };
     // §12.4 again: manifest first, bytes second — and the §5.2.1
     // hand-off in between, for the same reason as in writeBatch.
-    await this.vault.adapter.write(metaPath, JSON.stringify(updated));
+    // ⚠️ Atomic (chapter 6, owner 2026-11-22). A plain write truncates
+    // first, so a process killed inside it left meta.json torn; the repair
+    // then discards the batch, and the Deleted-bin copies handed off in an
+    // EARLIER pass — referenced only here, the bin having released them —
+    // were reaped for good. The staging files atomicWriteFile leaves behind
+    // a stop are put back by the batch repair (get-batch.ts
+    // restoreMetaFromStaging), and the sweep's reference reader reads them
+    // too, since meta.json is absent for a moment during the rename.
+    await atomicWriteFile(
+      this.vault,
+      metaPath,
+      new TextEncoder().encode(JSON.stringify(updated)).buffer as ArrayBuffer,
+    );
     await this.releaseHandedOff(updated);
     await this.writeBlobs(tailDir, updated);
 

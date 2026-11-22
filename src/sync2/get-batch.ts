@@ -30,6 +30,7 @@
 import { normalizePath, type Vault } from "obsidian";
 import { calculateGitBlobSHA } from "../utils";
 import SyncStore from "./sync-store";
+import { stagingPathFor } from "./atomic-write";
 import {
   ATTEMPTED_COMMIT_MARKER,
   ATTEMPTED_MARKER,
@@ -223,15 +224,56 @@ export default class BatchClaimer {
     return { id: outcome.id, dir, meta: outcome };
   }
 
+  // A consolidation rewrites meta.json with atomicWriteFile (chapter 6,
+  // owner 2026-11-22): tmp written → meta.json renamed to .ges-bak → tmp
+  // renamed in → bak removed. Stopped anywhere, a whole meta.json is put
+  // back before anything is decided: the one that parses wins — meta.json
+  // itself, else the NEW content (.ges-tmp, written in full before the
+  // renames), else the OLD (.ges-bak). The leftovers go. Done here and not
+  // by the start-up AtomicWriteRecovery sweep: this repair runs BEFORE that
+  // sweep at start and without it mid-session, and that sweep decides
+  // vault files by their baselines, which a batch file does not have.
+  private async restoreMetaFromStaging(metaPath: string): Promise<BatchMetafile | null> {
+    const tmp = stagingPathFor(metaPath, "tmp");
+    const bak = stagingPathFor(metaPath, "bak");
+    const readMeta = async (p: string): Promise<BatchMetafile | null> => {
+      if (!(await this.vault.adapter.exists(p))) return null;
+      try {
+        return parseBatchMetafile(await this.vault.adapter.read(p));
+      } catch {
+        return null;
+      }
+    };
+    const removeIfThere = async (p: string): Promise<void> => {
+      if (await this.vault.adapter.exists(p)) await this.vault.adapter.remove(p);
+    };
+    let meta = await readMeta(metaPath);
+    if (meta === null) {
+      for (const source of [tmp, bak]) {
+        const candidate = await readMeta(source);
+        if (candidate === null) continue;
+        await removeIfThere(metaPath); // torn, or absent (Capacitor's rename never overwrites)
+        await this.vault.adapter.rename(source, metaPath);
+        this.logger?.warn("getBatch CRASH_RECOVERY: batch metafile put back from its staging copy", {
+          from: source,
+        });
+        meta = candidate;
+        break;
+      }
+    }
+    if (meta !== null) {
+      await removeIfThere(tmp);
+      await removeIfThere(bak);
+    }
+    return meta;
+  }
+
   // Discard-or-repair one batch dir. Returns the (possibly reduced)
   // metafile, or null when the dir was discarded. Always leaves the
   // dir without a `.attempted-commit` marker.
   private async repairDir(dir: string): Promise<BatchMetafile | null> {
     const metaPath = `${dir}/${BATCH_META_FILE}`;
-    const rawMeta = (await this.vault.adapter.exists(metaPath))
-      ? await this.vault.adapter.read(metaPath)
-      : null;
-    const meta = rawMeta === null ? null : parseBatchMetafile(rawMeta);
+    const meta = await this.restoreMetaFromStaging(metaPath);
 
     if (meta === null) {
       // Metafile never finished — no content in the dir can be

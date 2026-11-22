@@ -16,6 +16,7 @@ import {
   parseBatchMetafile,
 } from "../../src/sync2/batch-metafile";
 import { calculateGitBlobSHA } from "../../src/utils";
+import { collectQueueReferencedShas } from "../../src/sync2/queue-sha-index";
 import { FileChange } from "../../src/sync2/types";
 
 // Phase 2 group B — the COMMIT side of the new batch format
@@ -937,3 +938,100 @@ describe("🔑 a batch write stopped at ANY disk operation is repaired to a clai
     });
   }
 });
+
+// Chapter 6, item 7 (owner, 2026-11-22): consolidating into the tail used
+// to REWRITE its meta.json with a plain write — truncate, then write. A
+// process killed inside that write (not even a power loss) left it torn;
+// the drain's repair then discards the whole batch, and the Deleted-bin
+// copies HANDED OFF in an earlier pass — whose only reference lives in that
+// meta.json, the bin having released them — were reaped for good. Now the
+// tail meta.json is written by atomicWriteFile; the batch repair puts a
+// whole meta.json back from its .ges-tmp / .ges-bak first; and the store
+// sweep's reference reader also reads those staging files, since during
+// the rename meta.json does not exist for a moment.
+describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+  "🔑 a handed-off deletion survives a consolidation stopped anywhere ($platform)",
+  ({ platform }) => {
+    const PLUGIN = "git-easy-sync";
+    const MUTATING = new Set(["write", "writeBinary", "rename", "remove", "mkdir", "rmdir", "append"]);
+    const S = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
+    beforeEach(() => setMockPlatform(platform));
+    afterEach(() => setMockPlatform("desktop"));
+
+    const fixture = async () => {
+      const root = mkdtempSync(path.join(tmpdir(), "bw-item7-"));
+      fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+      const vault = new Vault(root);
+      const store = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN });
+      // The tail: a kept file, plus a deletion whose bin copy was handed
+      // off in that earlier pass (the bin no longer holds it).
+      fs.writeFileSync(path.join(root, "a.md"), "a\n");
+      const shas = new Map([["gone.md", S]]);
+      const bin = { peek: (p: string) => shas.get(p) ?? null, release: async (ps: string[]) => ps.forEach((p) => shas.delete(p)) };
+      const writer = new BatchWriter({ workerClient: new WorkerClient(), vault: vault as never, selfPluginId: PLUGIN,
+        syncStore: store, autoCanonicalize: () => false, logger: { info: () => {}, warn: () => {} }, deletedBin: bin });
+      await writer.writeBatch([{ kind: "added", path: "a.md", size: 2, mtime: 1 }, { kind: "deleted", path: "gone.md" } as FileChange]);
+      expect(shas.size).toBe(0);
+      fs.writeFileSync(path.join(root, "b.md"), "b\n");
+      return { root, vault, store, bin };
+    };
+    // The k-th mutating call stops the process; a write is TORN first (the
+    // file truncated and half written), as a kill inside the write leaves it.
+    const killedAt = (vault: Vault, k: number, onEachOp?: () => Promise<void>) => {
+      let n = 0;
+      let dead = false;
+      const real = vault.adapter as unknown as Record<string, (...x: unknown[]) => unknown>;
+      const adapter = new Proxy({}, {
+        get: (_t, m: string) => async (...a: unknown[]) => {
+          if (MUTATING.has(m)) {
+            if (onEachOp) await onEachOp();
+            if (dead) throw new Error("process gone");
+            n++;
+            if (n === k) {
+              dead = true;
+              if (m === "write" && typeof a[1] === "string") await real.write(a[0], (a[1] as string).slice(0, Math.floor((a[1] as string).length / 2)));
+              throw new Error(`killed at ${m} #${n}`);
+            }
+          }
+          return real[m](...a);
+        },
+      });
+      return { v: { configDir: vault.configDir, adapter }, ops: () => n };
+    };
+    const consolidate = (v: unknown, store: SyncStore, bin: unknown) =>
+      new BatchWriter({ workerClient: new WorkerClient(), vault: v as never, selfPluginId: PLUGIN, syncStore: store,
+        autoCanonicalize: () => false, logger: { info: () => {}, warn: () => {} }, deletedBin: bin as never })
+        .consolidateIntoTail([{ kind: "added", path: "b.md", size: 2, mtime: 1 }]);
+
+    it("killed at every disk operation, repaired in onload's order → the deletion's copy is still referenced", async () => {
+      const ref = await fixture();
+      const r = killedAt(ref.vault, -1);
+      await consolidate(r.v, ref.store, ref.bin);
+      const total = r.ops();
+      rmSync(ref.root, { recursive: true, force: true });
+      expect(total).toBeGreaterThan(2);
+      for (let k = 1; k <= total; k++) {
+        const f = await fixture();
+        await consolidate(killedAt(f.vault, k).v, f.store, f.bin).catch(() => {});
+        await new BatchClaimer({ vault: f.vault as never, selfPluginId: PLUGIN, syncStore: f.store,
+          logger: { info: () => {}, warn: () => {} } }).recoverStaleCommitClaims();
+        const refs = await collectQueueReferencedShas(f.vault as never, PLUGIN);
+        expect(refs.has(S), `k=${k}: the handed-off deletion's copy is still referenced`).toBe(true);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+
+    it("a sweep reading the queue at ANY moment of a consolidation sees the reference", async () => {
+      const f = await fixture();
+      const seen: boolean[] = [];
+      const w = killedAt(f.vault, -1, async () => {
+        seen.push((await collectQueueReferencedShas(f.vault as never, PLUGIN)).has(S));
+      });
+      await consolidate(w.v, f.store, f.bin);
+      seen.push((await collectQueueReferencedShas(f.vault as never, PLUGIN)).has(S));
+      expect(seen.length).toBeGreaterThan(2);
+      expect(seen.every(Boolean), `seen: ${seen.join(",")}`).toBe(true);
+      rmSync(f.root, { recursive: true, force: true });
+    });
+  },
+);

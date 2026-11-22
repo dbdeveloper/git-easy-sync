@@ -803,6 +803,13 @@ interface BatchEntry {
 - Every code path that rewrites a metafile — crash repair, and folding a new
   Commit into the last batch when `consolidateCommits` is on — rebuilds each entry from the fields the parser
   knows. A field the parser does not carry is erased by ordinary operation.
+- Folding into the last batch rewrites its metafile with the crash-safe write
+  (`atomicWriteFile`): a stop inside it leaves the whole old file or the whole new one
+  in its staging copies, and the batch repair puts one back before deciding anything;
+  the sweep reads those staging copies too, since the metafile is absent for a moment.
+  A plain write used to truncate first, so a process killed inside it left the
+  metafile torn, the batch was discarded, and the Deleted-bin copies it alone referred
+  to were removed (found 2026-11-22).
 - The sync store names each file by its fingerprint. A Commit in progress *pins*
   the versions it has written but not yet listed, so a sweep running at the same
   time does not remove them.

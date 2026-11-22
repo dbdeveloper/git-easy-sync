@@ -25,6 +25,7 @@ import {
   parseBatchMetafile,
 } from "./batch-metafile";
 import { DELETED_SHA_HASH } from "./discovery";
+import { stagingPathFor } from "./atomic-write";
 
 export interface QueueShaIndex {
   peekLatestPathSha(path: string): Promise<string | null>;
@@ -88,21 +89,27 @@ export async function collectQueueReferencedShas(
   if (!(await vault.adapter.exists(root))) return out;
   const listing = await vault.adapter.list(root);
   for (const folder of listing.folders) {
-    const p = normalizePath(`${folder}/${BATCH_META_FILE}`);
-    if (!(await vault.adapter.exists(p))) continue;
-    let meta;
-    try {
-      meta = parseBatchMetafile(await vault.adapter.read(p));
-    } catch {
-      continue;
-    }
-    if (meta === null) continue;
-    for (const e of meta.entries) {
-      if (e.sha !== null) out.add(e.sha);
-      // §5.2.1: the Deleted-bin's last-live bytes are referenced ONLY
-      // here. Miss this and the blob is unreferenced, the sweep reaps
-      // it, and the restore window dies between a delete and its push.
-      if (e.deletedSha !== null) out.add(e.deletedSha);
+    const metaPath = normalizePath(`${folder}/${BATCH_META_FILE}`);
+    // A consolidation rewrites meta.json with atomicWriteFile, and during
+    // its rename meta.json does not exist for a moment — the old content
+    // sits in .ges-bak, the new in .ges-tmp. Read all three: a batch must
+    // never look unreferenced (chapter 6, owner 2026-11-22).
+    for (const p of [metaPath, stagingPathFor(metaPath, "tmp"), stagingPathFor(metaPath, "bak")]) {
+      if (!(await vault.adapter.exists(p))) continue;
+      let meta;
+      try {
+        meta = parseBatchMetafile(await vault.adapter.read(p));
+      } catch {
+        continue;
+      }
+      if (meta === null) continue;
+      for (const e of meta.entries) {
+        if (e.sha !== null) out.add(e.sha);
+        // §5.2.1: the Deleted-bin's last-live bytes are referenced ONLY
+        // here. Miss this and the blob is unreferenced, the sweep reaps
+        // it, and the restore window dies between a delete and its push.
+        if (e.deletedSha !== null) out.add(e.deletedSha);
+      }
     }
   }
   return out;
