@@ -19,6 +19,8 @@ function makePlugin(failure: unknown, startsWithCommit = true) {
   const p = Object.create(GitHubSyncPlugin.prototype) as any;
   p.settings = { syncStartsWithCommit: startsWithCommit };
   p.isConfigured = () => true;
+  // The repository window is its own suite (main-connection-window.test.ts).
+  p.connectionGate = async () => true;
   p.gateOnTokenExpired = () => false;
   p.confirmPendingConflictsBeforeSync = async () => true;
   p.learnGitIdentityOnce = async () => {};
@@ -103,6 +105,8 @@ describe("a failed BACKGROUND drain (interval tick, commit off)", () => {
     p.app = { vault: { getFiles: () => [] }, workspace: { getLeavesOfType: () => [] } };
     p.settings = {};
     p.isConfigured = () => true;
+    // The repository window is its own suite (main-connection-window.test.ts).
+    p.connectionGate = async () => true;
     p.gateOnTokenExpired = () => false;
     p.logger = { info() {}, warn() {}, error() {} };
     p.conflictAnalyzer = null;

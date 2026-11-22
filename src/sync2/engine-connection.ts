@@ -65,6 +65,39 @@ export function fieldsMatchRecord(
   );
 }
 
+// The identity a settings object names (owner / repository / branch).
+export function identityOf(fields: Partial<GitHubSyncSettings>): RemoteIdentity {
+  return {
+    owner: fields.githubOwner ?? "",
+    repo: fields.githubRepo ?? "",
+    branch: fields.githubBranch || "main",
+  };
+}
+
+// May a FIRST observation (nothing recorded) record these fields as the
+// repository? (owner, 2026-11-22, chapter 6). Nothing recorded normally
+// means a fresh install or a Reset: no sync state, and the fields are the
+// ones to use. But the record can be LOST while the state stays — both hot
+// slots damaged or removed — and taking the fields then runs the old
+// repository's baselines, journal and queue against whatever they name now:
+// the foreign-baselines class that can empty the vault
+// (repo-substitution-data-loss.test.ts). Then the copy of the last working
+// connection (.runtime/data.json, settings-copy.ts) decides: same owner /
+// repository / branch → yes; otherwise no — the "Repository settings
+// changed" window, whose Reset clears the state. `copy` names what the
+// copy says, for the window's text.
+export type FirstObservation = { allow: true } | { allow: false; copy: RemoteIdentity | null };
+
+export function mayRecordFirst(
+  hasState: boolean,
+  fields: Partial<GitHubSyncSettings>,
+  copy: Partial<GitHubSyncSettings> | null,
+): FirstObservation {
+  if (!hasState) return { allow: true };
+  if (copy !== null && fieldsMatchRecord(fields, identityOf(copy))) return { allow: true };
+  return { allow: false, copy: copy === null ? null : identityOf(copy) };
+}
+
 // The identity the engine works against, in the shape the identity check
 // compares. With something recorded it IS the record, so the check never
 // sees a change: a changed field is decided in the window, never by a

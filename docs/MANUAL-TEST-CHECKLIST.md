@@ -773,6 +773,15 @@ keeps a copy when History deletes a file; these items wait for the UI.
       stubs only). After a successful Sync, `<configDir>/plugins/git-easy-sync/.runtime/data.json` has the same
       content as the plugin's `data.json`. Start a long Sync, change **Branch** in Settings while it runs, close
       Settings: when the Sync ends, `.runtime/data.json` still names the OLD branch.
+- [ ] 🖥️📱 **The repository record lost, the sync state kept** (new 2026-11-22 — the logic is unit-tested and
+      integration-tested; the window's second text is UI). After a successful Sync, close Obsidian and delete
+      `<configDir>/plugins/git-easy-sync/.runtime/metadata-a.json` and `metadata-b.json`.
+      - Start Obsidian, press **Sync** without touching Settings → it runs as usual; no window.
+      - Repeat, but before **Sync** change **Branch** in Settings → the window names the branch of the last
+        successful sync; **Put back the old settings** → the Sync runs against it.
+      - Repeat, also deleting `.runtime/data.json` → the window says the plugin's own records were damaged or
+        removed and has only **Reset and continue** (no **Put back**); **X** → nothing syncs, no file in the vault
+        is gone.
 - [ ] 🖥️📱 **History works right after a Cancel** (new 2026-11-21). Start a Sync, press **Cancel sync**, then
       open a file's History: the list of versions loads (it used to fail with "Sync cancelled" until the next
       sync).

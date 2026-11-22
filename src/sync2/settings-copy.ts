@@ -24,6 +24,8 @@
 import { normalizePath, type Vault } from "obsidian";
 import { atomicWriteFile } from "./atomic-write";
 import type { GitHubSyncSettings } from "../settings/settings";
+import type { RemoteIdentity } from "./hot-metadata";
+import { fieldsMatchRecord } from "./engine-connection";
 
 export function settingsCopyPath(configDir: string, selfPluginId: string): string {
   return normalizePath(`${configDir}/plugins/${selfPluginId}/.runtime/data.json`);
@@ -71,6 +73,28 @@ export async function writeSettingsCopyIfChanged(
   const bytes = new TextEncoder().encode(source);
   await atomicWriteFile(vault, copyPath, bytes.buffer as ArrayBuffer);
   return true;
+}
+
+// After a drain that ended ok: copy data.json — only for the connection that
+// just WORKED. Not while the connection fields are being edited, not when
+// nothing is recorded, and only when owner / repository / branch name the
+// recorded repository — checked in memory AND on the very bytes copied
+// (the Settings tab changes memory before it saves). One function for the
+// plugin (main.ts) and the integration fixture. true when it wrote.
+export async function copySettingsIfWorking(
+  vault: Vault,
+  selfPluginId: string,
+  opts: {
+    settings: Partial<GitHubSyncSettings>;
+    recorded: RemoteIdentity | null;
+    editing: boolean;
+  },
+): Promise<boolean> {
+  if (opts.editing) return false;
+  if (!fieldsMatchRecord(opts.settings, opts.recorded)) return false;
+  return writeSettingsCopyIfChanged(vault, selfPluginId, (onDisk) =>
+    fieldsMatchRecord(onDisk, opts.recorded),
+  );
 }
 
 export async function readSettingsCopy(

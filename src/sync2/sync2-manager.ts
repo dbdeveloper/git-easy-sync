@@ -56,6 +56,8 @@ import DrainJournal from "./drain-journal";
 import ConflictStoreV2 from "./conflict-store-v2";
 import SiblingTx from "./sibling-tx";
 import HotMetadataStore from "./hot-metadata";
+import { mayRecordFirst } from "./engine-connection";
+import type { GitHubSyncSettings } from "../settings/settings";
 import FileBaselinesStore from "./file-baselines";
 import { freeNameFor, needsSanitization, sanitizeFilename } from "./cross-platform";
 import { newBatchId } from "./timestamp-id";
@@ -199,6 +201,11 @@ export interface Sync2ManagerDeps {
   // it syncs with — never otherwise. `retry: false` for a Commit (one
   // attempt), true for a Sync. Absent (unit tests) = not asked.
   repoExists?(opts: { retry: boolean }): Promise<boolean>;
+  // The copy of the last working connection's settings (.runtime/data.json,
+  // settings-copy.ts). Asked only when nothing is recorded but sync state
+  // is on disk — the record was lost — to decide whether the fields may be
+  // recorded (engine-connection.ts mayRecordFirst). Absent = no copy.
+  lastWorkingSettings?(): Promise<Partial<GitHubSyncSettings> | null>;
   // `fullScan`: false for a single-file commit — quick by nature, so
   // the notice layer opens nothing for it.
   onCommitStarted?(fullScan: boolean): void;
@@ -466,6 +473,25 @@ export class Sync2Manager {
       });
       throw new RepositoryMismatchError(
         `${recorded.owner}/${recorded.repo} (${recorded.branch})`,
+        `${current.owner}/${current.repo} (${current.branch})`,
+      );
+    }
+    // Nothing recorded — but maybe the RECORD was lost while the sync state
+    // stayed (owner, 2026-11-22, chapter 6). Then the copy of the last
+    // working connection decides, before GitHub is asked; a refusal changes
+    // nothing and is the "Repository settings changed" window's question.
+    const first = mayRecordFirst(
+      await this.hasRepoState(),
+      { githubOwner: current.owner, githubRepo: current.repo, githubBranch: current.branch },
+      (await this.deps.lastWorkingSettings?.()) ?? null,
+    );
+    if (!first.allow) {
+      this.deps.logger.error("Sync2: sync state on disk but no repository recorded — the fields are not adopted", {
+        lastWorking: first.copy,
+        given: current,
+      });
+      throw new RepositoryMismatchError(
+        first.copy === null ? "an unknown repository" : `${first.copy.owner}/${first.copy.repo} (${first.copy.branch})`,
         `${current.owner}/${current.repo} (${current.branch})`,
       );
     }
@@ -1825,6 +1851,15 @@ export class Sync2Manager {
       );
       this.deps.onZeroByteRestored?.(c.path);
     }
+  }
+
+  // Sync state of SOME repository on disk: baselines, a drain journal, or a
+  // queued batch (each built against a repository). Asked only on a first
+  // observation (nothing recorded), so the full bucket read is rare.
+  async hasRepoState(): Promise<boolean> {
+    if ((await this.deps.baselines.allPaths()).length > 0) return true;
+    if ((await this.deps.journal.load()) !== null) return true;
+    return (await this.listQueueIds()).length > 0;
   }
 
   private async listQueueIds(): Promise<string[]> {

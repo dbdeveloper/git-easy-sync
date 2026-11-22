@@ -87,6 +87,8 @@ describe("the periodic sync skips big files silently", () => {
     p.logger = { warn: () => {}, info: () => {}, error: () => {} };
     p.settings = { syncStartsWithCommit: true };
     p.isConfigured = () => true;
+    // The repository window is its own suite (main-connection-window.test.ts).
+    p.connectionGate = async () => true;
     p.gateOnTokenExpired = () => false;
     p.confirmPendingConflictsBeforeSync = async () => true;
     p.learnGitIdentityOnce = async () => {};

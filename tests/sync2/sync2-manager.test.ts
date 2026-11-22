@@ -1304,35 +1304,94 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(Date.now() - t0).toBeLessThan(2000);
   });
 
-  it("🔑 the FIRST observation records the identity and wipes NOTHING", async () => {
-    // ⚠️ The branch that makes this safe to ship. Every install that
-    // upgrades from a build without `remoteIdentity` arrives here with
-    // `recorded === null`, and treating that as a mismatch would wipe
-    // the baselines of EVERY existing user once — a full re-adoption
-    // for nothing.
-    //
-    // Added after a probe: deleting the `recorded === null` branch left
-    // all 28 tests green, so the condition was implemented and
-    // unchecked — the same shape as the defect this whole guard exists
-    // to fix.
-    await baselinesRef.setMany([
-      { path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 },
-      { path: "b.md", baselineSha: "sha-b", mtime: 0, size: 1 },
-    ]);
-    expect(hotMetaRef.getRemoteIdentity()).toBeNull(); // the upgrade state
-    (deps as never as { remoteIdentity: () => unknown }).remoteIdentity =
-      () => ({ owner: "me", repo: "repo-A", branch: "main" });
+  // Owner, 2026-11-22 (chapter 6): nothing recorded but the vault holds sync
+  // state — the record was LOST (both hot slots damaged or removed). The
+  // copy of the last working connection (.runtime/data.json) decides; the
+  // old "an upgrade from a build without remoteIdentity records silently"
+  // is gone (owner: no legacy builds). Taking the fields blindly ran the old
+  // repository's state against whatever they named (probed 2026-11-22: a
+  // branch B recorded over branch A's baselines).
+  describe("🔑 the first observation with sync state already on disk", () => {
+    type Deps = {
+      remoteIdentity: () => unknown;
+      repoExists?: () => Promise<boolean>;
+      lastWorkingSettings?: () => Promise<unknown>;
+    };
+    let asked: number;
+    let drained: boolean;
+    const seed = async (what: "baselines" | "journal" | "queue") => {
+      if (what === "baselines") {
+        await baselinesRef.setMany([
+          { path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 },
+          { path: "b.md", baselineSha: "sha-b", mtime: 0, size: 1 },
+        ]);
+      } else if (what === "journal") {
+        await (deps as unknown as { journal: DrainJournal }).journal.persist(emptyDrainState());
+      } else {
+        findChangesResult = [modified("q.md")];
+        put("q.md", "q");
+        (deps as never as Deps).remoteIdentity = () => ({ owner: "me", repo: "repo-A", branch: "main" });
+        (deps as never as Deps).repoExists = async () => true;
+        await manager.commitOnly(); // a batch built for repo A …
+        await hotMetaRef.update({ remoteIdentity: null }); // … then the record is lost
+        findChangesResult = [];
+      }
+      expect(hotMetaRef.getRemoteIdentity()).toBeNull();
+      asked = 0;
+      drained = false;
+      const d = deps as never as Deps;
+      d.repoExists = async () => {
+        asked += 1;
+        return true;
+      };
+      deps.drainFn = async () => {
+        drained = true;
+        return okResult();
+      };
+      manager = new Sync2Manager(deps);
+    };
+    const fields = (branch: string) => {
+      (deps as never as Deps).remoteIdentity = () => ({ owner: "me", repo: "repo-A", branch });
+    };
+    const copyNaming = (branch: string | null) => {
+      (deps as never as Deps).lastWorkingSettings = async () =>
+        branch === null ? null : { githubOwner: "me", githubRepo: "repo-A", githubBranch: branch, githubToken: "t" };
+    };
 
-    await manager.syncAll();
+    it("the copy names the same repository → recorded, nothing wiped, the sync goes on", async () => {
+      await seed("baselines");
+      fields("main");
+      copyNaming("main");
+      await manager.syncAll();
+      expect((await baselinesRef.allPaths()).sort()).toEqual(["a.md", "b.md"]);
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-A", branch: "main" });
+      expect(drained).toBe(true);
+    });
 
-    expect(
-      (await baselinesRef.allPaths()).sort(),
-      "an upgrade must not cost the user their baselines",
-    ).toEqual(["a.md", "b.md"]);
-    expect(hotMetaRef.getRemoteIdentity()).toEqual({
-      owner: "me",
-      repo: "repo-A",
-      branch: "main",
+    it.each([
+      ["no copy", null, "baselines"],
+      ["a copy naming another branch", "dev", "baselines"],
+      ["no copy, only a journal left", null, "journal"],
+      ["no copy, only a queued batch left", null, "queue"],
+    ] as const)("%s → refused before GitHub is asked; nothing recorded, nothing touched", async (_l, copyBranch, what) => {
+      await seed(what);
+      fields("main");
+      copyNaming(copyBranch);
+      const err = await manager.syncAll().catch((e) => e);
+      expect(err).toBeInstanceOf(RepositoryMismatchError);
+      expect(asked).toBe(0);
+      expect(drained).toBe(false);
+      expect(hotMetaRef.getRemoteIdentity()).toBeNull();
+      if (what === "baselines") expect((await baselinesRef.allPaths()).sort()).toEqual(["a.md", "b.md"]);
+    });
+
+    it("no state at all (a fresh install, after a Reset) → recorded as before", async () => {
+      fields("main");
+      copyNaming(null);
+      (deps as never as Deps).repoExists = async () => true;
+      manager = new Sync2Manager(deps);
+      await manager.syncAll();
+      expect(hotMetaRef.getRemoteIdentity()).toEqual({ owner: "me", repo: "repo-A", branch: "main" });
     });
   });
 

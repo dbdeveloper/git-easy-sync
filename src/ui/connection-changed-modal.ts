@@ -15,6 +15,11 @@
 // - X, Esc, the phone's back → "dismiss": this Commit / Sync is cancelled
 //   and nothing changes.
 //
+// No repository to name (owner, 2026-11-22): sync state on disk, nothing
+// recorded and no copy of the last working connection — the plugin's own
+// records were damaged. Only [Reset and continue] is offered: there is
+// nothing to put back.
+//
 // The plain-word texts are the owner's (2026-11-21); no engine terms.
 
 import { App, Modal } from "obsidian";
@@ -27,11 +32,19 @@ export interface ConnectionChangedTexts {
   recordedBranch: string;
 }
 
-export function connectionChangedMessage(t: ConnectionChangedTexts): string[] {
+export function connectionChangedMessage(t: ConnectionChangedTexts | null): string[] {
+  const editors = "Open conflict editors and History tabs close; edits not yet applied in them are lost.";
+  if (t === null) {
+    return [
+      "This vault keeps sync records, but they no longer say which repository they belong to — the plugin's own records were damaged or removed.",
+      "To sync with the repository in Settings, the plugin starts over: everything it keeps is cleared — commits not yet sent, the Deleted bin, conflict records — and the whole vault is checked again. Your files stay as they are.",
+      editors,
+    ];
+  }
   return [
     `Owner, repository or branch in Settings no longer match the repository this vault syncs with (${t.recordedRepo}, branch ${t.recordedBranch}).`,
     "Switching starts over: everything the plugin keeps about the old repository is cleared — commits not yet sent, the Deleted bin, conflict records — and the whole vault is checked again. Your files stay as they are.",
-    "Open conflict editors and History tabs close; edits not yet applied in them are lost.",
+    editors,
   ];
 }
 
@@ -41,7 +54,7 @@ export class ConnectionChangedModal extends Modal {
 
   constructor(
     app: App,
-    private readonly texts: ConnectionChangedTexts,
+    private readonly texts: ConnectionChangedTexts | null,
     private readonly onReset: () => Promise<string | null>,
   ) {
     super(app);
@@ -68,6 +81,7 @@ export class ConnectionChangedModal extends Modal {
       reason.hide();
       const row = this.contentEl.createDiv({ cls: "modal-button-container" });
       const restore = row.createEl("button", { text: "Put back the old settings" });
+      if (this.texts === null) restore.hide();
       const reset = row.createEl("button", { text: "Reset and continue", cls: "mod-warning" });
       restore.addEventListener("click", () => {
         if (this.busy) return;

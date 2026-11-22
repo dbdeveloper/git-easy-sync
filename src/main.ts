@@ -67,9 +67,9 @@ import Logger from "./logger";
 import { describeError, calculateGitBlobSHA } from "./utils";
 import GithubClient from "./github/client";
 import GI, { whitelistedGitignoreDirs } from "./gi";
-import HotMetadataStore from "./sync2/hot-metadata";
-import { engineConnection, engineIdentity, fieldsMatchRecord } from "./sync2/engine-connection";
-import { readSettingsCopy, writeSettingsCopyIfChanged } from "./sync2/settings-copy";
+import HotMetadataStore, { type RemoteIdentity } from "./sync2/hot-metadata";
+import { engineConnection, engineIdentity, fieldsMatchRecord, mayRecordFirst } from "./sync2/engine-connection";
+import { copySettingsIfWorking, readSettingsCopy } from "./sync2/settings-copy";
 import { ConnectionChangedModal } from "./ui/connection-changed-modal";
 import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
 import FileBaselinesStore from "./sync2/file-baselines";
@@ -1970,6 +1970,9 @@ export default class GitHubSyncPlugin extends Plugin {
       // and records them (variant "в").
       remoteIdentity: () => engineIdentity(engineSettings),
       afterSuccessfulDrain: () => this.copySettingsAfterSuccessfulSync(),
+      // Nothing recorded but sync state on disk: the copy decides whether
+      // the fields may be recorded (engine-connection.ts mayRecordFirst).
+      lastWorkingSettings: () => readSettingsCopy(this.app.vault, manifest.id),
       // Variant "в" (owner, 2026-11-17): the device records or changes
       // which repository it syncs with only after GitHub confirmed it.
       repoExists: (opts: { retry: boolean }) =>
@@ -3317,14 +3320,12 @@ export default class GitHubSyncPlugin extends Plugin {
   // still ends ok against the OLD repository, and copying then would store
   // values GitHub never confirmed.
   async copySettingsAfterSuccessfulSync(): Promise<void> {
-    if (this.connectionSettingsBeingEdited) return;
-    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
-    if (!fieldsMatchRecord(this.settings, recorded)) return;
-    // The bytes copied are the bytes checked: data.json as read from disk.
     if (
-      await writeSettingsCopyIfChanged(this.app.vault, manifest.id, (onDisk) =>
-        fieldsMatchRecord(onDisk, recorded),
-      )
+      await copySettingsIfWorking(this.app.vault, manifest.id, {
+        settings: this.settings,
+        recorded: this.hotMeta?.getRemoteIdentity() ?? null,
+        editing: this.connectionSettingsBeingEdited,
+      })
     ) {
       this.logger.info("Settings copy updated (the last working connection)");
     }
@@ -3351,34 +3352,52 @@ export default class GitHubSyncPlugin extends Plugin {
     return recorded !== null && !fieldsMatchRecord(this.settings, recorded);
   }
 
-  // The copy of data.json, only when it belongs to the RECORDED connection.
-  private async validSettingsCopy(): Promise<Partial<GitHubSyncSettings> | null> {
-    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
-    const copy = await readSettingsCopy(this.app.vault, manifest.id);
-    return copy !== null && fieldsMatchRecord(copy, recorded) ? copy : null;
-  }
-
+  // What the window asks about, or null when there is nothing to ask.
+  // The reference is the record. With nothing recorded it is normally the
+  // first sync of a device or the first after a Reset — nothing to ask; but
+  // with sync state on disk the record was LOST (owner, 2026-11-22), and the
+  // copy of the last working connection is the reference: the same decision
+  // the engine makes (mayRecordFirst), so the window asks before the engine
+  // refuses. `known`: the repository to name and put back (null: none —
+  // only a Reset is offered). `copy`: the copy to put back from.
   // An EMPTIED owner or repository opens the window only when there is a
   // copy to restore from (owner, 2026-11-21); without one it is plain
   // "not configured".
-  private async connectionWindowNeeded(): Promise<boolean> {
-    if (!this.connectionChangedFromRecord()) return false;
+  private async connectionQuestion(): Promise<{
+    known: RemoteIdentity | null;
+    copy: Partial<GitHubSyncSettings> | null;
+  } | null> {
+    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
+    let known: RemoteIdentity | null;
+    let copy: Partial<GitHubSyncSettings> | null;
+    if (recorded !== null) {
+      if (fieldsMatchRecord(this.settings, recorded)) return null;
+      known = recorded;
+      const onDisk = await readSettingsCopy(this.app.vault, manifest.id);
+      // Only a copy of the RECORDED connection is put back.
+      copy = onDisk !== null && fieldsMatchRecord(onDisk, recorded) ? onDisk : null;
+    } else {
+      copy = await readSettingsCopy(this.app.vault, manifest.id);
+      const first = mayRecordFirst(await this.sync2Manager.hasRepoState(), this.settings, copy);
+      if (first.allow) return null;
+      known = first.copy;
+    }
     const emptied =
       (this.settings.githubOwner ?? "").trim() === "" ||
       (this.settings.githubRepo ?? "").trim() === "";
-    if (emptied && (await this.validSettingsCopy()) === null) return false;
-    return true;
+    if (emptied && copy === null) return null;
+    return { known, copy };
   }
 
   // true: go on. false: this Commit / Sync does not run. One window at a
   // time; the timer does not open it while the fields are being edited.
   private async connectionGate(origin: "user" | "auto"): Promise<boolean> {
     if (this.connectionWindowOpen) return false;
-    if (!(await this.connectionWindowNeeded())) return true;
+    const question = await this.connectionQuestion();
+    if (question === null) return true;
     if (origin === "auto" && this.connectionSettingsBeingEdited) return false;
     if (this.connectionWindowOpen) return false; // another entry got there first
-    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
-    if (recorded === null) return true;
+    const known = question.known;
     this.connectionWindowOpen = true;
     try {
       // ⚠️ An automatic run opens this window too (owner, 2026-11-21) — the
@@ -3386,13 +3405,13 @@ export default class GitHubSyncPlugin extends Plugin {
       // person must choose, and closing it changes nothing.
       const modal = new ConnectionChangedModal(
         this.app,
-        { recordedRepo: `${recorded.owner}/${recorded.repo}`, recordedBranch: recorded.branch },
+        known === null ? null : { recordedRepo: `${known.owner}/${known.repo}`, recordedBranch: known.branch },
         () => this.resetForNewConnection(),
       );
       this.connectionModal = modal;
       const choice = await modal.ask();
-      if (choice === "restore") {
-        await this.restoreConnectionFields();
+      if (choice === "restore" && known !== null) {
+        await this.restoreConnectionFields(known, question.copy);
         return true;
       }
       if (choice === "reset") return true;
@@ -3448,17 +3467,18 @@ export default class GitHubSyncPlugin extends Plugin {
     return null;
   }
 
-  // [Put back the old settings]: owner / repository / branch — and the
-  // token — from the copy of the last working connection; without a copy,
-  // the three from the record and the token as it is. In place (the client
+  // [Put back the old settings]: owner / repository / branch of the
+  // repository the window named (the record; with the record lost, the
+  // copy) — and the token from the copy of the last working connection;
+  // without a copy, the token as it is. In place (the client
   // holds this object), saved, and the Settings page redrawn if it is open.
-  private async restoreConnectionFields(): Promise<void> {
-    const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
-    if (recorded === null) return;
-    const copy = await this.validSettingsCopy();
-    this.settings.githubOwner = copy?.githubOwner ?? recorded.owner;
-    this.settings.githubRepo = copy?.githubRepo ?? recorded.repo;
-    this.settings.githubBranch = copy?.githubBranch || recorded.branch;
+  private async restoreConnectionFields(
+    known: RemoteIdentity,
+    copy: Partial<GitHubSyncSettings> | null,
+  ): Promise<void> {
+    this.settings.githubOwner = known.owner;
+    this.settings.githubRepo = known.repo;
+    this.settings.githubBranch = known.branch;
     if (copy && typeof copy.githubToken === "string") this.settings.githubToken = copy.githubToken;
     await this.saveSettings();
     this.logger.info("Repository settings changed: the old settings were put back");

@@ -950,7 +950,10 @@ Sync or drain run at a time; a second request is answered "busy". Before
 checks which repository it works with. While one is recorded, that is the one — the
 Settings fields are not read (chapter 1, §1.5.1: no change on the fly). With none
 recorded (the first sync of a device, or the first after a Reset) it takes the fields,
-but records them only after GitHub has confirmed that the repository exists. Until
+but records them only after GitHub has confirmed that the repository exists — and, when
+sync state is already on disk (the record was lost), only if the copy of the last
+working connection names the same repository; otherwise it refuses before asking GitHub
+(chapter 1, §1.5.1). Until
 then nothing is recorded: without a network the Sync ends as a network failure (a
 Commit says "Commit waits for GitHub: initial commit"), and a repository GitHub does
 not know ends as "unknown repo" with a red sync icon. The same check runs at the start

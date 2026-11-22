@@ -10,7 +10,7 @@
 import { describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
-import { engineConnection, engineIdentity, fieldsMatchRecord } from "../../src/sync2/engine-connection";
+import { engineConnection, engineIdentity, fieldsMatchRecord, mayRecordFirst } from "../../src/sync2/engine-connection";
 import { DEFAULT_SETTINGS, type GitHubSyncSettings } from "../../src/settings/settings";
 import type { RemoteIdentity } from "../../src/sync2/hot-metadata";
 
@@ -102,5 +102,30 @@ describe("🔑 engineIdentity — an empty branch is main", () => {
   it("nothing recorded, the Branch field emptied → main", () => {
     const view = engineConnection({ ...DEFAULT_SETTINGS, githubOwner: "me", githubRepo: "vault", githubBranch: "" }, () => null);
     expect(engineIdentity(view).branch).toBe("main");
+  });
+});
+
+// Owner, 2026-11-22 (chapter 6): nothing recorded but the vault holds sync
+// state (baselines, a journal, a queue) — the record was lost (both hot
+// slots damaged or removed). Taking the Settings fields then would run the
+// old repository's state against whatever the fields name now: the
+// foreign-baselines class (repo-substitution-data-loss.test.ts). The copy of
+// the last working connection (.runtime/data.json) decides.
+describe("🔑 mayRecordFirst — may a first observation record these fields?", () => {
+  const f = { githubOwner: "me", githubRepo: "vault", githubBranch: "main" };
+  it("no state → yes (a fresh install, after a Reset)", () => {
+    expect(mayRecordFirst(false, f, null)).toEqual({ allow: true });
+  });
+  it("state, the copy names the same repository → yes (the record was lost, nothing changed)", () => {
+    expect(mayRecordFirst(true, f, { ...f, githubToken: "old" })).toEqual({ allow: true });
+  });
+  it("state, no copy → no, and nothing to name", () => {
+    expect(mayRecordFirst(true, f, null)).toEqual({ allow: false, copy: null });
+  });
+  it("state, the copy names another branch → no, and the copy's repository is named", () => {
+    expect(mayRecordFirst(true, f, { ...f, githubBranch: "dev" })).toEqual({
+      allow: false,
+      copy: { owner: "me", repo: "vault", branch: "dev" },
+    });
   });
 });

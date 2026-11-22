@@ -122,7 +122,10 @@ interface GateHandle {
   confirmPendingConflictsBeforeSync(origin?: "user" | "auto"): Promise<boolean>;
 }
 function bareInstance(): GateHandle {
-  return Object.create(GitHubSyncPlugin.prototype) as unknown as GateHandle;
+  const p = Object.create(GitHubSyncPlugin.prototype) as unknown as GateHandle;
+  // The repository window is its own suite (main-connection-window.test.ts).
+  (p as unknown as { connectionGate: () => Promise<boolean> }).connectionGate = async () => true;
+  return p;
 }
 
 const CONFIG_DIR = ".obsidian";

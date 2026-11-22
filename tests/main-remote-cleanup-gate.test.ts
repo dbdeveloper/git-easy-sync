@@ -19,6 +19,8 @@ function makePlugin(last: { cancelled: boolean; failed: boolean }, startsWithCom
   const p = Object.create(GitHubSyncPlugin.prototype) as any;
   p.settings = { syncStartsWithCommit: startsWithCommit };
   p.isConfigured = () => true;
+  // The repository window is its own suite (main-connection-window.test.ts).
+  p.connectionGate = async () => true;
   p.gateOnTokenExpired = () => false;
   p.confirmPendingConflictsBeforeSync = async () => true;
   p.learnGitIdentityOnce = async () => {};

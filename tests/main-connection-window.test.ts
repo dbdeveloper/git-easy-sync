@@ -76,6 +76,7 @@ describe("🔑 the \"repository settings changed\" window", () => {
   let saved: any[];
   let resets: number;
   let allowed: string[];
+  let repoState: boolean;
 
   beforeEach(() => {
     Object.assign(ui, { opened: 0, texts: [], steps: [], reasons: [], branchAnswer: false, branchAsked: 0, probeKind: "ok", probeArgs: [] });
@@ -84,6 +85,7 @@ describe("🔑 the \"repository settings changed\" window", () => {
     saved = [];
     resets = 0;
     allowed = [];
+    repoState = false;
     p = Object.create(GitHubSyncPlugin.prototype);
     p.app = { vault: new Vault(root) };
     p.logger = { info() {}, warn() {}, error() {} };
@@ -95,7 +97,10 @@ describe("🔑 the \"repository settings changed\" window", () => {
       resets += 1;
       return "done";
     };
-    p.sync2Manager = { allowBranchCreation: (b: string) => allowed.push(b) };
+    p.sync2Manager = {
+      allowBranchCreation: (b: string) => allowed.push(b),
+      hasRepoState: async () => repoState,
+    };
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -103,7 +108,7 @@ describe("🔑 the \"repository settings changed\" window", () => {
     fs.writeFileSync(path.join(root, settingsCopyPath(".obsidian", manifest.id)), JSON.stringify(o));
   const gate = (origin: "user" | "auto" = "user") => p.connectionGate(origin);
 
-  it("nothing recorded (first sync, after a Reset) → no window, go on", async () => {
+  it("nothing recorded and no sync state (first sync, after a Reset) → no window, go on", async () => {
     p.hotMeta = { getRemoteIdentity: () => null };
     expect(await gate()).toBe(true);
     expect(ui.opened).toBe(0);
@@ -209,6 +214,61 @@ describe("🔑 the \"repository settings changed\" window", () => {
     expect(p.settings.githubRepo).toBe("vault");
   });
 
+  // Owner, 2026-11-22 (chapter 6): nothing recorded but sync state on disk
+  // — the record was lost. The copy of the last working connection is the
+  // reference then (the engine refuses the same case: mayRecordFirst).
+  describe("nothing recorded, sync state on disk (the record was lost)", () => {
+    beforeEach(() => {
+      p.hotMeta = { getRemoteIdentity: () => null };
+      repoState = true;
+      p.settings.githubRepo = "vault";
+    });
+
+    it("the copy names the same repository → no window, go on", async () => {
+      writeCopy({ githubOwner: "me", githubRepo: "vault", githubBranch: "main", githubToken: "old-token" });
+      expect(await gate()).toBe(true);
+      expect(ui.opened).toBe(0);
+    });
+
+    it("the copy names another branch → the window names the copy's repository; [Put back] → its four fields, go on", async () => {
+      writeCopy({ githubOwner: "me", githubRepo: "vault", githubBranch: "dev", githubToken: "old-token" });
+      ui.steps = ["restore"];
+      expect(await gate()).toBe(true);
+      expect(ui.texts).toEqual([{ recordedRepo: "me/vault", recordedBranch: "dev" }]);
+      expect(p.settings).toMatchObject({ githubOwner: "me", githubRepo: "vault", githubBranch: "dev", githubToken: "old-token" });
+      expect(saved.length).toBe(1);
+    });
+
+    it("no copy → the window without a repository to name (nothing to put back); X → cancelled, nothing changes", async () => {
+      ui.steps = ["dismiss"];
+      expect(await gate()).toBe(false);
+      expect(ui.texts).toEqual([null]);
+      expect(saved).toEqual([]);
+      expect(resets).toBe(0);
+    });
+
+    it("no copy, [Reset] → GitHub is asked about the repository in Settings, then the reset, go on", async () => {
+      ui.steps = ["reset"];
+      expect(await gate()).toBe(true);
+      expect(ui.probeArgs).toEqual([expect.objectContaining({ owner: "me", repo: "vault", branch: "main" })]);
+      expect(resets).toBe(1);
+    });
+
+    it("no copy, an emptied repository field → no window (plain \"not configured\")", async () => {
+      p.settings.githubRepo = "";
+      expect(await gate()).toBe(true);
+      expect(ui.opened).toBe(0);
+    });
+
+    it("the record is there again → the record decides, sync state is not asked", async () => {
+      p.hotMeta = { getRemoteIdentity: () => RECORDED };
+      p.sync2Manager.hasRepoState = async () => {
+        throw new Error("asked");
+      };
+      expect(await gate()).toBe(true);
+    });
+  });
+
   it("the timer while the fields are being edited → no window, the run is skipped", async () => {
     p.connectionSettingsBeingEdited = true;
     expect(await gate("auto")).toBe(false);
@@ -284,6 +344,9 @@ describe("🔑 every Commit and Sync asks the window first", () => {
 describe("🔑 the automatic runs and the Settings page reach the window", () => {
   const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
   const tab = fs.readFileSync(path.join(__dirname, "../src/settings/tab.ts"), "utf8");
+  it("the engine asks the copy of the last working connection", () => {
+    expect(main).toMatch(/lastWorkingSettings: \(\) => readSettingsCopy\(this\.app\.vault, manifest\.id\),/);
+  });
   it("the scheduler's isConfigured", () => {
     expect(main).toMatch(/isConfigured: \(\) => this\.isConfigured\(\) \|\| this\.connectionChangedFromRecord\(\),/);
   });
