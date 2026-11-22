@@ -3377,6 +3377,10 @@ export default class GitHubSyncPlugin extends Plugin {
       // Only a copy of the RECORDED connection is put back.
       copy = onDisk !== null && fieldsMatchRecord(onDisk, recorded) ? onDisk : null;
     } else {
+      // No engine (onload failed before it was built — the Settings tab is
+      // registered earlier, so a ribbon toggled on there can still be
+      // clicked): nothing to ask; the run fails on its own, as before.
+      if (!this.sync2Manager) return null;
       copy = await readSettingsCopy(this.app.vault, manifest.id);
       const first = mayRecordFirst(await this.sync2Manager.hasRepoState(), this.settings, copy);
       if (first.allow) return null;

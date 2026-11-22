@@ -254,6 +254,21 @@ describe("🔑 the \"repository settings changed\" window", () => {
       expect(resets).toBe(1);
     });
 
+    // The UI cannot offer [Put back] here (the button is hidden — pinned
+    // below); if a choice "restore" came anyway, nothing is put back.
+    it("no copy, a \"restore\" anyway → nothing put back, this run is cancelled", async () => {
+      ui.steps = ["restore"];
+      expect(await gate()).toBe(false);
+      expect(saved).toEqual([]);
+      expect(p.settings).toMatchObject({ githubRepo: "vault", githubToken: "new-token" });
+    });
+
+    it("no engine (onload failed before it was built) → no window, the run goes on and fails on its own", async () => {
+      p.sync2Manager = undefined;
+      expect(await gate()).toBe(true);
+      expect(ui.opened).toBe(0);
+    });
+
     it("no copy, an emptied repository field → no window (plain \"not configured\")", async () => {
       p.settings.githubRepo = "";
       expect(await gate()).toBe(true);
@@ -361,6 +376,10 @@ describe("🔑 the automatic runs and the Settings page reach the window", () =>
   it("X is held back while [Reset and continue] works (\"X changes nothing\")", () => {
     const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
     expect(modal).toMatch(/close\(\): void \{\s*if \(this\.busy\) return;\s*super\.close\(\);/);
+  });
+  it("no repository to name → [Put back the old settings] is hidden, only [Reset and continue]", () => {
+    const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
+    expect(modal).toMatch(/const restore = row\.createEl\("button", \{ text: "Put back the old settings" \}\);\s*if \(this\.texts === null\) restore\.hide\(\);/);
   });
   it("Settings opened with the fields already changed raises the edit latch", () => {
     expect(tab).toMatch(/display\(\): void \{[\s\S]{0,400}if \(this\.plugin\.connectionChangedFromRecord\(\)\) this\.plugin\.noteConnectionSettingEdited\(\);/);
