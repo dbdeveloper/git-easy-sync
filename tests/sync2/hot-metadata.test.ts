@@ -373,3 +373,64 @@ describe("HotMetadataStore", () => {
     expect(seqOf("b")).toBe(0);
   });
 });
+
+// Chapter 6 (2026-11-22): the store had no queue. A Commit recording the
+// identity on a device's first sync and a drain recording its anchor at a
+// batch end could overlap: update() merged its partial into `this.state`
+// BEFORE its first await, so the later write carried the earlier state and
+// one field was lost — the anchor (the next drain re-discovers) or the
+// identity (then "nothing recorded" — the engine takes the Settings fields).
+// Now every update — the merge included — and load run one at a time.
+describe("🔑 HotMetadataStore — one operation at a time", () => {
+  let dir: string;
+  let vault: Vault;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "hot-queue-"));
+    fs.mkdirSync(path.join(dir, ".obsidian"), { recursive: true });
+    vault = new Vault(dir);
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  const fresh = async () => {
+    const s = new HotMetadataStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    await s.load();
+    return s;
+  };
+
+  it("two overlapping updates of different fields → both kept, in memory and on disk", async () => {
+    const s = await fresh();
+    await Promise.all([
+      s.update({ remoteIdentity: { owner: "me", repo: "vault", branch: "main" } }),
+      s.update({ lastSyncCommitSha: "anchor-1" }),
+    ]);
+    expect(s.getRemoteIdentity()).toEqual({ owner: "me", repo: "vault", branch: "main" });
+    expect(s.getLastSyncCommitSha()).toBe("anchor-1");
+    const again = await fresh();
+    expect(again.getRemoteIdentity()).toEqual({ owner: "me", repo: "vault", branch: "main" });
+    expect(again.getLastSyncCommitSha()).toBe("anchor-1");
+  });
+
+  it("a failed write rejects only its own caller; the next update lands", async () => {
+    const s = await fresh();
+    const real = vault.adapter;
+    let failOnce = true;
+    const spy = vi.spyOn(vault, "adapter", "get").mockReturnValue({
+      ...real,
+      write: async (p: string, d: string) => {
+        if (failOnce) {
+          failOnce = false;
+          throw new Error("disk full");
+        }
+        return real.write(p, d);
+      },
+    } as never);
+    const r = await Promise.allSettled([
+      s.update({ lastSyncCommitSha: "lost" }),
+      s.update({ remoteIdentity: { owner: "me", repo: "vault", branch: "main" } }),
+    ]);
+    spy.mockRestore();
+    expect(r.map((x) => x.status)).toEqual(["rejected", "fulfilled"]);
+    const again = await fresh();
+    expect(again.getRemoteIdentity()).toEqual({ owner: "me", repo: "vault", branch: "main" });
+    expect(again.getLastSyncCommitSha()).toBeNull();
+  });
+});

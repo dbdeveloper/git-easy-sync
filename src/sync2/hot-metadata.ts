@@ -182,7 +182,25 @@ export default class HotMetadataStore {
   }
 
   // Recovery/startup read: the slot with the highest VALID seq wins.
-  async load(): Promise<void> {
+  // One operation at a time (chapter 6, 2026-11-22): a Commit recording the
+  // identity on a device's first sync and a drain recording its anchor could
+  // overlap, and update() merged its partial into `this.state` before its
+  // first await — the later write carried the earlier state and one field was
+  // lost. Every load and update — the merge included — runs on this chain; an
+  // error reaches its own caller only.
+  private chain: Promise<unknown> = Promise.resolve();
+
+  private queue<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  load(): Promise<void> {
+    return this.queue(() => this.loadNow());
+  }
+
+  private async loadNow(): Promise<void> {
     const a = await this.readSlot("a");
     const b = await this.readSlot("b");
     const best =
@@ -214,7 +232,11 @@ export default class HotMetadataStore {
   // on an exception there is nothing to roll back (§2.1 — the max-seq
   // slot is intact, recovery reads it, the caller sees the error), and
   // the next attempt re-reads the disk and picks the same target.
-  async update(partial: Partial<HotFields>): Promise<void> {
+  update(partial: Partial<HotFields>): Promise<void> {
+    return this.queue(() => this.updateNow(partial));
+  }
+
+  private async updateNow(partial: Partial<HotFields>): Promise<void> {
     const merged: HotFields = { ...this.state, ...partial };
 
     // Target + next seq from DISK, never from memory (§2.1).
