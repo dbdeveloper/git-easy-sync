@@ -156,6 +156,13 @@ describe.skipIf(!bootstrapEnabled())(
           },
         ]);
         await client.vault.adapter.remove("ghost.md");
+        // A baseline exists only after the device recorded the repository
+        // it synced with: record it too. A baseline with NOTHING recorded
+        // is a lost record, refused unless the copy of the last working
+        // connection names this repository (owner, 2026-11-22; I9).
+        await client.hotMeta.update({
+          remoteIdentity: { owner: env.owner, repo: env.repo, branch },
+        });
 
         await sync2AllAndAssertNoErrors(client);
 
