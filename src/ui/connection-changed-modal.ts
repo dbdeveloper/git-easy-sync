@@ -31,6 +31,7 @@ export function connectionChangedMessage(t: ConnectionChangedTexts): string[] {
   return [
     `Owner, repository or branch in Settings no longer match the repository this vault syncs with (${t.recordedRepo}, branch ${t.recordedBranch}).`,
     "Switching starts over: everything the plugin keeps about the old repository is cleared — commits not yet sent, the Deleted bin, conflict records — and the whole vault is checked again. Your files stay as they are.",
+    "Open conflict editors and History tabs close; edits not yet applied in them are lost.",
   ];
 }
 
