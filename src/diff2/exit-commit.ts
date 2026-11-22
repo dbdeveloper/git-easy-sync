@@ -441,7 +441,12 @@ export async function commitOrDiscardExit(
   resolved: ResolvedSides,
   recordCount: number,
   confirmEmptyDelete?: () => Promise<EmptyResolveChoice>,
+  // A Reset killed the editor (owner, 2026-11-22): checked right before the
+  // vault is written — up to there nothing is written; the write itself (a
+  // few milliseconds) is let finish. onWriteStart marks that window.
+  reset?: { isAborted(): boolean; onWriteStart(): void },
 ): Promise<ExitOutcome> {
+  if (reset?.isAborted()) return { kind: "cancelled" };
   if (recordCount === 0) {
     const dir = autosaveDir(conflictId);
     if (await vault.adapter.exists(dir)) {
@@ -458,6 +463,8 @@ export async function commitOrDiscardExit(
     if (choice === "cancel") return { kind: "cancelled" };
     confirmedDelete = choice === "delete"; // "keep" → false → "\n" stub
   }
+  if (reset?.isAborted()) return { kind: "cancelled" };
+  reset?.onWriteStart();
   const result = await commit7Step(vault, conflictId, meta, resolved, {
     confirmedDelete,
   });

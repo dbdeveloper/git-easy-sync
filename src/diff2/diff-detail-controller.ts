@@ -203,6 +203,13 @@ export class DiffDetailController {
   // is in flight is rejected — two concurrent commit7Step runs on the same dir would
   // leave undefined vault state (the race between steps 2–7).
   private committing = false;
+  // A Reset killed this editor (owner, 2026-11-22: "a tsunami" — it closes
+  // everything and asks nothing). The [←] in flight stops before it writes
+  // the vault, says nothing and navigates nowhere; a write already begun —
+  // a few milliseconds — is let finish, silently, and the Reset waits for it
+  // (isWritingVault).
+  private abortedForReset = false;
+  private writingVault = false;
 
   constructor(
     private readonly app: App,
@@ -213,6 +220,14 @@ export class DiffDetailController {
   // The [←] in flight (incl. its modals). The editor-tab cleaner in main.ts
   // leaves such a tab alone (field, 2026-10-18): the disk changes it sees are
   // this editor's own commit, not a resolution "outside the editor".
+  abortForReset(): void {
+    this.abortedForReset = true;
+  }
+
+  isWritingVault(): boolean {
+    return this.writingVault;
+  }
+
   isCommitting(): boolean {
     return this.committing;
   }
@@ -1065,7 +1080,12 @@ export class DiffDetailController {
           // case-4: confirm before deleting a had-content base the user emptied. Invoked
           // only on the ok-commit path (after the TOCTOU check).
           () => new EmptyDeleteModal(this.app, entry.basePath).prompt(),
+          { isAborted: () => this.abortedForReset, onWriteStart: () => (this.writingVault = true) },
         );
+        if (this.abortedForReset) {
+          this.activeSession = null;
+          return;
+        }
         if (outcome.kind === "cancelled") {
           // User declined the delete → stay in the editor with their (empty) edit.
           return;
@@ -1079,7 +1099,7 @@ export class DiffDetailController {
             resolved,
             outcome.toctou,
           );
-          if (!proceed) return;
+          if (!proceed || this.abortedForReset) return;
         } else if (outcome.kind === "committed") {
           const { basePath, baseDeleted } = outcome.result;
           copyRemoved = outcome.result.siblingRemoved;
@@ -1089,7 +1109,7 @@ export class DiffDetailController {
         // outcome.kind === "discarded": §4.1 silent wipe — no Notice, no write.
       } catch (err) {
         this.deps.logger?.error("diff2: failed to save the resolution", { base: entry.basePath, err: String(err) });
-        new Notice(`Failed to save ${entry.basePath}: ${String(err)}`);
+        if (!this.abortedForReset) new Notice(`Failed to save ${entry.basePath}: ${String(err)}`);
         // Commit failed — stay in detail view so the user doesn't lose work. commit7Step
         // is pair-atomic; recoverCommit at onload reconciles any partially-applied commit
         // on the next launch.
@@ -1100,9 +1120,11 @@ export class DiffDetailController {
       // dispose() (via render()/onClose) sees no session and skips the abandon-wipe (the
       // commit already removed the dir); dispose() destroys the owner's CM6 view.
       this.activeSession = null;
+      if (this.abortedForReset) return;
       this.host.onCommitExit(entry, { copyRemoved });
     } finally {
       this.committing = false;
+      this.writingVault = false;
     }
   }
 
@@ -1140,6 +1162,7 @@ export class DiffDetailController {
       lap("readHistoryJsonl", { jsonlKB: Math.round(jsonl.length / 1024) });
       const edits = assessHistoryV2(jsonl).edits;
       lap("assessHistoryV2", { edits });
+      if (this.abortedForReset) return;
       const resolved = owner.getResolved();
       lap("getResolved", {
         baseKB: Math.round(resolved.base.length / 1024),
@@ -1155,6 +1178,7 @@ export class DiffDetailController {
           base: entry.basePath,
         });
         this.activeSession = null;
+        if (this.abortedForReset) return;
         this.host.onCommitExit(entry);
         return;
       }
@@ -1163,6 +1187,7 @@ export class DiffDetailController {
       const curBytes = await this.deps.vault.adapter.readBinary(entry.siblingPath);
       const curSha = await calculateGitBlobSHA(curBytes);
       lap("neverClobberSha", { curKB: Math.round(curBytes.byteLength / 1024) });
+      if (this.abortedForReset) return;
       if (curSha !== session.meta.siblingShaAtStart) {
         new Notice(
           `"${entry.basePath}" changed since you opened this version — not ` +
@@ -1179,6 +1204,7 @@ export class DiffDetailController {
       // reopens fresh + cursor. So this call is a plain write.
       // Writes resolved.sibling → meta.siblingPath (= currentFile) — or DELETES the
       // file when this version is a deletion taken whole (commitHistoryResult).
+      this.writingVault = true;
       const done = await commitHistoryResult(
         this.deps.vault,
         session.conflictId,
@@ -1190,13 +1216,14 @@ export class DiffDetailController {
       );
       lap("commitHistoryResult", { totalMs: Math.round(performance.now() - tExit0), deleted: done.deleted });
       await this.deps.afterHistoryWrite?.(done.path);
-      new Notice(done.deleted ? `Deleted ${done.path}` : `Saved ${done.path}`);
+      if (!this.abortedForReset) new Notice(done.deleted ? `Deleted ${done.path}` : `Saved ${done.path}`);
     } catch (err) {
       this.deps.logger?.error("diff2 history: failed to save", { base: entry.basePath, err: String(err) });
-      new Notice(`Failed to save ${entry.basePath}: ${String(err)}`);
+      if (!this.abortedForReset) new Notice(`Failed to save ${entry.basePath}: ${String(err)}`);
       return; // stay in the editor so the user doesn't lose work
     }
     this.activeSession = null;
+    if (this.abortedForReset) return;
     // TODO(perf) — freeze 2 marker: the 2nd device freeze happened AFTER the editor closed,
     // when currentFile (now ~693 KB) got revealed in a tab and Obsidian rendered the markdown.
     // onCommitExit drives the host navigation (detach editor → reveal panel/file). Timestamp
@@ -1224,6 +1251,8 @@ export class DiffDetailController {
     // changed side's new bytes.
     if (toctou.baseChanged !== toctou.siblingChanged) {
       const changedSide = toctou.baseChanged ? "base" : "sibling";
+      if (this.abortedForReset) return false;
+      this.writingVault = true;
       const { writtenPath } = await commitUnchangedSide(
         this.deps.vault,
         session.conflictId,
@@ -1250,9 +1279,11 @@ export class DiffDetailController {
     // The modal can sit open for minutes — bail if the view moved on (dispose nulls
     // activeSession) before we touch disk.
     if (this.activeSession !== session) return false;
+    if (this.abortedForReset) return false;
 
     if (choice.choice === "cancel") return false; // stay in the editor
     if (choice.choice === "save") {
+      this.writingVault = true;
       const res = await commitToAlt(
         this.deps.vault,
         session.conflictId,
@@ -1263,7 +1294,7 @@ export class DiffDetailController {
         session.meta.eol ?? "lf", // bug-59 — session EOL restored on the alt write
       );
       const suffix = res.siblingPath ? ` (+ ${res.siblingPath})` : "";
-      new Notice(`Saved your resolution as ${res.basePath}${suffix}`);
+      if (!this.abortedForReset) new Notice(`Saved your resolution as ${res.basePath}${suffix}`);
       return true;
     }
     // discard

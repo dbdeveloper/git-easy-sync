@@ -637,6 +637,18 @@ export class DiffEditorView extends ItemView implements DiffDetailHost {
     return this.controller?.isCommitting() ?? false;
   }
 
+  // A Reset kills this editor (owner, 2026-11-22): its [←] in flight stops
+  // before writing the vault, silently. Called before the tab is detached.
+  abortForReset(): void {
+    this.controller?.abortForReset();
+  }
+
+  // The few milliseconds a [←] spends writing the vault: the one thing a
+  // Reset lets finish, and waits for.
+  isWritingVault(): boolean {
+    return this.controller?.isWritingVault() ?? false;
+  }
+
   // ── DiffDetailHost — the navigation seam ──────────────────────────────────
 
   // One pair per leaf, so this is effectively always true; the explicit compare is a

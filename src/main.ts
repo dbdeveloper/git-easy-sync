@@ -134,6 +134,7 @@ import { autoFocusFor, editingFor, highlightFor } from "./settings/diff-editor-d
 import { TrashWatcher } from "./diff2/trash-watcher";
 import { recoverAutosaveDirs } from "./diff2/onload-recovery";
 import { setAutosaveRoot, AUTOSAVE_ROOT, autosaveDir } from "./diff2/autosave-store";
+import { closeAllEditorWindows } from "./diff2/recovery-dialog";
 import {
   hasResetMarker,
   hasKeepSettingsResetMarker,
@@ -1342,24 +1343,39 @@ export default class GitHubSyncPlugin extends Plugin {
   // (reinitRuntimeStores); the conflict copies stay in the vault and are
   // found again as conflicts without a record.
   private closeDiffTabsForReset(): void {
+    // A tsunami (owner, 2026-11-22): every window an editor opened closes
+    // first — each closed one means "do nothing" — then every editor is
+    // killed (its [←] stops before writing, silently) and detached.
+    const windows = closeAllEditorWindows();
     const ws = this.app?.workspace;
     if (!ws) return;
+    let editors = 0;
     for (const leaf of ws.getLeavesOfType(DIFF2_EDITOR_VIEW_TYPE)) {
-      if ((leaf.view as { isCommitting?: () => boolean } | undefined)?.isCommitting?.()) continue;
+      (leaf.view as { abortForReset?: () => void } | undefined)?.abortForReset?.();
       leaf.detach();
+      editors++;
     }
-    for (const leaf of ws.getLeavesOfType(DIFF2_HISTORY_VIEW_TYPE)) leaf.detach();
+    let lists = 0;
+    for (const leaf of ws.getLeavesOfType(DIFF2_HISTORY_VIEW_TYPE)) {
+      leaf.detach();
+      lists++;
+    }
+    if (windows + editors + lists > 0) {
+      this.logger?.info("Reset: diff editors and History tabs closed", { windows, editors, lists });
+    }
   }
 
-  // Quiet enough to wipe .runtime/: no sync or commit (the manager's hold),
-  // and no diff editor in the middle of its own [←] — that save writes into
-  // its autosave folder to the end.
+  // Quiet enough to wipe .runtime/: every sync and commit stopped (the
+  // manager's hold cancels them), and no diff editor in the few milliseconds
+  // its [←] spends writing the vault — the one thing a Reset lets finish
+  // (owner, 2026-11-22). An editor waiting in a window is NOT waited for: it
+  // is killed at the moment of quiet (closeDiffTabsForReset).
   private idleForReset(): boolean {
     const managerIdle = this.sync2Manager?.isIdleForReset() ?? true;
-    const editorSaving = (this.app?.workspace?.getLeavesOfType(DIFF2_EDITOR_VIEW_TYPE) ?? []).some(
-      (leaf) => (leaf.view as { isCommitting?: () => boolean } | undefined)?.isCommitting?.() === true,
+    const editorWriting = (this.app?.workspace?.getLeavesOfType(DIFF2_EDITOR_VIEW_TYPE) ?? []).some(
+      (leaf) => (leaf.view as { isWritingVault?: () => boolean } | undefined)?.isWritingVault?.() === true,
     );
-    return managerIdle && !editorSaving;
+    return managerIdle && !editorWriting;
   }
 
   // Every store that caches runtime state re-reads the (now empty) disk —

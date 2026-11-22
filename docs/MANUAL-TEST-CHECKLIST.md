@@ -765,6 +765,10 @@ keeps a copy when History deletes a file; these items wait for the UI.
       - With a conflict editor (with unapplied edits) and a History tab open, **Reset and continue**: both close
         without a question; the Diff Panel stays and lists the conflict again (as a copy without a record). The same
         with the full **Reset** in Settings.
+      - In a conflict editor, empty the file on both sides and press **[←]**: the "delete the emptied file?"
+        question appears — leave it open. Let the timer (or a Sync) bring up **Repository settings changed** and
+        press **Reset and continue**: the question disappears, the editor closes, the file is NOT deleted, no
+        "Saved"/"Failed to save" pop-up.
 - [ ] 🖥️📱 **The copy of the last working settings** (new 2026-11-21 — the hook and its guard are unit-tested on
       stubs only). After a successful Sync, `<configDir>/plugins/git-easy-sync/.runtime/data.json` has the same
       content as the plugin's `data.json`. Start a long Sync, change **Branch** in Settings while it runs, close

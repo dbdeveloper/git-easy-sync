@@ -11,6 +11,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DiffPanelView } from "../src/diff2/diff-panel-view";
+import { trackEditorWindow } from "../src/diff2/recovery-dialog";
 import * as fs from "fs";
 import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
@@ -106,7 +107,7 @@ describe("resetKeepingSettings", () => {
 describe("🔑 every Reset closes the diff editors and the History lists", () => {
   let dir: string;
   let p: any;
-  let leaves: Record<string, Array<{ detached: boolean; beforeWipe: boolean; committing: boolean; detachedWhileCommitting: boolean; detach(): void; view: unknown }>>;
+  let leaves: Record<string, Array<{ detached: boolean; beforeWipe: boolean; committing: boolean; detachedWhileCommitting: boolean; aborted: boolean; detach(): void; view: unknown }>>;
   const runtimeExists = () => fs.existsSync(path.join(dir, ".obsidian/plugins/git-easy-sync/.runtime"));
   const leaf = (committing = false) => {
     const l = {
@@ -119,7 +120,9 @@ describe("🔑 every Reset closes the diff editors and the History lists", () =>
         l.beforeWipe = runtimeExists();
         if (l.committing) l.detachedWhileCommitting = true;
       },
-      view: { isCommitting: () => l.committing },
+      aborted: false,
+      // `committing` here = the [←]'s few milliseconds of writing the vault.
+      view: { isWritingVault: () => l.committing, abortForReset: () => void (l.aborted = true) },
     };
     return l;
   };
@@ -188,20 +191,37 @@ describe("🔑 every Reset closes the diff editors and the History lists", () =>
       expect(leaves["diff2-panel-view"][0].detached).toBe(false);
     });
 
-    it(`${which}: an editor in the middle of its [←] is let finish — the wipe waits, then it is closed`, async () => {
+    // Owner, 2026-11-22: "a tsunami". The ONE thing a Reset lets finish is a
+    // [←] already writing the vault (milliseconds): the wipe waits for it,
+    // then that editor is killed and closed too.
+    it(`${which}: an editor writing the vault is let finish — the wipe waits, then it is killed and closed`, async () => {
       const busy = leaf(true);
       leaves["diff2-editor-view"].push(busy);
-      // At the moment its save ends, .runtime/ must still be there.
-      let wipedWhileCommitting: boolean | null = null;
+      let wipedWhileWriting: boolean | null = null;
       setTimeout(() => {
-        wipedWhileCommitting = !runtimeExists();
+        wipedWhileWriting = !runtimeExists();
         busy.committing = false;
       }, 60);
       await p[which]();
       await new Promise((r) => setTimeout(r, 80));
-      expect(wipedWhileCommitting).toBe(false);
-      expect(busy.detachedWhileCommitting, "never closed in the middle of its save").toBe(false);
-      expect(busy.detached).toBe(true);
+      expect(wipedWhileWriting).toBe(false);
+      expect(busy.detachedWhileCommitting, "never closed in the middle of its write").toBe(false);
+      expect(busy.aborted && busy.detached).toBe(true);
+    });
+
+    it(`${which}: every window an editor opened closes (a closed one means "do nothing")`, async () => {
+      let closed = 0;
+      const untrack = trackEditorWindow({ close: () => void (closed += 1) });
+      await p[which]();
+      untrack();
+      expect(closed).toBe(1);
+    });
+
+    // Anything else an editor is doing — waiting in one of its windows,
+    // preparing its [←] — is not waited for: killed at the moment of quiet.
+    it(`${which}: every other editor is killed at once — told first (abortForReset), then closed`, async () => {
+      await p[which]();
+      for (const l of leaves["diff2-editor-view"]) expect(l.aborted && l.detached).toBe(true);
     });
   }
 });

@@ -25,6 +25,32 @@
 
 import { App, Modal, normalizePath } from "obsidian";
 
+// Every window a diff editor opens is tracked here, so a Reset can close them
+// all at once (owner, 2026-11-22: a Reset is "a tsunami" — it closes
+// everything and asks nothing, because from that moment none of it matters).
+// Closing each of these windows means "do nothing": cancel, continue, or no
+// choice at all — never a write.
+const openEditorWindows = new Set<{ close(): void }>();
+
+export function trackEditorWindow(w: { close(): void }): () => void {
+  openEditorWindows.add(w);
+  return () => {
+    openEditorWindows.delete(w);
+  };
+}
+
+export function closeAllEditorWindows(): number {
+  const all = [...openEditorWindows];
+  for (const w of all) {
+    try {
+      w.close();
+    } catch {
+      // a window that cannot close is left; the rest still go
+    }
+  }
+  return all.length;
+}
+
 export type ResumeChoice = "continue" | "start-over" | "cancel";
 
 // §5.0.e both-changed save-to-alt result.
@@ -53,7 +79,11 @@ export class EmptyDeleteModal extends Modal {
 
   prompt(): Promise<EmptyDeleteChoice> {
     return new Promise((resolve) => {
-      this.onClose = () => resolve(this.choice);
+      const untrack = trackEditorWindow(this);
+      this.onClose = () => {
+        untrack();
+        resolve(this.choice);
+      };
       const c = this.contentEl;
       this.titleEl.setText("File is empty");
       c.empty();
@@ -110,7 +140,11 @@ export class EditorBusyModal extends Modal {
 
   prompt(): Promise<EditorBusyChoice> {
     return new Promise((resolve) => {
-      this.onClose = () => resolve(this.choice);
+      const untrack = trackEditorWindow(this);
+      this.onClose = () => {
+        untrack();
+        resolve(this.choice);
+      };
       const c = this.contentEl;
       c.empty();
       if (this.modified) {
@@ -199,7 +233,11 @@ export class ResumeRecoveryModal extends Modal {
 
   prompt(): Promise<ResumeChoice> {
     return new Promise((resolve) => {
-      this.onClose = () => resolve(this.choice);
+      const untrack = trackEditorWindow(this);
+      this.onClose = () => {
+        untrack();
+        resolve(this.choice);
+      };
       const c = this.contentEl;
       this.titleEl.setText("Resume previous edit session?");
       c.empty();
@@ -270,7 +308,11 @@ export class FilesChangedModal extends Modal {
 
   prompt(): Promise<FilesChangedChoice> {
     return new Promise((resolve) => {
-      this.onClose = () => resolve(this.choice);
+      const untrack = trackEditorWindow(this);
+      this.onClose = () => {
+        untrack();
+        resolve(this.choice);
+      };
       const c = this.contentEl;
       this.titleEl.setText("Files changed outside the editor");
       c.empty();
@@ -325,7 +367,11 @@ export class SaveToAltModal extends Modal {
 
   prompt(): Promise<SaveAltChoice> {
     return new Promise((resolve) => {
-      this.onClose = () => resolve(this.result);
+      const untrack = trackEditorWindow(this);
+      this.onClose = () => {
+        untrack();
+        resolve(this.result);
+      };
       const c = this.contentEl;
       this.titleEl.setText("Saved files changed — keep your resolution?");
       c.empty();
@@ -401,7 +447,11 @@ export class ConflictResolvedModal extends Modal {
 
   prompt(): Promise<void> {
     return new Promise((resolve) => {
-      this.onClose = () => resolve();
+      const untrack = trackEditorWindow(this);
+      this.onClose = () => {
+        untrack();
+        resolve();
+      };
       const text = {
         open: {
           title: "This conflict is already resolved",

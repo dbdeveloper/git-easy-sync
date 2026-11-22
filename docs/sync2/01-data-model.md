@@ -316,9 +316,14 @@ run may open), one at a time, and never while the fields are being typed:
 Every Reset — this one and the one in the settings — closes every open diff editor (a
 conflict, a History version, any origin) and every History list, without saving: their
 autosave sessions, the History caches and the conflict ledger go with `.runtime/`, and an
-editor left open would lose its later edits without a word. They close at the moment the
-Reset is certain — once every sync, commit and editor's own `[←]` has finished, right
-before the wipe; a Reset that gives up closes nothing. The Diff Panel stays and reads the
+editor left open would lose its later edits without a word. A Reset is "a tsunami" (owner,
+2026-11-22): it kills what runs and asks nothing, because from that moment none of it
+matters. It cancels every sync and commit and waits until they have stopped; then, at the
+moment it is certain, it closes every window a diff editor opened (each closed one means
+"do nothing") and kills every editor — a `[←]` in flight stops before it writes the vault,
+says nothing and goes nowhere. The one thing it lets finish is a `[←]` already writing the
+vault, a few milliseconds, and the wipe waits for that alone. A Reset that gives up closes
+nothing. The Diff Panel stays and reads the
 vault again: a copy that was tracked shows as one without a record (synthetic).
 
 An emptied owner or repository field opens the window only when there is a copy to put
