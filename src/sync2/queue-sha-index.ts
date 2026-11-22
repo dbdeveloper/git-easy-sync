@@ -53,6 +53,12 @@ export async function buildQueueShaIndex(
     for (const id of ids) {
       // Oldest→newest: a later batch's entry OVERWRITES an earlier
       // one — "latest" by construction.
+      // meta.json alone, unlike collectQueueReferencedShas below: this
+      // index is built at the start of a commit pass, and the commit pass
+      // is the only one that folds into a batch (atomicWriteFile, the
+      // moment meta.json is absent). A drain's repair can rewrite one at
+      // the same time; missing a batch here only lets the detector queue
+      // an equal change again — harmless.
       const p = normalizePath(`${root}/${id}/${BATCH_META_FILE}`);
       if (!(await vault.adapter.exists(p))) continue;
       let meta;

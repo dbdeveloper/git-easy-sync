@@ -30,7 +30,7 @@
 import { normalizePath, type Vault } from "obsidian";
 import { calculateGitBlobSHA } from "../utils";
 import SyncStore from "./sync-store";
-import { stagingPathFor } from "./atomic-write";
+import { atomicWriteFile, stagingPathFor } from "./atomic-write";
 import {
   ATTEMPTED_COMMIT_MARKER,
   ATTEMPTED_MARKER,
@@ -322,9 +322,15 @@ export default class BatchClaimer {
     }
     const repairedMeta: BatchMetafile = { ...meta, entries: kept };
     if (kept.length !== meta.entries.length) {
-      await this.vault.adapter.write(
+      // Crash-safe, like the fold into the tail (chapter 6, 2026-11-22): a
+      // plain write truncates first, so a stop inside it tore meta.json and
+      // the next repair discarded the whole batch — with the Deleted-bin
+      // copies only this metafile still refers to. restoreMetaFromStaging
+      // puts a whole one back.
+      await atomicWriteFile(
+        this.vault,
         metaPath,
-        JSON.stringify(repairedMeta),
+        new TextEncoder().encode(JSON.stringify(repairedMeta)).buffer as ArrayBuffer,
       );
     }
 

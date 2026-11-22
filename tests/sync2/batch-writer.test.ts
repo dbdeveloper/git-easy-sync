@@ -990,6 +990,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
             if (n === k) {
               dead = true;
               if (m === "write" && typeof a[1] === "string") await real.write(a[0], (a[1] as string).slice(0, Math.floor((a[1] as string).length / 2)));
+              if (m === "writeBinary" && a[1] instanceof ArrayBuffer) await real.writeBinary(a[0], (a[1] as ArrayBuffer).slice(0, Math.floor((a[1] as ArrayBuffer).byteLength / 2)));
               throw new Error(`killed at ${m} #${n}`);
             }
           }
@@ -1017,6 +1018,44 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
           logger: { info: () => {}, warn: () => {} } }).recoverStaleCommitClaims();
         const refs = await collectQueueReferencedShas(f.vault as never, PLUGIN);
         expect(refs.has(S), `k=${k}: the handed-off deletion's copy is still referenced`).toBe(true);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+
+    // The OTHER metafile rewrite (advisor review): the batch repair drops
+    // entries it cannot complete and rewrites meta.json — with a plain write
+    // it tore the same way. Killed at every disk op of the repair itself,
+    // repaired again: the reference survives.
+    it("the repair's own rewrite, killed at every disk operation, then repaired again → still referenced", async () => {
+      const seed = async () => {
+        const f = await fixture();
+        await consolidate(f.vault, f.store, f.bin); // a tail with gone.md(S), a.md, b.md
+        const q = path.join(f.root, ".obsidian/plugins", PLUGIN, ".runtime/push-queue");
+        const dir = path.join(q, fs.readdirSync(q)[0]);
+        const meta = JSON.parse(fs.readFileSync(path.join(dir, "meta.json"), "utf8"));
+        // b.md's bytes went missing and the vault now holds something else:
+        // the repair cannot complete it and drops the entry, rewriting meta.json.
+        const b = meta.entries.find((e: { path: string }) => e.path === "b.md");
+        fs.rmSync(path.join(f.root, ".obsidian/plugins", PLUGIN, ".runtime/sync_store", b.sha), { force: true });
+        fs.writeFileSync(path.join(f.root, "b.md"), "changed since\n");
+        fs.writeFileSync(path.join(dir, ATTEMPTED_COMMIT_MARKER), "");
+        return f;
+      };
+      const repair = (v: unknown, store: SyncStore) =>
+        new BatchClaimer({ vault: v as never, selfPluginId: PLUGIN, syncStore: store,
+          logger: { info: () => {}, warn: () => {} } }).recoverStaleCommitClaims();
+      const ref = await seed();
+      const r = killedAt(ref.vault, -1);
+      await repair(r.v, ref.store);
+      const total = r.ops();
+      rmSync(ref.root, { recursive: true, force: true });
+      expect(total, "the repair rewrites the metafile").toBeGreaterThan(1);
+      for (let k = 1; k <= total; k++) {
+        const f = await seed();
+        await repair(killedAt(f.vault, k).v, f.store).catch(() => {});
+        await repair(f.vault, f.store);
+        const refs = await collectQueueReferencedShas(f.vault as never, PLUGIN);
+        expect(refs.has(S), `repair k=${k}: the handed-off deletion's copy is still referenced`).toBe(true);
         rmSync(f.root, { recursive: true, force: true });
       }
     });
