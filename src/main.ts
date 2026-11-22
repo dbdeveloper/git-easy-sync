@@ -3409,7 +3409,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // person must choose, and closing it changes nothing.
       const modal = new ConnectionChangedModal(
         this.app,
-        known === null ? null : { recordedRepo: `${known.owner}/${known.repo}`, recordedBranch: known.branch },
+        known === null ? null : this.newConnectionTexts(),
         () => this.resetForNewConnection(),
       );
       this.connectionModal = modal;
@@ -3427,7 +3427,16 @@ export default class GitHubSyncPlugin extends Plugin {
     }
   }
 
-  // [Reset and continue]: GitHub is asked about the NEW repository first —
+  // The NEW settings, as [Continue] checks them (resetForNewConnection).
+  private newConnectionTexts(): { owner: string; repo: string; branch: string } {
+    return {
+      owner: (this.settings.githubOwner ?? "").trim(),
+      repo: (this.settings.githubRepo ?? "").trim(),
+      branch: (this.settings.githubBranch ?? "").trim() || "main",
+    };
+  }
+
+  // [Continue]: GitHub is asked about the NEW repository first —
   // a mistyped name costs nothing. A string is why nothing was changed
   // (shown in the window, which stays open); "" = the person said no to
   // creating the branch; null = reset done.
@@ -3471,7 +3480,7 @@ export default class GitHubSyncPlugin extends Plugin {
     return null;
   }
 
-  // [Put back the old settings]: owner / repository / branch of the
+  // [Put back old settings]: owner / repository / branch of the
   // repository the window named (the record; with the record lost, the
   // copy) — and the token from the copy of the last working connection;
   // without a copy, the token as it is. In place (the client

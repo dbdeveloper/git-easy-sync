@@ -299,17 +299,20 @@ a Reset — and that sync records them. A field the person changes therefore doe
 nothing by itself: a sync already running goes on with the recorded Repo, and the
 change is decided by the person in a window, "Repository settings changed", which every
 Commit and Sync opens first — a click or the timer alike (the one window a background
-run may open), one at a time, and never while the fields are being typed:
+run may open), one at a time, and never while the fields are being typed. Its text is one
+line that fits a phone screen (owner, 2026-11-23): "New settings (owner: …, repo: …,
+branch: …) need a full re-initialization from GitHub." — the NEW values, as GitHub will be
+asked about them; an emptied field reads "(empty)", an empty branch "main".
 
-- **Put back the old settings** — owner, repository, branch and token return, and the
-  Commit or Sync goes on.
-- **Reset and continue** — GitHub is asked about the new repository first; if it does
+- **Continue** — GitHub is asked about the new repository first; if it does
   not know it, the token cannot read it, or there is no network, nothing changes and
   the window says why. A missing branch is the usual question, "create it from this
   vault?", and "no" changes nothing. Then everything the plugin keeps about the old Repo
   is cleared but the settings stay (`resetRuntimeState` with `keepSettings`, its own
   marker), and the Commit or Sync starts again: with nothing recorded it takes the
   fields, and its first sync records them.
+- **Put back old settings** — owner, repository, branch and token return, and the
+  Commit or Sync goes on.
 - **X, Esc, the phone's back** — this Commit or Sync does not run; nothing changes. The
   timer asks again on its next tick.
 
@@ -355,7 +358,7 @@ the fields, the sync goes on and records them again; otherwise the Commit or Syn
 refused before GitHub is asked (`RepositoryMismatchError`) — and the window comes first.
 With a copy it names the copy's Repo, and Put back restores the four fields from it.
 Without one there is nothing to name or put back: the window says the plugin's own
-records were damaged or removed and offers only Reset and continue. The former exception
+records were damaged or removed and offers only Continue. The former exception
 — an update from a build that did not record the identity records the fields silently —
 is gone (owner, 2026-11-22: no legacy paths).
 

@@ -11,11 +11,16 @@ import { describe, expect, it } from "vitest";
 import { connectionChangedMessage } from "../src/ui/connection-changed-modal";
 
 describe("the \"Repository settings changed\" window's text", () => {
-  it("names the recorded repository and says what a Reset costs", () => {
-    expect(connectionChangedMessage({ recordedRepo: "me/vault", recordedBranch: "main" })).toEqual([
-      "Owner, repository or branch in Settings no longer match the repository this vault syncs with (me/vault, branch main).",
-      "Switching starts over: everything the plugin keeps about the old repository is cleared — commits not yet sent, the Deleted bin, conflict records — and the whole vault is checked again. Your files stay as they are.",
-      "Open conflict editors and History tabs close; edits not yet applied in them are lost.",
+  // Owner, 2026-11-23: one short line that fits a phone screen, naming the
+  // NEW settings.
+  it("names the new settings in one line", () => {
+    expect(connectionChangedMessage({ owner: "me", repo: "notes", branch: "dev" })).toEqual([
+      "New settings (owner: me, repo: notes, branch: dev) need a full re-initialization from GitHub.",
+    ]);
+  });
+  it("an emptied field reads (empty)", () => {
+    expect(connectionChangedMessage({ owner: "me", repo: "", branch: "main" })).toEqual([
+      "New settings (owner: me, repo: (empty), branch: main) need a full re-initialization from GitHub.",
     ]);
   });
 

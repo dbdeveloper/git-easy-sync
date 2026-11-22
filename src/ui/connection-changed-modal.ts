@@ -7,29 +7,31 @@
 // There is no change on the fly: the person either puts the old values back
 // or resets everything except the settings and starts again.
 //
-// - [Put back the old settings] → "restore": the Commit / Sync goes on.
-// - [Reset and continue] → `onReset()` runs while the window stays open.
+// - [Continue] → `onReset()` runs while the window stays open.
 //   It checks the new repository with GitHub first; a string it returns is
 //   the reason nothing was changed — shown here, the window stays, the
 //   person can still choose. null → reset done → "reset".
+// - [Put back old settings] → "restore": the Commit / Sync goes on.
 // - X, Esc, the phone's back → "dismiss": this Commit / Sync is cancelled
 //   and nothing changes.
 //
 // No repository to name (owner, 2026-11-22): sync state on disk, nothing
 // recorded and no copy of the last working connection — the plugin's own
-// records were damaged. Only [Reset and continue] is offered: there is
+// records were damaged. Only [Continue] is offered: there is
 // nothing to put back.
 //
-// The plain-word texts are the owner's (2026-11-21); no engine terms.
+// The text is the owner's (2026-11-23): one short line naming the NEW
+// settings, so the window fits a phone screen.
 
 import { App, Modal } from "obsidian";
 
 export type ConnectionChoice = "restore" | "reset" | "dismiss";
 
 export interface ConnectionChangedTexts {
-  // "me/vault", "main" — what this vault syncs with now.
-  recordedRepo: string;
-  recordedBranch: string;
+  // The NEW settings, as [Continue] will check them with GitHub.
+  owner: string;
+  repo: string;
+  branch: string;
 }
 
 export function connectionChangedMessage(t: ConnectionChangedTexts | null): string[] {
@@ -41,10 +43,9 @@ export function connectionChangedMessage(t: ConnectionChangedTexts | null): stri
       editors,
     ];
   }
+  const v = (s: string) => (s === "" ? "(empty)" : s);
   return [
-    `Owner, repository or branch in Settings no longer match the repository this vault syncs with (${t.recordedRepo}, branch ${t.recordedBranch}).`,
-    "Switching starts over: everything the plugin keeps about the old repository is cleared — commits not yet sent, the Deleted bin, conflict records — and the whole vault is checked again. Your files stay as they are.",
-    editors,
+    `New settings (owner: ${v(t.owner)}, repo: ${v(t.repo)}, branch: ${v(t.branch)}) need a full re-initialization from GitHub.`,
   ];
 }
 
@@ -60,7 +61,7 @@ export class ConnectionChangedModal extends Modal {
     super(app);
   }
 
-  // While [Reset and continue] works, closing is held back: "X changes
+  // While [Continue] works, closing is held back: "X changes
   // nothing" must stay true, and a reset half-done in the background would
   // not be "nothing" (advisor review, 2026-11-21). It takes seconds — a
   // GitHub request and the wipe.
@@ -80,9 +81,9 @@ export class ConnectionChangedModal extends Modal {
       const reason = this.contentEl.createEl("p", { cls: "mod-warning" });
       reason.hide();
       const row = this.contentEl.createDiv({ cls: "modal-button-container" });
-      const restore = row.createEl("button", { text: "Put back the old settings" });
+      const reset = row.createEl("button", { text: "Continue", cls: "mod-warning" });
+      const restore = row.createEl("button", { text: "Put back old settings" });
       if (this.texts === null) restore.hide();
-      const reset = row.createEl("button", { text: "Reset and continue", cls: "mod-warning" });
       restore.addEventListener("click", () => {
         if (this.busy) return;
         this.choice = "restore";

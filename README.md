@@ -446,8 +446,9 @@ Settings tab layout matches what you'll see in Obsidian under
 - **Owner / Repository / Repository branch** — case-sensitive
   identifiers. They tie this vault to one repository and branch;
   changing them later is in effect a restart. The next Commit or Sync
-  shows a **Repository settings changed** window: **Put back the old
-  settings**, or **Reset and continue** — the plugin first checks the
+  shows a **Repository settings changed** window naming the new
+  settings: **Continue**, or **Put back old settings**. **Continue** —
+  the plugin first checks the
   new repository with GitHub, then clears everything it keeps about
   the old one (commits not yet sent, the Deleted bin, conflict
   records; your files stay) and checks the whole vault again against

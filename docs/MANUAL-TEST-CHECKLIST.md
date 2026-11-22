@@ -747,27 +747,28 @@ keeps a copy when History deletes a file; these items wait for the UI.
       open, disable and enable the plugin: the icons stay where you put them. *(Field 2026-10-31, B.)*
 - [ ] 🖥️📱🌐 **"Repository settings changed" window** (new 2026-11-21 — the logic is unit-tested on stubs; the
       window itself is UI). After a successful Sync, change **Repository** (or **Branch**) in Settings, close
-      Settings, press **Sync**: the window names the repository this vault syncs with.
-      - **Put back the old settings** → the fields (and the token) show the old values in Settings; the Sync runs
+      Settings, press **Sync**: the window has one line naming the NEW owner / repo / branch and the buttons
+      **Continue**, **Put back old settings** — it fits a phone screen.
+      - **Put back old settings** → the fields (and the token) show the old values in Settings; the Sync runs
         against the old repository.
       - **X** / **Esc** / the phone's **back** → nothing syncs, the fields keep the new values; with the timer on,
         the window comes back on the next tick, but NOT while Settings are open.
-      - **Reset and continue** with a misspelled repository → the window stays and says GitHub does not know it;
+      - **Continue** with a misspelled repository → the window stays and says GitHub does not know it;
         nothing in `.runtime/` changed. Aeroplane mode → "No network — nothing was changed".
-      - **Reset and continue** with a branch that does not exist → "create it from this vault?"; **Cancel** →
+      - **Continue** with a branch that does not exist → "create it from this vault?"; **Cancel** →
         nothing changed; **Yes** → the reset, then the Sync creates the branch without asking again.
-      - **Reset and continue** with a valid new repository → the Sync runs from scratch ("Checking all files…")
+      - **Continue** with a valid new repository → the Sync runs from scratch ("Checking all files…")
         and the new repository gets the vault; the old one gets nothing.
       - Empty the **Repository** field and press **Sync**: with a previous successful sync the window opens; on a
         fresh install it says "Sync plugin not configured".
       - Change the repository, then reload the plugin (or restart Obsidian): the window appears on the next
         Commit or Sync — no silent switch.
-      - With a conflict editor (with unapplied edits) and a History tab open, **Reset and continue**: both close
+      - With a conflict editor (with unapplied edits) and a History tab open, **Continue**: both close
         without a question; the Diff Panel stays and lists the conflict again (as a copy without a record). The same
         with the full **Reset** in Settings.
       - In a conflict editor, empty the file on both sides and press **[←]**: the "delete the emptied file?"
         question appears — leave it open. Let the timer (or a Sync) bring up **Repository settings changed** and
-        press **Reset and continue**: the question disappears, the editor closes, the file is NOT deleted, no
+        press **Continue**: the question disappears, the editor closes, the file is NOT deleted, no
         "Saved"/"Failed to save" pop-up.
 - [ ] 🖥️📱 **The copy of the last working settings** (new 2026-11-21 — the hook and its guard are unit-tested on
       stubs only). After a successful Sync, `<configDir>/plugins/git-easy-sync/.runtime/data.json` has the same
@@ -777,10 +778,10 @@ keeps a copy when History deletes a file; these items wait for the UI.
       integration-tested; the window's second text is UI). After a successful Sync, close Obsidian and delete
       `<configDir>/plugins/git-easy-sync/.runtime/metadata-a.json` and `metadata-b.json`.
       - Start Obsidian, press **Sync** without touching Settings → it runs as usual; no window.
-      - Repeat, but before **Sync** change **Branch** in Settings → the window names the branch of the last
-        successful sync; **Put back the old settings** → the Sync runs against it.
+      - Repeat, but before **Sync** change **Branch** in Settings → the window opens; **Put back old settings** →
+        the Sync runs against the branch of the last successful sync.
       - Repeat, also deleting `.runtime/data.json` → the window says the plugin's own records were damaged or
-        removed and has only **Reset and continue** (no **Put back**); **X** → nothing syncs, no file in the vault
+        removed and has only **Continue** (no **Put back**); **X** → nothing syncs, no file in the vault
         is gone.
 - [ ] 🖥️📱 **History works right after a Cancel** (new 2026-11-21). Start a Sync, press **Cancel sync**, then
       open a file's History: the list of versions loads (it used to fail with "Sync cancelled" until the next

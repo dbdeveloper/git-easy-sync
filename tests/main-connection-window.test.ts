@@ -120,13 +120,21 @@ describe("🔑 the \"repository settings changed\" window", () => {
     expect(ui.opened).toBe(0);
   });
 
-  it("changed → the window names the recorded repository; X → this run is cancelled, nothing changes", async () => {
+  it("changed → the window names the NEW settings; X → this run is cancelled, nothing changes", async () => {
     ui.steps = ["dismiss"];
     expect(await gate()).toBe(false);
-    expect(ui.texts).toEqual([{ recordedRepo: "me/vault", recordedBranch: "main" }]);
+    expect(ui.texts).toEqual([{ owner: "me", repo: "other", branch: "main" }]);
     expect(p.settings.githubRepo).toBe("other");
     expect(saved).toEqual([]);
     expect(resets).toBe(0);
+  });
+
+  // An empty Branch IS main — the same value [Continue] checks with GitHub.
+  it("an emptied Branch field is named as main", async () => {
+    p.settings.githubBranch = "";
+    ui.steps = ["dismiss"];
+    await gate();
+    expect(ui.texts).toEqual([{ owner: "me", repo: "other", branch: "main" }]);
   });
 
   it("[Put back] with a copy of the last working connection → all four fields from it, saved, go on", async () => {
@@ -230,11 +238,11 @@ describe("🔑 the \"repository settings changed\" window", () => {
       expect(ui.opened).toBe(0);
     });
 
-    it("the copy names another branch → the window names the copy's repository; [Put back] → its four fields, go on", async () => {
+    it("the copy names another branch → the window names the new settings; [Put back] → the copy's four fields, go on", async () => {
       writeCopy({ githubOwner: "me", githubRepo: "vault", githubBranch: "dev", githubToken: "old-token" });
       ui.steps = ["restore"];
       expect(await gate()).toBe(true);
-      expect(ui.texts).toEqual([{ recordedRepo: "me/vault", recordedBranch: "dev" }]);
+      expect(ui.texts).toEqual([{ owner: "me", repo: "vault", branch: "main" }]);
       expect(p.settings).toMatchObject({ githubOwner: "me", githubRepo: "vault", githubBranch: "dev", githubToken: "old-token" });
       expect(saved.length).toBe(1);
     });
@@ -377,9 +385,14 @@ describe("🔑 the automatic runs and the Settings page reach the window", () =>
     const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
     expect(modal).toMatch(/close\(\): void \{\s*if \(this\.busy\) return;\s*super\.close\(\);/);
   });
-  it("no repository to name → [Put back the old settings] is hidden, only [Reset and continue]", () => {
+  it("no repository to name → [Put back old settings] is hidden, only [Continue]", () => {
     const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
-    expect(modal).toMatch(/const restore = row\.createEl\("button", \{ text: "Put back the old settings" \}\);\s*if \(this\.texts === null\) restore\.hide\(\);/);
+    expect(modal).toMatch(/const restore = row\.createEl\("button", \{ text: "Put back old settings" \}\);\s*if \(this\.texts === null\) restore\.hide\(\);/);
+  });
+  // Owner, 2026-11-23: [Continue] first, then [Put back old settings].
+  it("the buttons: [Continue] then [Put back old settings]", () => {
+    const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
+    expect(modal).toMatch(/const reset = row\.createEl\("button", \{ text: "Continue", cls: "mod-warning" \}\);\s*const restore = row\.createEl\("button", \{ text: "Put back old settings" \}\);/);
   });
   it("Settings opened with the fields already changed raises the edit latch", () => {
     expect(tab).toMatch(/display\(\): void \{[\s\S]{0,400}if \(this\.plugin\.connectionChangedFromRecord\(\)\) this\.plugin\.noteConnectionSettingEdited\(\);/);
