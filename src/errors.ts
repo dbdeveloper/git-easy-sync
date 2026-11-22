@@ -195,6 +195,23 @@ export class IdentityUnverifiedError extends SyncError {
   }
 }
 
+// Sync state on disk (baselines, a drain journal, a queued batch) but no
+// repository recorded: both hot metadata slots were lost (owner, 2026-11-23).
+// The plugin cannot get there by itself — only something outside it can
+// (a hand deletion, a partial backup restore, another sync tool). Nothing in
+// .runtime/ can be trusted then, the settings neither: refused, nothing
+// changed; the way out is a Reset in Settings. The message is the owner's
+// and is what the person reads.
+export const PLUGIN_DATA_DAMAGED_TITLE = "Plugin data damaged";
+export const PLUGIN_DATA_DAMAGED_ADVICE = "Please open Settings and press [Reset] to recreate all needed data.";
+export const PLUGIN_DATA_DAMAGED_TEXT = `${PLUGIN_DATA_DAMAGED_TITLE}. ${PLUGIN_DATA_DAMAGED_ADVICE}`;
+
+export class PluginDataDamagedError extends SyncError {
+  constructor() {
+    super(PLUGIN_DATA_DAMAGED_TEXT);
+  }
+}
+
 // The engine was handed a repository other than the one this vault syncs
 // with. It never switches (owner, 2026-11-21: no change on the fly): the
 // plugin hands it the RECORD (engine-connection.ts), and a person's change

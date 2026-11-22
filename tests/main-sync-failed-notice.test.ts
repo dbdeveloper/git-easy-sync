@@ -10,7 +10,7 @@
 
 import { beforeEach, describe, expect, it } from "vitest";
 import GitHubSyncPlugin from "../src/main";
-import { IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "../src/errors";
+import { IdentityUnverifiedError, NetworkError, PluginDataDamagedError, PushesRacingError, RateLimitError, UnknownRepoError } from "../src/errors";
 import { commitWaitsNoticeText, syncFailedNoticeText } from "../src/sync-progress-model";
 import { recordedNotices, clearRecordedNotices } from "../mock-obsidian";
 import { EMPTY_NOTICE_STATE } from "../src/sync-progress-model";
@@ -60,6 +60,14 @@ describe("syncFailedNoticeText — two texts only (owner, 2026-11-14)", () => {
     expect(commitWaitsNoticeText(new IdentityUnverifiedError("initial commit"))).toBe("Commit waits for GitHub: initial commit");
     expect(commitWaitsNoticeText(new UnknownRepoError("me/x"))).toBe("Commit waits for GitHub: unknown repo. See Settings for details");
     expect(commitWaitsNoticeText(new Error("disk full"))).toBeNull();
+  });
+
+  // Owner, 2026-11-23: damaged plugin data says the owner's sentence, on a
+  // Sync and on a Commit alike.
+  it("plugin data damaged → the owner's sentence, Sync and Commit", () => {
+    const text = "Plugin data damaged. Please open Settings and press [Reset] to recreate all needed data.";
+    expect(syncFailedNoticeText(new PluginDataDamagedError())).toBe(text);
+    expect(commitWaitsNoticeText(new PluginDataDamagedError())).toBe(text);
   });
 
   it("GitHub's request limit → when to try again, or 'later'", () => {

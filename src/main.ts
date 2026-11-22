@@ -68,9 +68,10 @@ import { describeError, calculateGitBlobSHA } from "./utils";
 import GithubClient from "./github/client";
 import GI, { whitelistedGitignoreDirs } from "./gi";
 import HotMetadataStore, { type RemoteIdentity } from "./sync2/hot-metadata";
-import { engineConnection, engineIdentity, fieldsMatchRecord, mayRecordFirst } from "./sync2/engine-connection";
+import { engineConnection, engineIdentity, fieldsMatchRecord } from "./sync2/engine-connection";
 import { copySettingsIfWorking, readSettingsCopy } from "./sync2/settings-copy";
 import { ConnectionChangedModal } from "./ui/connection-changed-modal";
+import { PluginDataDamagedModal } from "./ui/plugin-data-damaged-modal";
 import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
 import FileBaselinesStore from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile } from "./sync2/atomic-write";
@@ -757,9 +758,11 @@ export default class GitHubSyncPlugin extends Plugin {
       this.logger.info("Plugin onload: settings tab registered");
 
       await this.initSync2();
+      this.pluginDataDamaged = (await this.sync2Manager?.isDataDamaged()) ?? false;
       this.logger.info("Plugin onload: initSync2 done");
 
       this.app.workspace.onLayoutReady(() => {
+        if (this.pluginDataDamaged) this.showDataDamaged();
         // One pass of the editor-tab cleaner over the restored layout.
         void this.closeVanishedCopyEditors();
         // §4.5.3 (B3) — replay a fresh saved layout (fast reload) so our windows return
@@ -830,6 +833,7 @@ export default class GitHubSyncPlugin extends Plugin {
           void this.releaseClosedHistoryTabs({ startup: true }).then(() => {
             if (
               this.settings.syncOnStartup &&
+              !this.pluginDataDamaged &&
               (this.isConfigured() || this.connectionChangedFromRecord())
             ) {
               return this.runStartupSync();
@@ -1054,6 +1058,7 @@ export default class GitHubSyncPlugin extends Plugin {
 
   async onunload(): Promise<void> {
     this.connectionModal?.close();
+    this.dataDamagedModal?.close();
     // §II.16 — the sync notice has duration 0. If the plugin goes away
     // mid-sync (disable, or the self-update reload) nothing else will
     // ever hide it, and it would outlive the plugin that made it.
@@ -1380,6 +1385,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // without this, write-through would resurrect pre-reset ghosts from RAM
   // (RESET-PLUGIN §1's motivating bug). Shared by both Resets.
   private async reinitRuntimeStores(): Promise<void> {
+    this.pluginDataDamaged = false;
     await this.hotMeta?.load();
     await this.baselines?.clear();
     // The Deleted bin re-reads for the same reason.
@@ -1968,9 +1974,6 @@ export default class GitHubSyncPlugin extends Plugin {
       // and records them (variant "в").
       remoteIdentity: () => engineIdentity(engineSettings),
       afterSuccessfulDrain: () => this.copySettingsAfterSuccessfulSync(),
-      // Nothing recorded but sync state on disk: the copy decides whether
-      // the fields may be recorded (engine-connection.ts mayRecordFirst).
-      lastWorkingSettings: () => readSettingsCopy(this.app.vault, manifest.id),
       // Variant "в" (owner, 2026-11-17): the device records or changes
       // which repository it syncs with only after GitHub confirmed it.
       repoExists: (opts: { retry: boolean }) =>
@@ -3350,70 +3353,77 @@ export default class GitHubSyncPlugin extends Plugin {
     return recorded !== null && !fieldsMatchRecord(this.settings, recorded);
   }
 
-  // What the window asks about, or null when there is nothing to ask.
-  // The reference is the record. With nothing recorded it is normally the
-  // first sync of a device or the first after a Reset — nothing to ask; but
-  // with sync state on disk the record was LOST (owner, 2026-11-22), and the
-  // copy of the last working connection is the reference: the same decision
-  // the engine makes (mayRecordFirst), so the window asks before the engine
-  // refuses. `known`: the repository to name and put back (null: none —
-  // only a Reset is offered). `copy`: the copy to put back from.
+  // Plugin data damaged (owner, 2026-11-23): sync state on disk but no
+  // repository recorded — nothing in .runtime/ can be trusted, the settings
+  // neither. Set at start (after initSync2) and by every Commit / Sync
+  // check; while up, the timer and the start-up sync do not run. A Reset —
+  // either way — clears it (reinitRuntimeStores).
+  pluginDataDamaged = false;
+  private dataDamagedModal: PluginDataDamagedModal | null = null;
+
+  // true: damaged — the window is shown (one at a time), the run must not go
+  // on. No engine (onload failed before it was built — the Settings tab is
+  // registered earlier, so a ribbon toggled on there can still be clicked):
+  // nothing to check; the run fails on its own, as before.
+  private async dataDamagedGate(): Promise<boolean> {
+    if (!this.sync2Manager) return false;
+    this.pluginDataDamaged = await this.sync2Manager.isDataDamaged();
+    if (this.pluginDataDamaged) this.showDataDamaged();
+    return this.pluginDataDamaged;
+  }
+
+  private showDataDamaged(): void {
+    if (this.dataDamagedModal) return;
+    this.logger.error("Plugin data damaged: sync state on disk but no repository recorded — Commit and Sync stay stopped until a Reset");
+    const modal = new PluginDataDamagedModal(this.app, () => {
+      if (this.dataDamagedModal === modal) this.dataDamagedModal = null;
+    });
+    this.dataDamagedModal = modal;
+    modal.open();
+  }
+
+  // What the window asks about, or null when there is nothing to ask: the
+  // fields no longer name the RECORDED repository. Nothing recorded (first
+  // sync, after a Reset) → nothing to ask: the fields are the ones to use.
+  // `copy`: the copy of the recorded connection to put back from.
   // An EMPTIED owner or repository opens the window only when there is a
   // copy to restore from (owner, 2026-11-21); without one it is plain
   // "not configured".
   private async connectionQuestion(): Promise<{
-    known: RemoteIdentity | null;
+    known: RemoteIdentity;
     copy: Partial<GitHubSyncSettings> | null;
   } | null> {
     const recorded = this.hotMeta?.getRemoteIdentity() ?? null;
-    let known: RemoteIdentity | null;
-    let copy: Partial<GitHubSyncSettings> | null;
-    if (recorded !== null) {
-      if (fieldsMatchRecord(this.settings, recorded)) return null;
-      known = recorded;
-      const onDisk = await readSettingsCopy(this.app.vault, manifest.id);
-      // Only a copy of the RECORDED connection is put back.
-      copy = onDisk !== null && fieldsMatchRecord(onDisk, recorded) ? onDisk : null;
-    } else {
-      // No engine (onload failed before it was built — the Settings tab is
-      // registered earlier, so a ribbon toggled on there can still be
-      // clicked): nothing to ask; the run fails on its own, as before.
-      if (!this.sync2Manager) return null;
-      copy = await readSettingsCopy(this.app.vault, manifest.id);
-      const first = mayRecordFirst(await this.sync2Manager.hasRepoState(), this.settings, copy);
-      if (first.allow) return null;
-      known = first.copy;
-    }
+    if (recorded === null || fieldsMatchRecord(this.settings, recorded)) return null;
+    const onDisk = await readSettingsCopy(this.app.vault, manifest.id);
+    const copy = onDisk !== null && fieldsMatchRecord(onDisk, recorded) ? onDisk : null;
     const emptied =
       (this.settings.githubOwner ?? "").trim() === "" ||
       (this.settings.githubRepo ?? "").trim() === "";
     if (emptied && copy === null) return null;
-    return { known, copy };
+    return { known: recorded, copy };
   }
 
-  // true: go on. false: this Commit / Sync does not run. One window at a
-  // time; the timer does not open it while the fields are being edited.
+  // true: go on. false: this Commit / Sync does not run. Damaged plugin
+  // data first; then the repository window, one at a time; the timer does
+  // not open it while the fields are being edited.
   private async connectionGate(origin: "user" | "auto"): Promise<boolean> {
     if (this.connectionWindowOpen) return false;
+    if (await this.dataDamagedGate()) return false;
     const question = await this.connectionQuestion();
     if (question === null) return true;
     if (origin === "auto" && this.connectionSettingsBeingEdited) return false;
     if (this.connectionWindowOpen) return false; // another entry got there first
-    const known = question.known;
     this.connectionWindowOpen = true;
     try {
       // ⚠️ An automatic run opens this window too (owner, 2026-11-21) — the
       // one exception to "a background run never opens a modal": the
       // person must choose, and closing it changes nothing.
-      const modal = new ConnectionChangedModal(
-        this.app,
-        known === null ? null : this.newConnectionTexts(),
-        () => this.resetForNewConnection(),
-      );
+      const modal = new ConnectionChangedModal(this.app, this.newConnectionTexts(), () => this.resetForNewConnection());
       this.connectionModal = modal;
       const choice = await modal.ask();
-      if (choice === "restore" && known !== null) {
-        await this.restoreConnectionFields(known, question.copy);
+      if (choice === "restore") {
+        await this.restoreConnectionFields(question.known, question.copy);
         return true;
       }
       if (choice === "reset") return true;
@@ -3478,10 +3488,9 @@ export default class GitHubSyncPlugin extends Plugin {
     return null;
   }
 
-  // [Put back old settings]: owner / repository / branch of the
-  // repository the window named (the record; with the record lost, the
-  // copy) — and the token from the copy of the last working connection;
-  // without a copy, the token as it is. In place (the client
+  // [Put back old settings]: owner / repository / branch of the recorded
+  // repository — and the token from the copy of the last working
+  // connection; without a copy, the token as it is. In place (the client
   // holds this object), saved, and the Settings page redrawn if it is open.
   private async restoreConnectionFields(
     known: RemoteIdentity,
@@ -4763,7 +4772,9 @@ export default class GitHubSyncPlugin extends Plugin {
     this.intervalScheduler = new IntervalScheduler({
       // Changed connection settings count too (owner, 2026-11-21): the
       // timer reaches sync(), whose first step is the window.
-      isConfigured: () => this.isConfigured() || this.connectionChangedFromRecord(),
+      // Damaged plugin data stops it until a Reset (owner, 2026-11-23).
+      isConfigured: () =>
+        !this.pluginDataDamaged && (this.isConfigured() || this.connectionChangedFromRecord()),
       intervalEnabled: () => this.settings.syncStrategy === "interval",
       intervalMinutes: () => this.settings.syncInterval,
       syncStartsWithCommit: () => this.settings.syncStartsWithCommit ?? true,

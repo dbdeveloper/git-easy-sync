@@ -79,8 +79,9 @@ export async function writeSettingsCopyIfChanged(
 // just WORKED. Not while the connection fields are being edited, not when
 // nothing is recorded, and only when owner / repository / branch name the
 // recorded repository — checked in memory AND on the very bytes copied
-// (the Settings tab changes memory before it saves). One function for the
-// plugin (main.ts) and the integration fixture. true when it wrote.
+// (the Settings tab changes memory before it saves). Called by main.ts
+// copySettingsAfterSuccessfulSync; the copy is what [Put back old settings]
+// restores. true when it wrote.
 export async function copySettingsIfWorking(
   vault: Vault,
   selfPluginId: string,

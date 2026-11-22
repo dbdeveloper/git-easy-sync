@@ -731,7 +731,10 @@ Three buttons live in Settings under **.gitignore**:
   wipes ALL plugin state: GitHub token, repository settings, sync
   history, the queue of unsent commits, pending conflicts. **Reinit
   plugin using Settings** wipes the same except Settings; the next
-  sync rebuilds the data from GitHub. Your vault is **not**
+  sync rebuilds the data from GitHub. If the plugin says **Plugin data
+  damaged** (its own records under `.runtime/` were removed or broken
+  from outside), Commit and Sync stay stopped until one of these two
+  resets. Your vault is **not**
   touched — notes stay, and `<note>.conflict-from-*` copies stay in
   place, to be picked up as local conflicts if you set the plugin up
   again. Use after a suspected token leak or to start clean. Every open

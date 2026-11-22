@@ -22,21 +22,21 @@ import {
   Sync2TestClient,
   sync2AllAndAssertNoErrors,
 } from "../helpers";
-import { RepositoryMismatchError } from "../../../../../src/errors";
+import { PluginDataDamagedError } from "../../../../../src/errors";
 
-// Owner, 2026-11-22 (chapter 6). The record of which repository a vault
-// syncs with lives in the hot metadata slots. If BOTH are damaged or removed
-// while the rest of the sync state stays (baselines, journal, queue), the
-// engine sees "nothing recorded" — and before this guard it took the
-// Settings fields as the repository, silently. With the fields unchanged
-// that is harmless; with the fields naming another branch, the old branch's
-// baselines run against the new branch's tree: every file the new branch
-// lacks reads as "deleted on GitHub" and leaves the vault.
+// Owner, 2026-11-23 (chapter 6). The record of which repository a vault
+// syncs with lives in the two hot metadata slots. If BOTH are damaged or
+// removed while the rest of the sync state stays (baselines, journal,
+// queue), the engine sees "nothing recorded". Before the guard it took the
+// Settings fields as the repository, silently: with the fields naming
+// another branch, the old branch's baselines ran against the new branch's
+// tree — every file the new branch lacks read as "deleted on GitHub" and
+// left the vault (probed 2026-11-22 with the guard disabled).
 //
-// Now the copy of the last working connection (.runtime/data.json, made
-// after every successful sync) decides: same owner / repository / branch →
-// the sync goes on and records it again; otherwise the sync is refused
-// before anything is touched, and the way out is the window's Reset.
+// The plugin cannot get there by itself; nothing in .runtime/ can be
+// trusted then, the settings neither. Every Commit and Sync is refused
+// before anything is touched ("Plugin data damaged"), whatever the fields
+// say; the way out is a Reset in Settings — here the one that keeps them.
 
 describe.skipIf(!integrationEnabled())(
   "sync2 I9 — the repository record lost, the sync state kept",
@@ -76,48 +76,46 @@ describe.skipIf(!integrationEnabled())(
       client = c;
       await sync2AllAndAssertNoErrors(c);
       expect(fs.existsSync(path.join(c.vaultPath, "a-only.md"))).toBe(true);
-      // The copy exists, made by the real code after the drain.
-      expect(JSON.parse(fs.readFileSync(runtime(c, "data.json"), "utf8"))).toMatchObject({ githubBranch: A });
       fs.writeFileSync(path.join(c.vaultPath, "local.md"), "local\n");
       for (const slot of ["metadata-a.json", "metadata-b.json"]) fs.rmSync(runtime(c, slot), { force: true });
       await c.hotMeta.load();
       expect(c.hotMeta.getRemoteIdentity()).toBeNull();
       expect((await c.baselines.allPaths()).length).toBeGreaterThan(0);
+      expect(await c.manager.isDataDamaged()).toBe(true);
       return c;
     };
 
-    it("the fields name the same repository as the copy → the sync goes on, records it again, nothing lost", async () => {
-      const c = await loseRecord();
-      await sync2AllAndAssertNoErrors(c);
-      expect(c.hotMeta.getRemoteIdentity()).toMatchObject({ branch: A });
-      expect(fs.existsSync(path.join(c.vaultPath, "a-only.md"))).toBe(true);
-      expect(await readRemoteFile(A, "local.md")).toBe("local\n");
-    });
-
-    it("the fields name another branch → refused before anything is touched; Reset is the way out", async () => {
+    it.each([
+      ["the same settings as before", false],
+      ["Branch changed to another branch", true],
+    ])("%s → refused before anything is touched", async (_label, switchBranch) => {
       const c = await loseRecord();
       const headA = await getBranchHead(A);
       const headB = await getBranchHead(B);
-      c.settings.githubBranch = B;
+      if (switchBranch) c.settings.githubBranch = B;
 
       // Both shapes refuse: a Commit and a Sync.
-      await expect(c.manager.commitOnly()).rejects.toBeInstanceOf(RepositoryMismatchError);
-      await expect(c.manager.syncAll()).rejects.toBeInstanceOf(RepositoryMismatchError);
+      await expect(c.manager.commitOnly()).rejects.toBeInstanceOf(PluginDataDamagedError);
+      await expect(c.manager.syncAll()).rejects.toBeInstanceOf(PluginDataDamagedError);
 
-      // Without the guard the vault lost a-only.md here (B lacks it).
+      // Without the guard, with another branch, the vault lost a-only.md here.
       expect(fs.readFileSync(path.join(c.vaultPath, "a-only.md"), "utf8")).toBe("a0\n");
       expect(fs.existsSync(path.join(c.vaultPath, "b-only.md"))).toBe(false);
       expect(c.hotMeta.getRemoteIdentity()).toBeNull();
       expect(await getBranchHead(A)).toBe(headA);
       expect(await getBranchHead(B)).toBe(headB);
+    });
 
-      // [Reset and continue]: the state is cleared, B is recorded, nothing
-      // in the vault is lost.
+    it("[Reinit plugin using Settings] is the way out: the state is rebuilt from GitHub, nothing in the vault is lost", async () => {
+      const c = await loseRecord();
+      c.settings.githubBranch = B;
       await resetKeepingSettings(c);
+      expect(await c.manager.isDataDamaged()).toBe(false);
       await sync2AllAndAssertNoErrors(c);
       expect(c.hotMeta.getRemoteIdentity()).toMatchObject({ branch: B });
       expect(fs.existsSync(path.join(c.vaultPath, "a-only.md"))).toBe(true);
       expect(fs.existsSync(path.join(c.vaultPath, "b-only.md"))).toBe(true);
+      expect(await readRemoteFile(B, "local.md")).toBe("local\n");
     });
   },
 );

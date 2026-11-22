@@ -778,15 +778,12 @@ keeps a copy when History deletes a file; these items wait for the UI.
       stubs only). After a successful Sync, `<configDir>/plugins/git-easy-sync/.runtime/data.json` has the same
       content as the plugin's `data.json`. Start a long Sync, change **Branch** in Settings while it runs, close
       Settings: when the Sync ends, `.runtime/data.json` still names the OLD branch.
-- [ ] 🖥️📱 **The repository record lost, the sync state kept** (new 2026-11-22 — the logic is unit-tested and
-      integration-tested; the window's second text is UI). After a successful Sync, close Obsidian and delete
-      `<configDir>/plugins/git-easy-sync/.runtime/metadata-a.json` and `metadata-b.json`.
-      - Start Obsidian, press **Sync** without touching Settings → it runs as usual; no window.
-      - Repeat, but before **Sync** change **Branch** in Settings → the window opens; **Put back old settings** →
-        the Sync runs against the branch of the last successful sync.
-      - Repeat, also deleting `.runtime/data.json` → the window says the plugin's own records were damaged or
-        removed and has only **Continue** (no **Put back**); **X** → nothing syncs, no file in the vault
-        is gone.
+- [ ] 🖥️📱 **Plugin data damaged** (new 2026-11-23 — the logic is unit- and integration-tested; the window is UI).
+      After a successful Sync, close Obsidian and delete
+      `<configDir>/plugins/git-easy-sync/.runtime/metadata-a.json` and `metadata-b.json`. Start Obsidian: a window
+      "Plugin data damaged — Please open Settings and press [Reset] to recreate all needed data." The timer does not
+      sync. **Sync** and **Commit** show the same window and do nothing; no file in the vault is gone. In Settings,
+      **Reset** → type RESET → **Reinit plugin using Settings**: the next **Sync** works again.
 - [ ] 🖥️📱 **History works right after a Cancel** (new 2026-11-21). Start a Sync, press **Cancel sync**, then
       open a file's History: the list of versions loads (it used to fail with "Sync cancelled" until the next
       sync).

@@ -52,6 +52,20 @@ vi.mock("../src/ui/connection-changed-modal", () => ({
     }
   },
 }));
+// The "Plugin data damaged" window: counted, closed by the test.
+const damaged = vi.hoisted(() => ({ opened: 0, closers: [] as Array<() => void> }));
+vi.mock("../src/ui/plugin-data-damaged-modal", () => ({
+  PluginDataDamagedModal: class {
+    constructor(_app: unknown, private onClosed: () => void) {}
+    open(): void {
+      damaged.opened += 1;
+      damaged.closers.push(() => this.onClosed());
+    }
+    close(): void {
+      this.onClosed();
+    }
+  },
+}));
 vi.mock("../src/ui/create-branch-modal", () => ({
   CreateBranchModal: class {
     async ask(): Promise<boolean> {
@@ -76,7 +90,7 @@ describe("🔑 the \"repository settings changed\" window", () => {
   let saved: any[];
   let resets: number;
   let allowed: string[];
-  let repoState: boolean;
+  let dataDamaged: boolean;
 
   beforeEach(() => {
     Object.assign(ui, { opened: 0, texts: [], steps: [], reasons: [], branchAnswer: false, branchAsked: 0, probeKind: "ok", probeArgs: [] });
@@ -85,7 +99,8 @@ describe("🔑 the \"repository settings changed\" window", () => {
     saved = [];
     resets = 0;
     allowed = [];
-    repoState = false;
+    dataDamaged = false;
+    Object.assign(damaged, { opened: 0, closers: [] });
     p = Object.create(GitHubSyncPlugin.prototype);
     p.app = { vault: new Vault(root) };
     p.logger = { info() {}, warn() {}, error() {} };
@@ -99,7 +114,7 @@ describe("🔑 the \"repository settings changed\" window", () => {
     };
     p.sync2Manager = {
       allowBranchCreation: (b: string) => allowed.push(b),
-      hasRepoState: async () => repoState,
+      isDataDamaged: async () => dataDamaged,
     };
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -222,73 +237,52 @@ describe("🔑 the \"repository settings changed\" window", () => {
     expect(p.settings.githubRepo).toBe("vault");
   });
 
-  // Owner, 2026-11-22 (chapter 6): nothing recorded but sync state on disk
-  // — the record was lost. The copy of the last working connection is the
-  // reference then (the engine refuses the same case: mayRecordFirst).
-  describe("nothing recorded, sync state on disk (the record was lost)", () => {
+  // Owner, 2026-11-23 (chapter 6): sync state on disk but no repository
+  // recorded — nothing in .runtime/ can be trusted, the settings neither.
+  // Every Commit and Sync shows "Plugin data damaged" and does not run; the
+  // repository window is never asked. The way out is a Reset in Settings.
+  describe("plugin data damaged", () => {
     beforeEach(() => {
       p.hotMeta = { getRemoteIdentity: () => null };
-      repoState = true;
-      p.settings.githubRepo = "vault";
+      dataDamaged = true;
     });
 
-    it("the copy names the same repository → no window, go on", async () => {
-      writeCopy({ githubOwner: "me", githubRepo: "vault", githubBranch: "main", githubToken: "old-token" });
-      expect(await gate()).toBe(true);
+    it.each(["user", "auto"] as const)("%s → the damaged window, this run does not run, no repository window", async (origin) => {
+      expect(await gate(origin)).toBe(false);
+      expect(damaged.opened).toBe(1);
       expect(ui.opened).toBe(0);
-    });
-
-    it("the copy names another branch → the window names the new settings; [Put back] → the copy's four fields, go on", async () => {
-      writeCopy({ githubOwner: "me", githubRepo: "vault", githubBranch: "dev", githubToken: "old-token" });
-      ui.steps = ["restore"];
-      expect(await gate()).toBe(true);
-      expect(ui.texts).toEqual([{ owner: "me", repo: "vault", branch: "main" }]);
-      expect(p.settings).toMatchObject({ githubOwner: "me", githubRepo: "vault", githubBranch: "dev", githubToken: "old-token" });
-      expect(saved.length).toBe(1);
-    });
-
-    it("no copy → the window without a repository to name (nothing to put back); X → cancelled, nothing changes", async () => {
-      ui.steps = ["dismiss"];
-      expect(await gate()).toBe(false);
-      expect(ui.texts).toEqual([null]);
+      expect(p.pluginDataDamaged).toBe(true);
       expect(saved).toEqual([]);
       expect(resets).toBe(0);
     });
 
-    it("no copy, [Reset] → GitHub is asked about the repository in Settings, then the reset, go on", async () => {
-      ui.steps = ["reset"];
-      expect(await gate()).toBe(true);
-      expect(ui.probeArgs).toEqual([expect.objectContaining({ owner: "me", repo: "vault", branch: "main" })]);
-      expect(resets).toBe(1);
-    });
-
-    // The UI cannot offer [Put back] here (the button is hidden — pinned
-    // below); if a choice "restore" came anyway, nothing is put back.
-    it("no copy, a \"restore\" anyway → nothing put back, this run is cancelled", async () => {
-      ui.steps = ["restore"];
+    it("whatever the fields say: the same settings as before are not trusted either", async () => {
+      p.settings.githubRepo = "vault";
       expect(await gate()).toBe(false);
-      expect(saved).toEqual([]);
-      expect(p.settings).toMatchObject({ githubRepo: "vault", githubToken: "new-token" });
+      expect(damaged.opened).toBe(1);
     });
 
-    it("no engine (onload failed before it was built) → no window, the run goes on and fails on its own", async () => {
+    it("one window at a time: two runs at once, a third while it is open", async () => {
+      await Promise.all([gate(), gate("auto")]);
+      await gate();
+      expect(damaged.opened).toBe(1);
+      damaged.closers[0]();
+      await gate();
+      expect(damaged.opened).toBe(2);
+    });
+
+    it("not damaged any more (after a Reset) → the flag drops, the run goes on", async () => {
+      await gate();
+      dataDamaged = false;
+      p.settings.githubRepo = "vault";
+      expect(await gate()).toBe(true);
+      expect(p.pluginDataDamaged).toBe(false);
+    });
+
+    it("no engine (onload failed before it was built) → nothing to check, the run goes on and fails on its own", async () => {
       p.sync2Manager = undefined;
       expect(await gate()).toBe(true);
-      expect(ui.opened).toBe(0);
-    });
-
-    it("no copy, an emptied repository field → no window (plain \"not configured\")", async () => {
-      p.settings.githubRepo = "";
-      expect(await gate()).toBe(true);
-      expect(ui.opened).toBe(0);
-    });
-
-    it("the record is there again → the record decides, sync state is not asked", async () => {
-      p.hotMeta = { getRemoteIdentity: () => RECORDED };
-      p.sync2Manager.hasRepoState = async () => {
-        throw new Error("asked");
-      };
-      expect(await gate()).toBe(true);
+      expect(damaged.opened).toBe(0);
     });
   });
 
@@ -367,27 +361,28 @@ describe("🔑 every Commit and Sync asks the window first", () => {
 describe("🔑 the automatic runs and the Settings page reach the window", () => {
   const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
   const tab = fs.readFileSync(path.join(__dirname, "../src/settings/tab.ts"), "utf8");
-  it("the engine asks the copy of the last working connection", () => {
-    expect(main).toMatch(/lastWorkingSettings: \(\) => readSettingsCopy\(this\.app\.vault, manifest\.id\),/);
-  });
+  // Damaged data stops the timer and the start-up sync until a Reset.
   it("the scheduler's isConfigured", () => {
-    expect(main).toMatch(/isConfigured: \(\) => this\.isConfigured\(\) \|\| this\.connectionChangedFromRecord\(\),/);
+    expect(main).toMatch(/isConfigured: \(\) =>\s*!this\.pluginDataDamaged && \(this\.isConfigured\(\) \|\| this\.connectionChangedFromRecord\(\)\),/);
   });
   it("the start-up sync's condition", () => {
-    expect(main).toMatch(/this\.settings\.syncOnStartup &&\s*\(this\.isConfigured\(\) \|\| this\.connectionChangedFromRecord\(\)\)/);
+    expect(main).toMatch(/this\.settings\.syncOnStartup &&\s*!this\.pluginDataDamaged &&\s*\(this\.isConfigured\(\) \|\| this\.connectionChangedFromRecord\(\)\)/);
+  });
+  it("damaged data is checked at start, after initSync2, and shown once the layout is ready", () => {
+    expect(main).toMatch(/await this\.initSync2\(\);\s*this\.pluginDataDamaged = \(await this\.sync2Manager\?\.isDataDamaged\(\)\) \?\? false;/);
+    expect(main).toMatch(/this\.app\.workspace\.onLayoutReady\(\(\) => \{\s*if \(this\.pluginDataDamaged\) this\.showDataDamaged\(\);/);
+  });
+  it("a Reset (either) clears the flag", () => {
+    expect(main).toMatch(/private async reinitRuntimeStores\(\): Promise<void> \{\s*this\.pluginDataDamaged = false;/);
   });
   // A window left from an unloaded instance would run its Reset under the
   // NEW instance (a reload, a self-update), whose manager it does not hold.
   it("the window closes with the plugin (onunload)", () => {
-    expect(main).toMatch(/async onunload\(\): Promise<void> \{\s*this\.connectionModal\?\.close\(\);/);
+    expect(main).toMatch(/async onunload\(\): Promise<void> \{\s*this\.connectionModal\?\.close\(\);\s*this\.dataDamagedModal\?\.close\(\);/);
   });
   it("X is held back while [Reset and continue] works (\"X changes nothing\")", () => {
     const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
     expect(modal).toMatch(/close\(\): void \{\s*if \(this\.busy\) return;\s*super\.close\(\);/);
-  });
-  it("no repository to name → [Put back old settings] is hidden, only [Continue]", () => {
-    const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");
-    expect(modal).toMatch(/const restore = row\.createEl\("button", \{ text: "Put back old settings" \}\);\s*if \(this\.texts === null\) restore\.hide\(\);/);
   });
   // Owner, 2026-11-23: [Continue] first, then [Put back old settings].
   it("the buttons: [Continue] then [Put back old settings]", () => {

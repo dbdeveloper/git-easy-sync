@@ -15,11 +15,6 @@
 // - X, Esc, the phone's back → "dismiss": this Commit / Sync is cancelled
 //   and nothing changes.
 //
-// No repository to name (owner, 2026-11-22): sync state on disk, nothing
-// recorded and no copy of the last working connection — the plugin's own
-// records were damaged. Only [Continue] is offered: there is
-// nothing to put back.
-//
 // The text is the owner's (2026-11-23): one short line naming the NEW
 // settings, so the window fits a phone screen.
 
@@ -34,16 +29,8 @@ export interface ConnectionChangedTexts {
   branch: string;
 }
 
-export function connectionChangedMessage(t: ConnectionChangedTexts | null): string[] {
-  const editors = "Open conflict editors and History tabs close; edits not yet applied in them are lost.";
-  if (t === null) {
-    return [
-      "This vault keeps sync records, but they no longer say which repository they belong to — the plugin's own records were damaged or removed.",
-      "To sync with the repository in Settings, the plugin starts over: everything it keeps is cleared — commits not yet sent, the Deleted bin, conflict records — and the whole vault is checked again. Your files stay as they are.",
-      editors,
-    ];
-  }
-  const v = (s: string) => (s === "" ? "(empty)" : s);
+export function connectionChangedMessage(t: ConnectionChangedTexts): string[] {
+  const v = (x: string) => (x === "" ? "(empty)" : x);
   return [
     `New settings (owner: ${v(t.owner)}, repo: ${v(t.repo)}, branch: ${v(t.branch)}) need a full re-initialization from GitHub.`,
   ];
@@ -55,7 +42,7 @@ export class ConnectionChangedModal extends Modal {
 
   constructor(
     app: App,
-    private readonly texts: ConnectionChangedTexts | null,
+    private readonly texts: ConnectionChangedTexts,
     private readonly onReset: () => Promise<string | null>,
   ) {
     super(app);
@@ -83,7 +70,6 @@ export class ConnectionChangedModal extends Modal {
       const row = this.contentEl.createDiv({ cls: "modal-button-container" });
       const reset = row.createEl("button", { text: "Continue", cls: "mod-warning" });
       const restore = row.createEl("button", { text: "Put back old settings" });
-      if (this.texts === null) restore.hide();
       restore.addEventListener("click", () => {
         if (this.busy) return;
         this.choice = "restore";

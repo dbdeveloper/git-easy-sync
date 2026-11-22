@@ -56,8 +56,6 @@ import DrainJournal from "./drain-journal";
 import ConflictStoreV2 from "./conflict-store-v2";
 import SiblingTx from "./sibling-tx";
 import HotMetadataStore from "./hot-metadata";
-import { mayRecordFirst } from "./engine-connection";
-import type { GitHubSyncSettings } from "../settings/settings";
 import FileBaselinesStore from "./file-baselines";
 import { freeNameFor, needsSanitization, sanitizeFilename } from "./cross-platform";
 import { newBatchId } from "./timestamp-id";
@@ -67,7 +65,7 @@ import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
 import { isOrdinaryFolderGitkeep } from "./change-detector";
 import { DELETED_SHA_HASH } from "./discovery";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, RepositoryMismatchError, UnknownRepoError } from "../errors";
+import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PluginDataDamagedError, PushesRacingError, RateLimitError, RepositoryMismatchError, UnknownRepoError } from "../errors";
 import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
@@ -201,11 +199,6 @@ export interface Sync2ManagerDeps {
   // it syncs with — never otherwise. `retry: false` for a Commit (one
   // attempt), true for a Sync. Absent (unit tests) = not asked.
   repoExists?(opts: { retry: boolean }): Promise<boolean>;
-  // The copy of the last working connection's settings (.runtime/data.json,
-  // settings-copy.ts). Asked only when nothing is recorded but sync state
-  // is on disk — the record was lost — to decide whether the fields may be
-  // recorded (engine-connection.ts mayRecordFirst). Absent = no copy.
-  lastWorkingSettings?(): Promise<Partial<GitHubSyncSettings> | null>;
   // `fullScan`: false for a single-file commit — quick by nature, so
   // the notice layer opens nothing for it.
   onCommitStarted?(fullScan: boolean): void;
@@ -476,24 +469,14 @@ export class Sync2Manager {
         `${current.owner}/${current.repo} (${current.branch})`,
       );
     }
-    // Nothing recorded — but maybe the RECORD was lost while the sync state
-    // stayed (owner, 2026-11-22, chapter 6). Then the copy of the last
-    // working connection decides, before GitHub is asked; a refusal changes
-    // nothing and is the "Repository settings changed" window's question.
-    const first = mayRecordFirst(
-      await this.hasRepoState(),
-      { githubOwner: current.owner, githubRepo: current.repo, githubBranch: current.branch },
-      (await this.deps.lastWorkingSettings?.()) ?? null,
-    );
-    if (!first.allow) {
-      this.deps.logger.error("Sync2: sync state on disk but no repository recorded — the fields are not adopted", {
-        lastWorking: first.copy,
+    // Nothing recorded normally means a fresh install or a Reset — no sync
+    // state either. With state on disk the record was LOST (owner,
+    // 2026-11-23): refused before GitHub is asked, whatever the fields say.
+    if (await this.hasRepoState()) {
+      this.deps.logger.error("Sync2: plugin data damaged — sync state on disk but no repository recorded", {
         given: current,
       });
-      throw new RepositoryMismatchError(
-        first.copy === null ? "an unknown repository" : `${first.copy.owner}/${first.copy.repo} (${first.copy.branch})`,
-        `${current.owner}/${current.repo} (${current.branch})`,
-      );
+      throw new PluginDataDamagedError();
     }
     // Owner, 2026-11-17 (variant "в"): the device records which repository
     // it syncs with ONLY after GitHub confirmed the repository exists. Until
@@ -1853,10 +1836,17 @@ export class Sync2Manager {
     }
   }
 
+  // Plugin data damaged (owner, 2026-11-23): sync state on disk but no
+  // repository recorded. With one recorded the state is not even read.
+  async isDataDamaged(): Promise<boolean> {
+    if (this.deps.hotMeta.getRemoteIdentity() !== null) return false;
+    return this.hasRepoState();
+  }
+
   // Sync state of SOME repository on disk: baselines, a drain journal, or a
-  // queued batch (each built against a repository). Asked only on a first
-  // observation (nothing recorded), so the full bucket read is rare.
-  async hasRepoState(): Promise<boolean> {
+  // queued batch (each built against a repository). Asked only when nothing
+  // is recorded, so the full bucket read is rare.
+  private async hasRepoState(): Promise<boolean> {
     if ((await this.deps.baselines.allPaths()).length > 0) return true;
     if ((await this.deps.journal.load()) !== null) return true;
     return (await this.listQueueIds()).length > 0;

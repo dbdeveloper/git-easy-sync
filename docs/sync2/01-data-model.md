@@ -350,22 +350,24 @@ name that did not exist the engine created that branch on GitHub with the whole
 vault, unasked. The older automatic switch (wipe the records on a mismatch, then
 record the new identity) could also run under a sync still in progress.
 
-**The record lost, the state kept (owner, 2026-11-22).** Nothing recorded normally means
-the first sync of a device or the first after a Reset, with no sync state either; the
-fields are then recorded, nothing is wiped. But the record lives in the two hot metadata
-slots (§1.5.7). If both are damaged or removed while the rest stays — baselines, a drain
-journal, a queued batch — taking the fields would run the old Repo's state against
-whatever they name now: with another branch, every file that branch lacks reads as
-"deleted on GitHub" and leaves the vault (probed against real GitHub, 2026-11-22). So with
-sync state on disk the copy `.runtime/data.json` decides (`mayRecordFirst` in
-`src/sync2/engine-connection.ts`): when it names the same owner, repository and branch as
-the fields, the sync goes on and records them again; otherwise the Commit or Sync is
-refused before GitHub is asked (`RepositoryMismatchError`) — and the window comes first.
-With a copy it names the copy's Repo, and Put back restores the four fields from it.
-Without one there is nothing to name or put back: the window says the plugin's own
-records were damaged or removed and offers only Continue. The former exception
-— an update from a build that did not record the identity records the fields silently —
-is gone (owner, 2026-11-22: no legacy paths).
+**Plugin data damaged (owner, 2026-11-23).** Nothing recorded normally means the first
+sync of a device or the first after a Reset, with no sync state either; the fields are
+then recorded, nothing is wiped. But the record lives in the two hot metadata slots
+(§1.5.7), and one damaged slot is covered by the other. If both are damaged or removed
+while the rest stays — baselines, a drain journal, a queued batch — taking the fields
+would run the old Repo's state against whatever they name now: with another branch,
+every file that branch lacks reads as "deleted on GitHub" and leaves the vault (probed
+against real GitHub, 2026-11-22). The plugin cannot get there by itself — every writer
+of that state checks the record first, and a Reset removes everything at once — only
+something outside it can: a hand deletion, a partial backup restore, another sync tool.
+Then nothing in `.runtime/` can be trusted, the settings neither: every Commit and Sync
+is refused before GitHub is asked, whatever the fields say (`isDataDamaged`,
+`PluginDataDamagedError`), and the person reads "Plugin data damaged. Please open
+Settings and press [Reset] to recreate all needed data." — in a window at start and on
+every Commit or Sync (one at a time), and as the failure text. While it stands the
+timer and the start-up sync do not run. Either way of the Settings Reset clears it. The
+former exception — an update from a build that did not record the identity records the
+fields silently — is gone (no legacy paths).
 
 
 **Not while the fields are being typed.** A change of the token, owner, repository or
@@ -677,7 +679,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `.gitignore-migration-done` | A one-time cleanup of older `.gitignore` rules has run (chapter 2). |
 | `.self-update-applied` | What the plugin's start-up code installed when a new version of the plugin arrived through sync, so the baselines can learn it (chapter 7). |
 | `.token_expired` | The last known state of the GitHub token, for the settings page and the status bar. The value in memory decides; the file only carries it across restarts. |
-| `data.json` | A copy of the plugin's settings file as it was when a drain last ended ok while owner / repository / branch still matched the recorded identity and nobody was editing them in Settings — the settings of the last **working** connection, token included (§1.5.1). Written only when missing or different in content. Its presence says the device has reached its Repo at least once; it goes only with `.runtime/` (a Reset). With the identity record lost but sync state on disk, it decides whether the fields may be recorded again (§1.5.1). Never logged, never synced. |
+| `data.json` | A copy of the plugin's settings file as it was when a drain last ended ok while owner / repository / branch still matched the recorded identity and nobody was editing them in Settings — the settings of the last **working** connection, token included (§1.5.1). Written only when missing or different in content. Its presence says the device has reached its Repo at least once; it goes only with `.runtime/` (a Reset).  What **Put back old settings** restores the token from (§1.5.1). Never logged, never synced. |
 | `commit-stats.json` | Timings from which the Commit estimates how long it will take, to decide whether to show a progress notice (chapter 9). It can never affect data. |
 | `push-queue/<batch>/uploaded-blobs.json` | Contents of a batch already uploaded to GitHub, so a retried send continues instead of uploading again (chapter 4). |
 | `push-queue-staging/` | Where a new batch is assembled before it is moved into the queue in one step (chapter 3). |

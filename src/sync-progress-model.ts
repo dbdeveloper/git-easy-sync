@@ -18,7 +18,7 @@
 // counted too. "Uploading 19 of 19" for one file actually sent read as
 // a lie; "Pushing" names a network operation, not a transfer of data.
 
-import { IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, UnknownRepoError } from "./errors";
+import { IdentityUnverifiedError, NetworkError, PluginDataDamagedError, PushesRacingError, RateLimitError, UnknownRepoError } from "./errors";
 import { localHm } from "./status-bar-model";
 
 export interface SyncProgressNumbers {
@@ -50,6 +50,7 @@ export function syncFailedNoticeText(err: unknown): string {
     }`;
   }
   if (err instanceof UnknownRepoError) return "Sync failed - unknown repo. See Settings for details";
+  if (err instanceof PluginDataDamagedError) return err.message;
   return "Sync failed - see Settings";
 }
 
@@ -61,6 +62,7 @@ export function syncFailedNoticeText(err: unknown): string {
 export function commitWaitsNoticeText(err: unknown): string | null {
   if (err instanceof IdentityUnverifiedError) return `Commit waits for GitHub: ${err.what}`;
   if (err instanceof UnknownRepoError) return "Commit waits for GitHub: unknown repo. See Settings for details";
+  if (err instanceof PluginDataDamagedError) return err.message;
   return null;
 }
 

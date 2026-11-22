@@ -10,7 +10,6 @@
 
 import WorkerClient from "../../../../src/worker/worker-client";
 import type { CancelSignal } from "../../../../src/cancel-signal";
-import * as fs from "fs";
 import { mkdtempSync, rmSync } from "fs";
 import * as os from "os";
 import * as path from "path";
@@ -25,7 +24,6 @@ import Logger from "../../../../src/logger";
 import GI, { whitelistedGitignoreDirs } from "../../../../src/gi";
 import { Sync2Manager } from "../../../../src/sync2/sync2-manager";
 import { engineConnection, engineIdentity } from "../../../../src/sync2/engine-connection";
-import { copySettingsIfWorking, readSettingsCopy } from "../../../../src/sync2/settings-copy";
 import HotMetadataStore from "../../../../src/sync2/hot-metadata";
 import { resetRuntimeState } from "../../../../src/sync2/reset";
 import FileBaselinesStore from "../../../../src/sync2/file-baselines";
@@ -159,15 +157,6 @@ export async function createSync2Client(
     pushPluginsDataJson: opts.pushPluginsDataJson ?? false,
     syncConfigDir: opts.syncConfigDir ?? true,
   };
-
-  // The plugin's own data.json, as Obsidian's saveData leaves it: the copy
-  // of the last working connection is made from these bytes (main.ts
-  // copySettingsAfterSuccessfulSync). Never synced (S1).
-  {
-    const dir = path.join(vaultPath, CONFIG_DIR, "plugins", SELF_PLUGIN_ID);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "data.json"), JSON.stringify(settings, null, 2));
-  }
 
   const logger = new Logger(vault, SELF_PLUGIN_ID, opts.enableLogging ?? false);
   const worker = opts.cancelSignal
@@ -310,16 +299,6 @@ export async function createSync2Client(
     // before a first one is recorded (owner, 2026-11-17, variant "в").
     remoteIdentity: () => engineIdentity(engineSettings),
     repoExists: (o: { retry: boolean }) => client.repoExists(o),
-    // As main.ts: the copy is made after a drain that ended ok, and read
-    // when nothing is recorded but sync state is on disk.
-    afterSuccessfulDrain: async () => {
-      await copySettingsIfWorking(vault, SELF_PLUGIN_ID, {
-        settings,
-        recorded: hotMeta.getRemoteIdentity(),
-        editing: false,
-      });
-    },
-    lastWorkingSettings: () => readSettingsCopy(vault, SELF_PLUGIN_ID),
     conflictAnalyzer,
     cancelSignal: opts.cancelSignal,
     vault,
