@@ -1276,7 +1276,7 @@ export default class GitHubSyncPlugin extends Plugin {
     Object.assign(live, DEFAULT_SETTINGS);
   }
 
-  async resetPluginState(): Promise<void> {
+  async resetPluginState(): Promise<"done" | "drain-stuck"> {
     // RESET-PLUGIN (Phase 1.6) — D1: one recursive wipe of .runtime/
     // instead of per-store cleanup; D4 (reversed): the vault is NOT
     // touched — conflict-copy files stay in place and a later
@@ -1306,13 +1306,10 @@ export default class GitHubSyncPlugin extends Plugin {
       // O3: never wipe under a live drain. The cancel was requested;
       // something (a long network retry) is holding it past the
       // ceiling — tell the user and change nothing.
+      // The Settings tab tells the person (reset-choice.ts).
       this.logger.warn("Reset aborted: the running sync did not finish within the wait limit");
-      new Notice(
-        "Reset aborted: a sync is still finishing. Try again in a moment.",
-        8000,
-      );
       if (this.intervalScheduler) this.intervalScheduler.start();
-      return;
+      return outcome;
     }
 
     // §35: the disk marker died with .runtime/; drop the in-memory
@@ -1328,6 +1325,7 @@ export default class GitHubSyncPlugin extends Plugin {
     await removeResetMarker(this.app.vault, manifest.id);
 
     if (this.intervalScheduler) this.intervalScheduler.start();
+    return outcome;
   }
 
   // ANY Reset (owner, 2026-11-21) closes every diff editor — conflict,

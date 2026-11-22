@@ -35,6 +35,7 @@ import {
   type ProbeHttpGet,
 } from "src/settings/connection-probe";
 import manifest from "../../manifest.json";
+import { runSettingsReset, type ResetChoice } from "src/settings/reset-choice";
 
 // Sync2-only settings tab. Mirrors the shape of GitHubSyncSettings —
 // every input here writes to one field and persists via saveSettings.
@@ -1094,25 +1095,20 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Reset plugin")
       .setDesc(
-        "Wipe ALL plugin state: GitHub token, repository settings, sync " +
-          "history, pending push queue, pending conflicts. Local vault " +
-          "files are untouched. Use this when rotating a leaked token, " +
-          "when troubleshooting, or to fully sever the link to a " +
-          "repository before pointing the plugin at a different one. " +
-          "Irreversible.",
+        "Clear the plugin's data: all of it, the GitHub token and " +
+          "repository settings included, or everything except Settings. " +
+          "Local vault files are untouched. Use this when rotating a " +
+          "leaked token, when troubleshooting, or when the plugin says " +
+          "its data is damaged. Irreversible.",
       )
       .addButton((button) => {
         button
           .setButtonText("Reset")
           .setWarning()
           .onClick(() => {
-            new ResetConfirmModal(this.app, async () => {
+            new ResetConfirmModal(this.app, async (choice: ResetChoice) => {
               try {
-                await this.plugin.resetPluginState();
-                new Notice(
-                  "Plugin reset complete. Re-enter your GitHub settings.",
-                  10000,
-                );
+                new Notice(await runSettingsReset(this.plugin, choice), 10000);
                 this.display();
               } catch (err) {
                 this.plugin.logger.error("Reset failed", `${err}`);
@@ -1276,13 +1272,15 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
 }
 
 // Two-step confirmation for the Reset button. Requires the user to
-// type a fixed phrase before "Confirm reset" becomes clickable —
-// stops the user from one-clicking a destructive action by accident.
+// type a fixed phrase before either reset becomes clickable — stops
+// the user from one-clicking a destructive action by accident. Two
+// ways (owner, 2026-11-23): [Reset all data] and [Reinit plugin using
+// Settings] (reset-choice.ts).
 class ResetConfirmModal extends Modal {
-  private readonly onConfirm: () => Promise<void> | void;
+  private readonly onConfirm: (choice: ResetChoice) => Promise<void> | void;
   private readonly phrase = "RESET";
 
-  constructor(app: App, onConfirm: () => Promise<void> | void) {
+  constructor(app: App, onConfirm: (choice: ResetChoice) => Promise<void> | void) {
     super(app);
     this.onConfirm = onConfirm;
   }
@@ -1293,21 +1291,22 @@ class ResetConfirmModal extends Modal {
 
     contentEl.createEl("p", {
       text:
-        "This resets the plugin to a clean state. It will permanently " +
-        "erase: the GitHub token and repository settings; the sync " +
-        "history; local commits that have not reached GitHub yet; " +
-        "pending conflicts; unsaved edits in open conflict editors; " +
-        "and the plugin's trash (one-cycle recovery copies of recently " +
-        "deleted files). Your notes are not touched. Conflict-copy " +
-        "files in the vault stay in place; if you re-enable the plugin " +
-        "later, it will pick them up as conflicts again. This cannot " +
-        "be undone.",
+        "Both ways erase the sync history, local commits not yet on " +
+        "GitHub, pending conflicts, unsaved edits in open conflict " +
+        "editors and the Deleted bin. Your notes are not touched; " +
+        "conflict-copy files stay and are picked up as conflicts again. " +
+        "This cannot be undone.",
+    });
+    contentEl.createEl("p", {
+      text: "Reset all data: also erases the GitHub token and repository settings.",
+    });
+    contentEl.createEl("p", {
+      text: "Reinit plugin using Settings: keeps Settings; the next sync rebuilds the data from GitHub.",
     });
     contentEl.createEl("p", {
       text: `Type ${this.phrase} below to confirm.`,
     });
 
-    let confirmButton: HTMLButtonElement | null = null;
     const inputEl = contentEl.createEl("input", {
       attr: {
         type: "text",
@@ -1317,11 +1316,6 @@ class ResetConfirmModal extends Modal {
     inputEl.style.width = "100%";
     inputEl.style.padding = "8px";
     inputEl.style.marginBottom = "12px";
-    inputEl.addEventListener("input", () => {
-      if (confirmButton) {
-        confirmButton.disabled = inputEl.value.trim() !== this.phrase;
-      }
-    });
 
     const buttonRow = contentEl.createDiv();
     buttonRow.style.display = "flex";
@@ -1331,15 +1325,22 @@ class ResetConfirmModal extends Modal {
     const cancelButton = buttonRow.createEl("button", { text: "Cancel" });
     cancelButton.addEventListener("click", () => this.close());
 
-    confirmButton = buttonRow.createEl("button", { text: "Confirm reset" });
-    confirmButton.disabled = true;
-    confirmButton.classList.add("mod-warning");
-    confirmButton.addEventListener("click", async () => {
-      this.close();
-      await this.onConfirm();
+    const all = buttonRow.createEl("button", { text: "Reset all data", cls: "mod-warning" });
+    const settings = buttonRow.createEl("button", { text: "Reinit plugin using Settings", cls: "mod-warning" });
+    all.disabled = true;
+    settings.disabled = true;
+    inputEl.addEventListener("input", () => {
+      for (const b of [all, settings]) b.disabled = inputEl.value.trim() !== this.phrase;
     });
+    all.addEventListener("click", () => this.choose("all"));
+    settings.addEventListener("click", () => this.choose("settings"));
 
     inputEl.focus();
+  }
+
+  private choose(choice: ResetChoice): void {
+    this.close();
+    void this.onConfirm(choice);
   }
 
   onClose(): void {

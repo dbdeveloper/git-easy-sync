@@ -52,7 +52,7 @@ interface ResetHandle {
   conflictAnalyzer: unknown;
   app: unknown;
   saveSettings: () => Promise<void>;
-  resetPluginState: () => Promise<void>;
+  resetPluginState: () => Promise<"done" | "drain-stuck">;
 }
 
 // Everything `resetPluginState` touches, and nothing else. The runtime
@@ -113,7 +113,8 @@ describe("resetPluginState keeps every holder of `settings` attached", () => {
     // Exactly what GithubClient does in initSync2: capture the object.
     const clientsView = p.settings;
 
-    await p.resetPluginState();
+    // "done": the Settings tab says "reset complete" only on it.
+    expect(await p.resetPluginState()).toBe("done");
 
     // Now the user types the new credentials — the settings TAB mutates
     // `plugin.settings`, so this is the real path, not a shortcut.

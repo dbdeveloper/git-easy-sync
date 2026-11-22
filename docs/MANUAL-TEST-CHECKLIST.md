@@ -657,6 +657,10 @@ keeps a copy when History deletes a file; these items wait for the UI.
 - [x] Token / owner / repo / branch fields trim input; invalid values produce a clear error (not a silent 404).
 - [x] The settings connection test works and does not disturb sync state.
 - [x] **Reset** (type the confirmation phrase) wipes the token, repo settings, sync history, pending local commits, conflicts, unsaved conflict-editor edits, and the plugin trash (the whole `.runtime/`); vault files are NOT touched — conflict-copy files stay in place and are re-detected as conflicts on re-enable. A `.reset-in-progress` marker in the plugin dir makes an interrupted reset finish on the next load.
+- [ ] **Reset → Reinit plugin using Settings** (new 2026-11-23). Type RESET, press **Reinit plugin using Settings**:
+      the notice says the next sync rebuilds the data from GitHub; the token, owner, repository and branch are
+      still in Settings; the next **Sync** says "Checking all files…" and pushes nothing new for unchanged files.
+      Both buttons stay disabled until RESET is typed.
 - [x] Toggling **"sync config folder"** includes/excludes `.obsidian/*` accordingly.
 - [x] **"Clean logs" shows the live log size (new 2026-10-07, TODO п.36).** With logging on,
       the row reads `Truncate the log. Current log size is 1.2 MB (1 234 567 bytes).`; the

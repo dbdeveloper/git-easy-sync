@@ -316,7 +316,12 @@ asked about them; an emptied field reads "(empty)", an empty branch "main".
 - **X, Esc, the phone's back** — this Commit or Sync does not run; nothing changes. The
   timer asks again on its next tick.
 
-Every Reset — this one and the one in the settings — closes every open diff editor (a
+The Reset in the settings offers both ways (owner, 2026-11-23): **Reset all data** — the
+settings go too, the token included (`resetPluginState`) — and **Reinit plugin using
+Settings** — the same wipe as the window's Continue, the settings stay
+(`resetKeepingSettings`).
+
+Every Reset — this one and the ones in the settings — closes every open diff editor (a
 conflict, a History version, any origin) and every History list, without saving: their
 autosave sessions, the History caches and the conflict ledger go with `.runtime/`, and an
 editor left open would lose its later edits without a word. A Reset is "a tsunami" (owner,

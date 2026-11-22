@@ -727,9 +727,11 @@ Three buttons live in Settings under **.gitignore**:
 
 ### Danger zone
 
-- **Reset plugin** — wipes ALL plugin state: GitHub token,
-  repository settings, sync history, the queue of unsent commits,
-  pending conflicts. Type `RESET` to confirm. Your vault is **not**
+- **Reset plugin** — type `RESET`, then choose. **Reset all data**
+  wipes ALL plugin state: GitHub token, repository settings, sync
+  history, the queue of unsent commits, pending conflicts. **Reinit
+  plugin using Settings** wipes the same except Settings; the next
+  sync rebuilds the data from GitHub. Your vault is **not**
   touched — notes stay, and `<note>.conflict-from-*` copies stay in
   place, to be picked up as local conflicts if you set the plugin up
   again. Use after a suspected token leak or to start clean. Every open
