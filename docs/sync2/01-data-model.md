@@ -598,7 +598,12 @@ own files, whose new version is installed only at the next start (chapter 7).
 
 **Written by** the drain. **Read by** the next Commit, which first replays the lines
 into the baselines and only then looks for changes, and by the next drain, which
-does the same when it starts. Replaying deletes the log.
+does the same when it starts. A line is replayed only when the disk holds it — the
+file hashes to the line's version, or, for a deletion, the file is gone (owner,
+2026-11-23, chapter 6): on a phone a power loss can keep a line while losing the write
+it describes, and a blind replay once turned "the old note is back on disk" into "the
+new one is", so the next Commit sent the old note over the Repo's newer one. A line
+that does not match is dropped, as if never written. Replaying deletes the log.
 
 **Goes away** at the end of a completed drain, after the drain has written the
 baselines itself.

@@ -818,20 +818,24 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
   // drain already settled read as local additions (field: 345, then 7).
   it("§II.19: a COMMIT pass replays the progress log into the baselines BEFORE detecting changes", async () => {
     const SELF = `${CONFIG_DIR}/plugins/${PLUGIN_ID}`;
-    await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: "sa", size: 5 }]);
+    put("a.md", "aaaa\n"); // a line is settled only when the disk holds it (H4)
+    const SA = await calculateGitBlobSHA(new TextEncoder().encode("aaaa\n").buffer as ArrayBuffer);
+    await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: SA, size: 5 }]);
     let seen: unknown = "not called";
     deps.detector.findChanges = async () => {
       seen = await baselinesRef.get("a.md");
       return [];
     };
     await manager.commitOnly();
-    expect(seen).toEqual({ baselineSha: "sa", mtime: 0, size: 5 });
+    expect(seen).toEqual({ baselineSha: SA, mtime: 0, size: 5 });
     expect(await vault.adapter.exists(progressFilePath(SELF))).toBe(false);
   });
 
   it("§II.19: a commit pass does NOT replay while a drain runs (that drain is appending to the log)", async () => {
     const SELF = `${CONFIG_DIR}/plugins/${PLUGIN_ID}`;
-    await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: "sa", size: 5 }]);
+    put("a.md", "aaaa\n"); // a line is settled only when the disk holds it (H4)
+    const SA = await calculateGitBlobSHA(new TextEncoder().encode("aaaa\n").buffer as ArrayBuffer);
+    await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: SA, size: 5 }]);
     deps.detector.findChanges = async () => [];
     (manager as unknown as { running: boolean }).running = true;
     await manager.commitOnly();
@@ -842,7 +846,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
   it("§II.19: a drain starting while a commit-pass replay is in flight WAITS for it (no append racing the delete)", async () => {
     const SELF = `${CONFIG_DIR}/plugins/${PLUGIN_ID}`;
-    await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: "sa", size: 5 }]);
+    put("a.md", "aaaa\n"); // a line is settled only when the disk holds it (H4)
+    const SA = await calculateGitBlobSHA(new TextEncoder().encode("aaaa\n").buffer as ArrayBuffer);
+    await appendProgress(vault.adapter as never, SELF, [{ path: "a.md", sha: SA, size: 5 }]);
     deps.detector.findChanges = async () => [];
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));

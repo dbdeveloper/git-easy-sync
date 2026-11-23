@@ -33,6 +33,7 @@
 // its own (newline-less) last line, which is ignored.
 
 import type { DataAdapter } from "obsidian";
+import { calculateGitBlobSHA } from "../utils";
 
 export const PROGRESS_FILE = "vault-step-progress.jsonl";
 
@@ -108,10 +109,15 @@ export async function appendProgress(
 // Read → apply to the baselines → delete. Idempotent: a crash between
 // applying and deleting replays the same lines to the same result.
 // Returns how many complete lines were applied.
+// `liveSha`: the sha of the file the vault holds now, null when absent —
+// how a line is checked against the disk. The drain passes its own vault
+// reader (the one it writes through, hashing off the main thread); the
+// commit pass reads the adapter.
 export async function replayProgress(
   adapter: DataAdapter,
   pluginDir: string,
   baselines: ProgressBaselines,
+  liveSha: (path: string) => Promise<string | null> = (p) => adapterSha(adapter, p),
 ): Promise<number> {
   const file = progressFilePath(pluginDir);
   if (!(await adapter.exists(file))) return 0;
@@ -133,17 +139,48 @@ export async function replayProgress(
     last.set(rec.path, rec);
     applied++;
   }
+  // ⚠️ ONLY WHAT THE DISK HOLDS (owner, 2026-11-23, chapter 6 H4). Without
+  // fsync (Obsidian Mobile) a power loss can keep this line while losing
+  // the write it describes — e.g. the onload sweep then puts the OLD file
+  // back from its .ges-bak, and a blind replay would call it NEW: the next
+  // Commit sends the old content over GitHub's newer one. So a line is
+  // settled only when the file hashes to its sha (a deletion: when the file
+  // is gone); any other line is dropped — this module's safe direction, the
+  // same as a line never written (one spare commit; the drain asks again).
+  // Only after an interrupted drain, so the reads are rare.
   const writes: Array<{ path: string; baselineSha: string; mtime: number; size: number }> = [];
   const removals: string[] = [];
   for (const rec of last.values()) {
-    if ("deleted" in rec) removals.push(rec.path);
-    else writes.push({ path: rec.path, baselineSha: rec.sha, mtime: 0, size: rec.size });
+    const live = await liveShaOrUnknown(liveSha, rec.path);
+    if ("deleted" in rec) {
+      if (live === null) removals.push(rec.path);
+    } else if (live === rec.sha) {
+      writes.push({ path: rec.path, baselineSha: rec.sha, mtime: 0, size: rec.size });
+    }
   }
   await keepProvenStats(baselines, writes);
   if (writes.length > 0) await baselines.setMany(writes);
   if (removals.length > 0) await baselines.removeMany(removals);
   await adapter.remove(file);
   return applied;
+}
+
+async function adapterSha(adapter: DataAdapter, path: string): Promise<string | null> {
+  if (!(await adapter.exists(path))) return null;
+  return calculateGitBlobSHA(await adapter.readBinary(path));
+}
+
+// An unreadable file proves nothing either way: "unknown" settles no line,
+// neither a write (no sha matches it) nor a deletion (it is not null).
+async function liveShaOrUnknown(
+  liveSha: (path: string) => Promise<string | null>,
+  path: string,
+): Promise<string | null | "unknown"> {
+  try {
+    return await liveSha(path);
+  } catch {
+    return "unknown";
+  }
 }
 
 export async function clearProgress(

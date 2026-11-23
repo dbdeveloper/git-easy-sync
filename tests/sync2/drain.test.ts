@@ -192,7 +192,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
   // progress log goes into the baselines.
   const SELF_DIR = `.obsidian/plugins/${PLUGIN_ID}`;
   const replayLog = (): Promise<number> =>
-    replayProgress(vault.adapter as never, SELF_DIR, makeDeps().baselines);
+    replayProgress(vault.adapter as never, SELF_DIR, makeDeps().baselines, async (p) => (await vaultFiles.read(p))?.sha ?? null);
 
   const makeDeps = (over?: Partial<DrainDeps>): DrainDeps => ({
     vault: vault as never,
