@@ -69,7 +69,7 @@ import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError,
 import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary";
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
-import { clearProgress, replayProgress } from "./vault-step-progress";
+import { clearProgress, progressFilePath, replayProgress } from "./vault-step-progress";
 
 // ── DrainStatus (unchanged shape — the Settings tab renders it) ─────
 
@@ -1843,10 +1843,15 @@ export class Sync2Manager {
     return this.hasRepoState();
   }
 
-  // Sync state of SOME repository on disk: baselines, a drain journal, or a
-  // queued batch (each built against a repository). Asked only when nothing
-  // is recorded, so the full bucket read is rare.
+  // Sync state of SOME repository on disk: baselines, a drain journal, a
+  // queued batch, or the progress log (each built against a repository; a
+  // pull-only first drain killed mid-way leaves only the log — and the
+  // commit pass would replay its lines into the baselines right after the
+  // identity check). Asked only when nothing is recorded, so the full
+  // bucket read is rare.
   private async hasRepoState(): Promise<boolean> {
+    const pluginDir = `${this.deps.vault.configDir}/plugins/${this.deps.selfPluginId}`;
+    if (await this.deps.vault.adapter.exists(normalizePath(progressFilePath(pluginDir)))) return true;
     if ((await this.deps.baselines.allPaths()).length > 0) return true;
     if ((await this.deps.journal.load()) !== null) return true;
     return (await this.listQueueIds()).length > 0;

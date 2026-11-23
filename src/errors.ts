@@ -195,7 +195,8 @@ export class IdentityUnverifiedError extends SyncError {
   }
 }
 
-// Sync state on disk (baselines, a drain journal, a queued batch) but no
+// Sync state on disk (baselines, a drain journal, a queued batch, the
+// progress log) but no
 // repository recorded: both hot metadata slots were lost (owner, 2026-11-23).
 // The plugin cannot get there by itself — only something outside it can
 // (a hand deletion, a partial backup restore, another sync tool). Nothing in

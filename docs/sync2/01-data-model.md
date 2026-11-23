@@ -354,7 +354,8 @@ record the new identity) could also run under a sync still in progress.
 sync of a device or the first after a Reset, with no sync state either; the fields are
 then recorded, nothing is wiped. But the record lives in the two hot metadata slots
 (§1.5.7), and one damaged slot is covered by the other. If both are damaged or removed
-while the rest stays — baselines, a drain journal, a queued batch — taking the fields
+while the rest stays — baselines, a drain journal, a queued batch, the progress log —
+taking the fields
 would run the old Repo's state against whatever they name now: with another branch,
 every file that branch lacks reads as "deleted on GitHub" and leaves the vault (probed
 against real GitHub, 2026-11-22). The plugin cannot get there by itself — every writer

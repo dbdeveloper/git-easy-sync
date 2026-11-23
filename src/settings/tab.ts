@@ -1289,23 +1289,14 @@ class ResetConfirmModal extends Modal {
     const { contentEl, titleEl } = this;
     titleEl.setText("Reset plugin?");
 
+    // Short enough for a phone (owner, 2026-11-23). X / Esc cancel.
     contentEl.createEl("p", {
-      text:
-        "Both ways erase the sync history, local commits not yet on " +
-        "GitHub, pending conflicts, unsaved edits in open conflict " +
-        "editors and the Deleted bin. Your notes are not touched; " +
-        "conflict-copy files stay and are picked up as conflicts again. " +
-        "This cannot be undone.",
+      text: "Erases sync history, unsent commits, conflicts and the Deleted bin. Your notes stay.",
     });
     contentEl.createEl("p", {
-      text: "Reset all data: also erases the GitHub token and repository settings.",
+      text: "Reset all data also erases the token and repository settings.",
     });
-    contentEl.createEl("p", {
-      text: "Reinit plugin using Settings: keeps Settings; the next sync rebuilds the data from GitHub.",
-    });
-    contentEl.createEl("p", {
-      text: `Type ${this.phrase} below to confirm.`,
-    });
+    contentEl.createEl("p", { text: `Type ${this.phrase} to confirm.` });
 
     const inputEl = contentEl.createEl("input", {
       attr: {
@@ -1317,13 +1308,9 @@ class ResetConfirmModal extends Modal {
     inputEl.style.padding = "8px";
     inputEl.style.marginBottom = "12px";
 
-    const buttonRow = contentEl.createDiv();
-    buttonRow.style.display = "flex";
-    buttonRow.style.gap = "8px";
-    buttonRow.style.justifyContent = "flex-end";
-
-    const cancelButton = buttonRow.createEl("button", { text: "Cancel" });
-    cancelButton.addEventListener("click", () => this.close());
+    // The other windows' button row; wraps on a narrow screen.
+    const buttonRow = contentEl.createDiv({ cls: "modal-button-container" });
+    buttonRow.style.flexWrap = "wrap";
 
     const all = buttonRow.createEl("button", { text: "Reset all data", cls: "mod-warning" });
     const settings = buttonRow.createEl("button", { text: "Reinit plugin using Settings", cls: "mod-warning" });

@@ -656,7 +656,7 @@ keeps a copy when History deletes a file; these items wait for the UI.
 
 - [x] Token / owner / repo / branch fields trim input; invalid values produce a clear error (not a silent 404).
 - [x] The settings connection test works and does not disturb sync state.
-- [x] **Reset** (type the confirmation phrase) wipes the token, repo settings, sync history, pending local commits, conflicts, unsaved conflict-editor edits, and the plugin trash (the whole `.runtime/`); vault files are NOT touched — conflict-copy files stay in place and are re-detected as conflicts on re-enable. A `.reset-in-progress` marker in the plugin dir makes an interrupted reset finish on the next load.
+- [x] **Reset → Reset all data** (type the confirmation phrase; before 2026-11-23 the only way) wipes the token, repo settings, sync history, pending local commits, conflicts, unsaved conflict-editor edits, and the plugin trash (the whole `.runtime/`); vault files are NOT touched — conflict-copy files stay in place and are re-detected as conflicts on re-enable. A `.reset-in-progress` marker in the plugin dir makes an interrupted reset finish on the next load.
 - [ ] **Reset → Reinit plugin using Settings** (new 2026-11-23). Type RESET, press **Reinit plugin using Settings**:
       the notice says the next sync rebuilds the data from GitHub; the token, owner, repository and branch are
       still in Settings; the next **Sync** says "Checking all files…" and pushes nothing new for unchanged files.

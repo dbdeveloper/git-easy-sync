@@ -1319,8 +1319,12 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     };
     let asked: number;
     let drained: boolean;
-    const seed = async (what: "baselines" | "journal" | "queue") => {
-      if (what === "baselines") {
+    const seed = async (what: "baselines" | "journal" | "queue" | "progress log") => {
+      if (what === "progress log") {
+        // A pull-only first drain killed mid-way leaves only this: no
+        // journal (nothing pushed), no baselines yet (written at the end).
+        await appendProgress(vault.adapter as never, `${CONFIG_DIR}/plugins/${PLUGIN_ID}`, [{ path: "a.md", sha: "sa", size: 5 }]);
+      } else if (what === "baselines") {
         await baselinesRef.setMany([
           { path: "a.md", baselineSha: "sha-a", mtime: 0, size: 1 },
           { path: "b.md", baselineSha: "sha-b", mtime: 0, size: 1 },
@@ -1352,7 +1356,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       manager = new Sync2Manager(deps);
     };
 
-    it.each(["baselines", "journal", "queue"] as const)(
+    it.each(["baselines", "journal", "queue", "progress log"] as const)(
       "%s left → damaged; Sync and Commit refused before GitHub is asked; nothing recorded, nothing touched",
       async (what) => {
         await seed(what);

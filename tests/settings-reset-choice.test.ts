@@ -52,6 +52,9 @@ describe("🔑 the Settings Reset window", () => {
     );
     expect(tab).toMatch(/for \(const b of \[all, settings\]\) b\.disabled = inputEl\.value\.trim\(\) !== this\.phrase;/);
   });
+  it("the button row is the other windows' one and wraps on a phone", () => {
+    expect(tab).toMatch(/const buttonRow = contentEl\.createDiv\(\{ cls: "modal-button-container" \}\);\s*buttonRow\.style\.flexWrap = "wrap";/);
+  });
   it("each button runs its own reset", () => {
     expect(tab).toMatch(/all\.addEventListener\("click", \(\) => this\.choose\("all"\)\);/);
     expect(tab).toMatch(/settings\.addEventListener\("click", \(\) => this\.choose\("settings"\)\);/);
