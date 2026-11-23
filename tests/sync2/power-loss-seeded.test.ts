@@ -13,9 +13,9 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as crypto from "crypto";
-import { Vault } from "../../mock-obsidian";
+import { TFile, Vault } from "../../mock-obsidian";
 import FileBaselinesStore from "../../src/sync2/file-baselines";
-import { AtomicWriteRecovery, stagingPathFor } from "../../src/sync2/atomic-write";
+import { AtomicWriteRecovery, atomicWriteFile, modifyMarkerPathFor, stagingPathFor } from "../../src/sync2/atomic-write";
 import { appendProgress, replayProgress } from "../../src/sync2/vault-step-progress";
 import { calculateGitBlobSHA } from "../../src/utils";
 
@@ -54,6 +54,66 @@ describe("🔑 H4: the sweep restores the old note, the progress line claims the
 
       expect(fs.readFileSync(path.join(f.root, "n.md"), "utf8")).toBe("old\n");
       expect((await f.baselines.get("n.md"))?.baselineSha).toBe(oldSha); // consistent: no local edit
+    } finally {
+      f.cleanup();
+    }
+  });
+});
+
+// H5 (owner, 2026-11-23). The in-place write stages the new bytes in
+// .ges-tmp, then raises a marker, then modifies the note. The marker used
+// to be empty: its presence alone sent the sweep to install the staged file
+// — and after a power loss the marker can be durable while the staged
+// bytes are not, so a torn file went over a good note (and the next Commit
+// sent it). The marker now carries the sha the staged bytes must hash to,
+// as the self-update marker always did; the sweep installs only on a match.
+describe("🔑 H5: the in-place write's marker proves the staged bytes complete", () => {
+  it("a torn staged file is never installed: the note stays, the leftovers go", async () => {
+    const f = fixture();
+    try {
+      fs.writeFileSync(path.join(f.root, "m.md"), "good old content\n");
+      fs.writeFileSync(path.join(f.root, stagingPathFor("m.md", "tmp")), "new cont"); // torn
+      fs.writeFileSync(path.join(f.root, modifyMarkerPathFor("m.md")), await sha("new content, complete\n"));
+      const r = await new AtomicWriteRecovery(f.vault as never, f.baselines).sweep();
+      expect(fs.readFileSync(path.join(f.root, "m.md"), "utf8")).toBe("good old content\n");
+      expect(fs.existsSync(path.join(f.root, stagingPathFor("m.md", "tmp")))).toBe(false);
+      expect(fs.existsSync(path.join(f.root, modifyMarkerPathFor("m.md")))).toBe(false);
+      expect(r.appliedPaths).toEqual([]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("an empty marker proves nothing: not installed", async () => {
+    const f = fixture();
+    try {
+      fs.writeFileSync(path.join(f.root, "m.md"), "good old content\n");
+      fs.writeFileSync(path.join(f.root, stagingPathFor("m.md", "tmp")), "whatever\n");
+      fs.writeFileSync(path.join(f.root, modifyMarkerPathFor("m.md")), "");
+      await new AtomicWriteRecovery(f.vault as never, f.baselines).sweep();
+      expect(fs.readFileSync(path.join(f.root, "m.md"), "utf8")).toBe("good old content\n");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("the write itself puts the staged bytes' sha into the marker", async () => {
+    const f = fixture();
+    try {
+      fs.writeFileSync(path.join(f.root, "m.md"), "old\n");
+      const v = f.vault as unknown as {
+        getAbstractFileByPath: (p: string) => unknown;
+        modifyBinary: (file: unknown, b: ArrayBuffer) => Promise<void>;
+        adapter: { write: (p: string, d: string) => Promise<void> };
+      };
+      v.getAbstractFileByPath = (p) => (fs.existsSync(path.join(f.root, p)) ? new TFile(p) : null);
+      const markers: string[] = [];
+      v.modifyBinary = async () => {
+        markers.push(fs.readFileSync(path.join(f.root, modifyMarkerPathFor("m.md")), "utf8"));
+        throw new Error("power loss mid-modify");
+      };
+      await expect(atomicWriteFile(f.vault as never, "m.md", enc("new\n"))).rejects.toThrow("power loss");
+      expect(markers).toEqual([await sha("new\n")]);
     } finally {
       f.cleanup();
     }

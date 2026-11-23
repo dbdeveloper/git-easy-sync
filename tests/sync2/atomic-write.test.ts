@@ -307,7 +307,7 @@ describe("AtomicWriteRecovery.sweep", () => {
     // configDir/plugins/<id>/.
     fs.writeFileSync(path.join(f.root, "x.md"), "old-bytes");
     fs.writeFileSync(path.join(f.root, "x.ges-tmp.md"), "new-bytes");
-    fs.writeFileSync(path.join(f.root, ".x.md.ges-tmp."), "");
+    fs.writeFileSync(path.join(f.root, ".x.md.ges-tmp."), await calculateGitBlobSHA(bytesOf("new-bytes"))); // the sha the staged bytes must hash to (H5)
     const recovery = new AtomicWriteRecovery(
       f.vault as unknown as import("obsidian").Vault,
       f.store,
@@ -493,7 +493,7 @@ describe("AtomicWriteRecovery — modify-in-place markers (forward-recovery)", (
       const tmpPath = stagingPathFor(targetPath, "tmp");
       fs.writeFileSync(path.join(f.root, tmpPath), Buffer.from(newBytes));
       const markerPath = modifyMarkerPathFor(targetPath);
-      fs.writeFileSync(path.join(f.root, markerPath), "");
+      fs.writeFileSync(path.join(f.root, markerPath), await calculateGitBlobSHA(newBytes)); // the sha the staged bytes must hash to (H5)
 
       const sweep = new AtomicWriteRecovery(
         f.vault as unknown as import("obsidian").Vault,
@@ -525,7 +525,7 @@ describe("AtomicWriteRecovery — modify-in-place markers (forward-recovery)", (
       const tmpPath = stagingPathFor(targetPath, "tmp");
       fs.writeFileSync(path.join(f.root, tmpPath), Buffer.from(newBytes));
       const markerPath = modifyMarkerPathFor(targetPath);
-      fs.writeFileSync(path.join(f.root, markerPath), "");
+      fs.writeFileSync(path.join(f.root, markerPath), await calculateGitBlobSHA(newBytes)); // the sha the staged bytes must hash to (H5)
 
       const sweep = new AtomicWriteRecovery(
         f.vault as unknown as import("obsidian").Vault,
@@ -552,7 +552,7 @@ describe("AtomicWriteRecovery — modify-in-place markers (forward-recovery)", (
       const tmpPath = stagingPathFor(targetPath, "tmp");
       fs.writeFileSync(path.join(f.root, tmpPath), Buffer.from(newBytes));
       const markerPath = modifyMarkerPathFor(targetPath);
-      fs.writeFileSync(path.join(f.root, markerPath), "");
+      fs.writeFileSync(path.join(f.root, markerPath), await calculateGitBlobSHA(newBytes)); // the sha the staged bytes must hash to (H5)
 
       const sweep = new AtomicWriteRecovery(
         f.vault as unknown as import("obsidian").Vault,
@@ -636,7 +636,7 @@ describe("AtomicWriteRecovery — modify-in-place markers (forward-recovery)", (
       fs.writeFileSync(path.join(f.root, tmpPath), Buffer.from(newBytes));
       const markerPath = modifyMarkerPathFor(targetPath);
       expect(markerPath).toBe("Notes/..gitignore.ges-tmp.");
-      fs.writeFileSync(path.join(f.root, markerPath), "");
+      fs.writeFileSync(path.join(f.root, markerPath), await calculateGitBlobSHA(newBytes)); // the sha the staged bytes must hash to (H5)
 
       const sweep = new AtomicWriteRecovery(
         f.vault as unknown as import("obsidian").Vault,

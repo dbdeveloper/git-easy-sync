@@ -299,11 +299,10 @@ export async function atomicWriteFile(
       //      forward-recovery context).
       //
       // Crash recovery (AtomicWriteRecovery.sweep):
-      //   - marker + ges-tmp present → remove(target), rename
-      //     ges-tmp → target, remove(marker). Forward-completes
-      //     the operation. (Recovery runs at onload before any
-      //     editor is open, so the rename's side-effect of closing
-      //     the editor is moot.)
+      //   - marker + ges-tmp present, the tmp hashes to the marker's
+      //     sha → remove(target), rename ges-tmp → target,
+      //     remove(marker). Forward-completes the operation. Any other
+      //     tmp (torn, or an empty marker) → dropped, the target stays.
       //   - marker without ges-tmp → just remove(marker). Step 5
       //     ran (ges-tmp gone) but step 6 crashed; the modify
       //     completed successfully and the marker is a stale
@@ -322,9 +321,14 @@ export async function atomicWriteFile(
       // signal that distinguishes this from a rename-strategy
       // in-flight tmp.
       await vault.adapter.writeBinary(tmpPath, bytes);
-      // Step 2: drop the marker. From this point on, recovery
-      // treats the tmp as forward-complete material.
-      await vault.adapter.write(markerPath, "");
+      // Step 2: drop the marker, carrying the sha the staged bytes MUST
+      // hash to (owner, 2026-11-23, chapter 6 H5) — as the self-update
+      // marker always did (vault-file-reader.ts). Its presence alone would
+      // prove only that step 1 RETURNED; on a phone (no fsync) the marker
+      // can be durable while the staged bytes are not, and the sweep then
+      // installed a torn file over a good note. Small files only (≤ the
+      // size gate), so the hash is cheap.
+      await vault.adapter.write(markerPath, await calculateGitBlobSHA(bytes));
       const tModify0 = performance.now();
       try {
         // Step 3: write new bytes in place. Editor stays attached.
@@ -626,12 +630,18 @@ export class AtomicWriteRecovery {
     // 3. `.ges-tmp.` modify-in-place markers. The marker tells us
     // "this path's modify-in-place was started but the cleanup
     // step never ran." Forward-complete: rename the matching
-    // `.ges-tmp` over the target. (Recovery happens at onload
-    // before any editor is open, so the rename's side-effect of
-    // closing an editor on the target is moot.)
+    // `.ges-tmp` over the target — ONLY when the staged bytes hash to
+    // the sha the marker carries (owner, 2026-11-23, chapter 6 H5): after
+    // a power loss the marker can be durable while the staged bytes are
+    // not. A torn tmp, or an empty marker (nothing to prove it), is
+    // dropped and the target left as it is. The self-update staging
+    // shares this marker shape and always carried the sha.
+    // ⚠️ Usually at onload before any editor is open — but not on a
+    // mid-session enable or a self-update reload: then the rename
+    // replaces a file an editor may show.
     //
-    //   - marker + .ges-tmp present → remove target, rename
-    //     ges-tmp → target. Forward-completes the modify.
+    //   - marker + .ges-tmp present, sha matches → remove target,
+    //     rename ges-tmp → target. Forward-completes the modify.
     //   - marker without .ges-tmp → defensive cleanup of marker
     //     (we have no bytes to land; something unexpected
     //     happened upstream).
@@ -639,7 +649,15 @@ export class AtomicWriteRecovery {
       try {
         const tmpPath = stagingPathFor(finalPath, "tmp");
         const tmpExists = await this.vault.adapter.exists(tmpPath);
-        if (tmpExists) {
+        const want = tmpExists ? (await this.vault.adapter.read(markerPath)).trim() : "";
+        // An empty marker matches no sha: nothing proves the tmp complete.
+        const complete =
+          tmpExists &&
+          (await calculateGitBlobSHA(await this.vault.adapter.readBinary(tmpPath))) === want;
+        if (tmpExists && !complete) {
+          await this.vault.adapter.remove(tmpPath);
+          cleaned++;
+        } else if (tmpExists) {
           // remove target (if present) THEN rename — Capacitor on
           // iOS/Android does not overwrite via rename, so the
           // remove is necessary; on POSIX it's a tiny overhead.
