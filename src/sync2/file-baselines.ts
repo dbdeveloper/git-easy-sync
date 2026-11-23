@@ -50,6 +50,9 @@ import { atomicWriteFile } from "./atomic-write";
 
 // Frozen on-disk layout — see header.
 export const BASELINE_BUCKET_COUNT = 64;
+// The buckets' folder under .runtime/ (also named by main.ts's start-up
+// restoreMissingFromBackup).
+export const BASELINES_DIRNAME = "file-baselines";
 // Memory-only: how many buckets the cache holds. Tunable at runtime,
 // injectable in tests.
 export const BASELINE_MRU_CAPACITY = 6;
@@ -124,7 +127,7 @@ export default class FileBaselinesStore {
 
   private baselinesDir(): string {
     return normalizePath(
-      `${this.vault.configDir}/plugins/${this.selfPluginId}/.runtime/file-baselines`,
+      `${this.vault.configDir}/plugins/${this.selfPluginId}/.runtime/${BASELINES_DIRNAME}`,
     );
   }
 

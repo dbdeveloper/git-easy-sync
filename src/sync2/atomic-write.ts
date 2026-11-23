@@ -2,7 +2,7 @@
 // Vladyslav Kozlovskyy <dbdevelop@gmail.com>, 2026.
 // AGPL-3.0 — see LICENSE.
 
-import { TFile, Vault } from "obsidian";
+import { normalizePath, TFile, Vault } from "obsidian";
 import { calculateGitBlobSHA } from "../utils";
 import type FileBaselinesStore from "./file-baselines";
 import { safeRename } from "./cross-platform";
@@ -66,6 +66,49 @@ export const SYNC_BAK_SUFFIX = ".ges-bak";
 // target user is Capacitor mobile + macOS/Linux desktop where
 // trailing dots work cleanly.
 export const SYNC_MOD_MARKER_SUFFIX = ".ges-tmp.";
+
+// A file the rename strategy was caught writing: the old one already moved
+// to its .ges-bak, the new one not yet renamed in — only the backup is on
+// disk. Put it back (chapter 6 Q4, owner 2026-11-23). Run at the very top of
+// initSync2, before any store reads these files: a store that loaded one
+// then saw it EMPTY, and the self-update settle wrote a baseline bucket back
+// with only its own rows — the others were lost. Scope: the given files and
+// the files directly in the given folders; only "target missing, backup
+// present". Everything else (both present, any .ges-tmp, every other path)
+// stays for AtomicWriteRecovery.sweep, which runs later. Returns the paths
+// put back.
+export async function restoreMissingFromBackup(
+  vault: Vault,
+  scope: { dirs: string[]; files: string[] },
+): Promise<string[]> {
+  const candidates = new Set(scope.files.map((f) => normalizePath(f)));
+  for (const dir of scope.dirs) {
+    try {
+      if (!(await vault.adapter.exists(dir))) continue;
+      for (const file of (await vault.adapter.list(dir)).files) {
+        const parsed = parseStagingPath(file);
+        // Only backups name a candidate (an I/O shortcut — the check below
+        // asks for the backup again anyway).
+        if (parsed?.which === "bak") candidates.add(normalizePath(parsed.finalPath));
+      }
+    } catch {
+      // unreadable folder: the sweep tries again later
+    }
+  }
+  const restored: string[] = [];
+  for (const target of candidates) {
+    const bak = stagingPathFor(target, "bak");
+    try {
+      if (!(await vault.adapter.exists(bak))) continue;
+      if (await vault.adapter.exists(target)) continue; // both: the sweep decides
+      await vault.adapter.rename(bak, target);
+      restored.push(target);
+    } catch {
+      // best-effort: the sweep tries again later
+    }
+  }
+  return restored;
+}
 
 // modifyMarkerPathFor: returns the modify-in-place marker path
 // for a given target. Same folder, dot-prefixed basename,

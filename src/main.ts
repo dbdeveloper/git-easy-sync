@@ -73,8 +73,8 @@ import { copySettingsIfWorking, readSettingsCopy } from "./sync2/settings-copy";
 import { ConnectionChangedModal } from "./ui/connection-changed-modal";
 import { PluginDataDamagedModal } from "./ui/plugin-data-damaged-modal";
 import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
-import FileBaselinesStore from "./sync2/file-baselines";
-import { AtomicWriteRecovery, atomicWriteFile } from "./sync2/atomic-write";
+import FileBaselinesStore, { BASELINES_DIRNAME } from "./sync2/file-baselines";
+import { AtomicWriteRecovery, atomicWriteFile, restoreMissingFromBackup } from "./sync2/atomic-write";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
 import { CancelSignal } from "./cancel-signal";
 import GitignoreInvariants from "./sync2/gitignore-invariants";
@@ -92,7 +92,7 @@ import DeletedStore from "./diff2/deleted-store";
 import { HistoryCache, historyReferencedShas } from "./diff2/history-cache";
 import { Sync2Manager, type DrainStatus } from "./sync2/sync2-manager";
 import { IntervalScheduler } from "./sync2/interval-scheduler";
-import ConflictStoreV2 from "./sync2/conflict-store-v2";
+import ConflictStoreV2, { CONFLICTS_FILE } from "./sync2/conflict-store-v2";
 import BatchWriter from "./sync2/batch-writer";
 import BatchClaimer from "./sync2/get-batch";
 import SyncStore from "./sync2/sync-store";
@@ -1479,6 +1479,19 @@ export default class GitHubSyncPlugin extends Plugin {
       this.workerClient,
     );
     this.githubClient = client;
+    // Before ANY store reads .runtime/ (chapter 6 Q4, owner 2026-11-23): a
+    // store file the rename strategy was caught writing — only its .ges-bak
+    // on disk — goes back first. Read missing, it was taken as empty, and
+    // the self-update settle below then wrote a baseline bucket back with
+    // only its own rows. The rest of the recovery stays with the sweep.
+    {
+      const runtime = normalizePath(`${this.app.vault.configDir}/plugins/${manifest.id}/.runtime`);
+      const restored = await restoreMissingFromBackup(this.app.vault, {
+        dirs: [`${runtime}/${BASELINES_DIRNAME}`],
+        files: [`${runtime}/${CONFLICTS_FILE}`],
+      });
+      if (restored.length > 0) this.logger.warn("initSync2: store files put back from their backup", { restored });
+    }
     const hotMeta = new HotMetadataStore({
       vault: this.app.vault,
       selfPluginId: manifest.id,
@@ -1513,10 +1526,13 @@ export default class GitHubSyncPlugin extends Plugin {
         err: describeError(err),
       });
     }
-    // AtomicWriteRecovery sweep runs AFTER ConflictStore.load (see
-    // block below) so the sweep can resolve `.ges-tmp` staging
-    // files owned by conflict records via record.theirsBlobSha
-    // SHA-verify, not just snapshot-based reasoning.
+    // ⚠️ The settle above runs BEFORE the AtomicWriteRecovery sweep below,
+    // and that order is load-bearing (startup-recovery-order.test.ts): after
+    // a power loss the new main.js, its old .ges-bak and the applied record
+    // can all be on disk; the sweep compares main.js with its baseline, so
+    // with the settle first the backup is dropped — swapped, the sweep put
+    // the OLD build back. (The old reason, "the sweep resolves .ges-tmp
+    // owned by conflict records", is gone since THE SWITCH.)
     // D5 (DOT-FILES §5): a .gitignore is honoured at the vault root,
     // at <configDir>, and one level under <configDir>/plugins/ — and
     // nowhere else. Without this the matcher would walk and obey a
