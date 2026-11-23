@@ -108,19 +108,25 @@ export async function appendProgress(
 
 // Read → apply to the baselines → delete. Idempotent: a crash between
 // applying and deleting replays the same lines to the same result.
-// Returns how many complete lines were applied.
-// `liveSha`: the sha of the file the vault holds now, null when absent —
-// how a line is checked against the disk. The drain passes its own vault
-// reader (the one it writes through, hashing off the main thread); the
-// commit pass reads the adapter.
+// Returns how many complete lines were read, and how many of them the
+// disk had undone (dropped) — the only field evidence that one ever did.
+// `disk`: how a line is checked against the vault — a file's size (null:
+// absent) and its sha. The drain passes its own vault reader (the one it
+// writes through, hashing off the main thread); the commit pass reads the
+// adapter.
+export interface ProgressDisk {
+  size(path: string): Promise<number | null>;
+  sha(path: string): Promise<string | null>;
+}
+
 export async function replayProgress(
   adapter: DataAdapter,
   pluginDir: string,
   baselines: ProgressBaselines,
-  liveSha: (path: string) => Promise<string | null> = (p) => adapterSha(adapter, p),
-): Promise<number> {
+  disk: ProgressDisk = adapterDisk(adapter),
+): Promise<{ lines: number; dropped: number }> {
   const file = progressFilePath(pluginDir);
-  if (!(await adapter.exists(file))) return 0;
+  if (!(await adapter.exists(file))) return { lines: 0, dropped: 0 };
   const raw = await adapter.read(file);
   // ONLY COMPLETE LINES — a torn append has no trailing newline.
   const complete = raw.slice(0, raw.lastIndexOf("\n") + 1);
@@ -139,47 +145,64 @@ export async function replayProgress(
     last.set(rec.path, rec);
     applied++;
   }
-  // ⚠️ ONLY WHAT THE DISK HOLDS (owner, 2026-11-23, chapter 6 H4). Without
-  // fsync (Obsidian Mobile) a power loss can keep this line while losing
-  // the write it describes — e.g. the onload sweep then puts the OLD file
-  // back from its .ges-bak, and a blind replay would call it NEW: the next
-  // Commit sends the old content over GitHub's newer one. So a line is
-  // settled only when the file hashes to its sha (a deletion: when the file
-  // is gone); any other line is dropped — this module's safe direction, the
-  // same as a line never written (one spare commit; the drain asks again).
-  // Only after an interrupted drain, so the reads are rare.
+  // ⚠️ NEVER A LINE THE DISK HAS UNDONE (owner, 2026-11-23, chapter 6 H4).
+  // Without fsync (Obsidian Mobile) a power loss can keep this line while
+  // losing the write it describes: the onload sweep then puts the OLD file
+  // back from its .ges-bak, and a blind replay called it NEW — the next
+  // Commit sent the old content over GitHub's newer one (seeded on a test
+  // disk; never seen on a device). So a line is dropped when the disk still
+  // holds the OLD version (the current baseline) or no file at all — for a
+  // deletion, when the file is still there. Anything else is settled: the
+  // new version, and also a file the person edited after the drain stopped
+  // (a Cancel, a lost network) — dropping that one turned an ordinary edit
+  // into a conflict (321a266, fixed here). A dropped line is this module's
+  // safe direction, the same as a line never written (the drain asks
+  // again). Cheap: a size that differs from the baseline's settles without
+  // reading; only an equal size (or a baseline of unknown size 0) is
+  // hashed.
   const writes: Array<{ path: string; baselineSha: string; mtime: number; size: number }> = [];
   const removals: string[] = [];
+  const current = await baselines.getMany([...last.keys()]);
+  let dropped = 0;
   for (const rec of last.values()) {
-    const live = await liveShaOrUnknown(liveSha, rec.path);
-    if ("deleted" in rec) {
-      if (live === null) removals.push(rec.path);
-    } else if (live === rec.sha) {
-      writes.push({ path: rec.path, baselineSha: rec.sha, mtime: 0, size: rec.size });
+    const keep = await lineStands(disk, rec, current.get(rec.path));
+    if (!keep) {
+      dropped++;
+      continue;
     }
+    if ("deleted" in rec) removals.push(rec.path);
+    else writes.push({ path: rec.path, baselineSha: rec.sha, mtime: 0, size: rec.size });
   }
   await keepProvenStats(baselines, writes);
   if (writes.length > 0) await baselines.setMany(writes);
   if (removals.length > 0) await baselines.removeMany(removals);
   await adapter.remove(file);
-  return applied;
+  return { lines: applied, dropped };
 }
 
-async function adapterSha(adapter: DataAdapter, path: string): Promise<string | null> {
-  if (!(await adapter.exists(path))) return null;
-  return calculateGitBlobSHA(await adapter.readBinary(path));
+function adapterDisk(adapter: DataAdapter): ProgressDisk {
+  return {
+    size: async (p) => (await adapter.stat(p))?.size ?? null,
+    sha: async (p) => ((await adapter.exists(p)) ? calculateGitBlobSHA(await adapter.readBinary(p)) : null),
+  };
 }
 
-// An unreadable file proves nothing either way: "unknown" settles no line,
-// neither a write (no sha matches it) nor a deletion (it is not null).
-async function liveShaOrUnknown(
-  liveSha: (path: string) => Promise<string | null>,
-  path: string,
-): Promise<string | null | "unknown"> {
+// Does this line still stand against the disk? An unreadable file proves
+// nothing: the line is dropped (the drain asks again).
+async function lineStands(
+  disk: ProgressDisk,
+  rec: ProgressRecord,
+  base: { baselineSha: string; size: number } | undefined,
+): Promise<boolean> {
   try {
-    return await liveSha(path);
+    const size = await disk.size(rec.path);
+    if ("deleted" in rec) return size === null;
+    if (size === null) return false;
+    if (base === undefined) return true; // no old version to have come back
+    if (base.size > 0 && size !== base.size) return true; // not the old version
+    return (await disk.sha(rec.path)) !== base.baselineSha;
   } catch {
-    return "unknown";
+    return false;
   }
 }
 

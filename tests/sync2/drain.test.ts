@@ -191,8 +191,11 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
   // §II.19 — what the next commit pass does first: the previous run's
   // progress log goes into the baselines.
   const SELF_DIR = `.obsidian/plugins/${PLUGIN_ID}`;
-  const replayLog = (): Promise<number> =>
-    replayProgress(vault.adapter as never, SELF_DIR, makeDeps().baselines, async (p) => (await vaultFiles.read(p))?.sha ?? null);
+  const replayLog = (): Promise<{ lines: number; dropped: number }> =>
+    replayProgress(vault.adapter as never, SELF_DIR, makeDeps().baselines, {
+      size: async (p) => (await vaultFiles.stat(p))?.size ?? null,
+      sha: async (p) => (await vaultFiles.read(p))?.sha ?? null,
+    });
 
   const makeDeps = (over?: Partial<DrainDeps>): DrainDeps => ({
     vault: vault as never,
@@ -3028,6 +3031,76 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(baselines.has(notYet)).toBe(false);
   });
 
+  // Owner, 2026-11-23 (chapter 6, H4 rule A). 321a266 dropped every
+  // progress line whose file differed from the pulled version — also a file
+  // the person EDITED after the drain stopped — and the next Sync turned
+  // that ordinary edit into a conflict (probed: text and binary alike). A
+  // line is dropped only when the disk holds the OLD version again.
+  const cancelHalfway = async () => {
+    let writes = 0;
+    return drainOnce(
+      makeDeps({
+        cancelRequested: () => writes >= 2,
+        vaultFiles: new Proxy(vaultFiles, {
+          get(t, prop, recv) {
+            if (prop === "write") {
+              return async (...args: unknown[]) => {
+                writes++;
+                return (t as unknown as Record<string, (...a: unknown[]) => unknown>).write(...args);
+              };
+            }
+            return Reflect.get(t, prop, recv);
+          },
+        }) as unknown as typeof vaultFiles,
+      }),
+    );
+  };
+  for (const ext of ["md", "png"] as const) {
+    it(`🔑 cancel mid Vault-step, then the person edits a pulled file (.${ext}) → the next Sync sends the edit, no conflict`, async () => {
+      const files: Record<string, string> = {};
+      for (let i = 0; i < 4; i++) files[`p${i}.${ext}`] = `base ${i}\n`;
+      baseCommit = await world.commitFiles(files);
+      for (const [p, content] of Object.entries(files)) {
+        baselines.set(p, { baselineSha: await sha(content), mtime: 50, size: enc(content).byteLength });
+        vaultFiles.files.set(p, { content, mtime: 50 });
+      }
+      const remoteEdits: Record<string, string> = {};
+      for (let i = 0; i < 4; i++) remoteEdits[`p${i}.${ext}`] = `REMOTE ${i}\n`;
+      await world.commitFiles(remoteEdits);
+      const r1 = await cancelHalfway();
+      expect(r1.status).toBe("cancelled");
+      const p = r1.vaultStepWrites[0];
+      const edited = `${remoteEdits[p]}my edit\n`;
+      vaultFiles.files.set(p, { content: edited, mtime: 200 });
+      expect(await replayLog()).toMatchObject({ dropped: 0 });
+      expect(baselines.get(p)?.baselineSha).toBe(await sha(remoteEdits[p]));
+      await stageBatch({ [p]: edited }, 200); // the commit pass records the edit
+      const r2 = await drainOnce(makeDeps());
+      expect(r2.status).toBe("ok");
+      expect(dec(world.headFiles().get(p)!.bytes)).toBe(edited);
+      expect(world.branchHeads.size).toBe(0); // no conflict branch
+    });
+  }
+
+  it("🔑 cancel after a push, then the person edits the pushed file → settled, the next Sync sends the edit", async () => {
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 4; i++) files[`p${i}.md`] = `REMOTE ${i}\n`;
+    await world.commitFiles(files);
+    baseCommit = null;
+    vaultFiles.files.set("local.md", { content: "LOCAL\n", mtime: 100 });
+    await stageBatch({ "local.md": "LOCAL\n" });
+    const r1 = await cancelHalfway();
+    expect(r1.pushedCommits).toHaveLength(1);
+    vaultFiles.files.set("local.md", { content: "LOCAL\nmore\n", mtime: 300 });
+    await replayLog();
+    expect(baselines.get("local.md")?.baselineSha).toBe(await sha("LOCAL\n"));
+    await stageBatch({ "local.md": "LOCAL\nmore\n" }, 300);
+    const r2 = await drainOnce(makeDeps());
+    expect(r2.status).toBe("ok");
+    expect(dec(world.headFiles().get("local.md")!.bytes)).toBe("LOCAL\nmore\n");
+    expect(world.branchHeads.size).toBe(0);
+  });
+
   // Field (2026-10-10, phone): after the resumed first sync, the NEXT
   // commit pass re-read and re-hashed all 471 files. The commit pass that
   // ran just before the resume had proven most of them and recorded their
@@ -3499,7 +3572,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(await vault.adapter.exists(progressFilePath(SELF_DIR))).toBe(false);
     // A later writer moves a.md on; nothing may put A1 back.
     baselines.set("a.md", { baselineSha: await sha("A2\n"), mtime: 9, size: 3 });
-    expect(await replayLog()).toBe(0);
+    expect((await replayLog()).lines).toBe(0);
     expect(baselines.get("a.md")!.baselineSha).toBe(await sha("A2\n"));
   });
 

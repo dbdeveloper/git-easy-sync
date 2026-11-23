@@ -1136,13 +1136,16 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   // the resume that the files it already wrote are in sync. Replayed
   // first, so no stale line can land after a newer baseline write.
   {
-    const n = await replayProgress(
+    const replayed = await replayProgress(
       deps.vault.adapter,
       selfPluginDir,
       deps.baselines,
-      async (p) => (await deps.vaultFiles.read(p))?.sha ?? null,
+      {
+        size: async (p) => (await deps.vaultFiles.stat(p))?.size ?? null,
+        sha: async (p) => (await deps.vaultFiles.read(p))?.sha ?? null,
+      },
     );
-    if (n > 0) deps.logger?.info("progress log replayed into the baselines", { lines: n });
+    if (replayed.lines > 0) deps.logger?.info("progress log replayed into the baselines", replayed);
   }
 
   // §12.5 sweep, drain-START edition: reap sync_store blobs orphaned

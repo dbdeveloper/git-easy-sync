@@ -76,7 +76,7 @@ describe("the Vault-step progress log", () => {
       ]);
       await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "b.md", ...b }]);
 
-      const n = await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
+      const { lines: n } = await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
       expect(n).toBe(3);
       expect(f.map.get("a.md")).toEqual({ baselineSha: a.sha, mtime: 0, size: 5 });
       expect(f.map.get("b.md")).toEqual({ baselineSha: b.sha, mtime: 0, size: 7 });
@@ -128,7 +128,7 @@ describe("the Vault-step progress log", () => {
       const a = await put(f.adapter, "a.md", "aaaa\n");
       await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "a.md", ...a }]);
       await f.adapter.append(progressFilePath(PLUGIN_DIR), '{"path":"b.md","sha":"s');
-      const n = await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
+      const { lines: n } = await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
       expect(n).toBe(1);
       expect(f.map.has("a.md")).toBe(true);
       expect(f.map.has("b.md")).toBe(false);
@@ -154,40 +154,94 @@ describe("the Vault-step progress log", () => {
     }
   });
 
-  // Owner, 2026-11-23 (chapter 6, H4). Without fsync (Obsidian Mobile) a
-  // line can reach the disk while the write it describes does not. Replay
-  // settles a line only when the disk holds it: a file with the line's
-  // content, or — for a deletion — no file. A dropped line is the module's
-  // own safe direction ("a crash between the write and the line loses one
-  // line"): the drain asks again.
-  describe("🔑 a line is settled only when the disk holds it", () => {
-    it("the file holds other content (the write was lost) → the baseline stays, the line goes", async () => {
+  // Owner, 2026-11-23 (chapter 6, H4, rule A). Without fsync (Obsidian
+  // Mobile) a power loss can keep a line while the start-up sweep puts the
+  // OLD file back. Replay then drops the line — the disk still holds the old
+  // version (the baseline), or no file; for a deletion, the file is still
+  // there. Anything else is settled: the new version, and a file the person
+  // edited after the drain stopped (dropping that turned an ordinary edit
+  // into a conflict). A dropped line is the module's own safe direction.
+  describe("🔑 a line the disk has undone is dropped; anything else is settled", () => {
+    const seed = async (f: ReturnType<typeof fixture>, oldText: string, newText: string, disk: string) => {
+      const old = await put(f.adapter, "n.md", oldText);
+      f.map.set("n.md", { baselineSha: old.sha, mtime: 9, size: old.size });
+      const nw = await put(f.adapter, "n.md", newText);
+      await f.adapter.write("n.md", disk);
+      await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "n.md", ...nw }]);
+      return { old, nw };
+    };
+    it("the disk holds the OLD version again (the sweep restored it) → dropped, the baseline stays", async () => {
       const f = fixture();
       try {
-        f.map.set("n.md", { baselineSha: "old-sha", mtime: 9, size: 4 });
-        const nw = await put(f.adapter, "n.md", "new from github\n");
-        await f.adapter.write("n.md", "old\n"); // what the disk really holds
-        await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "n.md", ...nw }]);
-        await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
-        expect(f.map.get("n.md")).toEqual({ baselineSha: "old-sha", mtime: 9, size: 4 });
+        const { old } = await seed(f, "old\n", "new from github\n", "old\n");
+        expect(await replayProgress(f.adapter, PLUGIN_DIR, f.baselines)).toEqual({ lines: 1, dropped: 1 });
+        expect(f.map.get("n.md")).toEqual({ baselineSha: old.sha, mtime: 9, size: 4 });
         expect(await f.adapter.exists(progressFilePath(PLUGIN_DIR))).toBe(false);
       } finally {
         f.cleanup();
       }
     });
-    it("the same size, other bytes → not settled (the size is not the proof)", async () => {
+    it("the person edited the pulled file after the drain stopped → settled (no conflict later)", async () => {
       const f = fixture();
       try {
-        const nw = await put(f.adapter, "n.md", "abc\n");
-        await f.adapter.write("n.md", "xyz\n");
-        await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "n.md", ...nw }]);
-        await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
-        expect(f.map.has("n.md")).toBe(false);
+        const { nw } = await seed(f, "old\n", "new from github\n", "new from github\nmy edit\n");
+        expect(await replayProgress(f.adapter, PLUGIN_DIR, f.baselines)).toEqual({ lines: 1, dropped: 0 });
+        expect(f.map.get("n.md")?.baselineSha).toBe(nw.sha);
       } finally {
         f.cleanup();
       }
     });
-    it("the file is absent → not settled", async () => {
+    it("the same size as the old version, other bytes → hashed, settled", async () => {
+      const f = fixture();
+      try {
+        const { nw } = await seed(f, "abc\n", "new\n", "xyz\n");
+        await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
+        expect(f.map.get("n.md")?.baselineSha).toBe(nw.sha);
+      } finally {
+        f.cleanup();
+      }
+    });
+    it("a baseline of unknown size 0 holding the old version → still hashed, dropped", async () => {
+      const f = fixture();
+      try {
+        const { old } = await seed(f, "old\n", "new from github\n", "old\n");
+        f.map.set("n.md", { baselineSha: old.sha, mtime: 0, size: 0 });
+        await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
+        expect(f.map.get("n.md")?.baselineSha).toBe(old.sha);
+      } finally {
+        f.cleanup();
+      }
+    });
+    it("a size different from the old version settles without reading the file", async () => {
+      const f = fixture();
+      try {
+        const { nw } = await seed(f, "old\n", "new from github\n", "new from github\n");
+        let hashed = 0;
+        await replayProgress(f.adapter, PLUGIN_DIR, f.baselines, {
+          size: async (p) => (await f.adapter.stat(p))?.size ?? null,
+          sha: async () => {
+            hashed++;
+            return null;
+          },
+        });
+        expect(hashed).toBe(0);
+        expect(f.map.get("n.md")?.baselineSha).toBe(nw.sha);
+      } finally {
+        f.cleanup();
+      }
+    });
+    it("no baseline yet (a first pull) → settled", async () => {
+      const f = fixture();
+      try {
+        const nw = await put(f.adapter, "n.md", "new\n");
+        await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "n.md", ...nw }]);
+        await replayProgress(f.adapter, PLUGIN_DIR, f.baselines);
+        expect(f.map.get("n.md")?.baselineSha).toBe(nw.sha);
+      } finally {
+        f.cleanup();
+      }
+    });
+    it("the file is absent → dropped", async () => {
       const f = fixture();
       try {
         await appendProgress(f.adapter, PLUGIN_DIR, [{ path: "n.md", sha: "s", size: 3 }]);
@@ -219,9 +273,10 @@ describe("the Vault-step progress log", () => {
         { path: "a.md", sha: "sa", size: 5 },
         { path: "gone.md", deleted: true },
       ]);
-      await replayProgress(f.adapter, PLUGIN_DIR, f.baselines, async () => {
+      const eio = async (): Promise<never> => {
         throw new Error("EIO");
-      });
+      };
+      await replayProgress(f.adapter, PLUGIN_DIR, f.baselines, { size: eio, sha: eio });
       expect(f.map.has("a.md")).toBe(false);
       expect(f.map.get("gone.md")).toEqual({ baselineSha: "old", mtime: 9, size: 3 });
     } finally {
@@ -232,7 +287,7 @@ describe("the Vault-step progress log", () => {
   it("no file → nothing to do, nothing written", async () => {
     const f = fixture();
     try {
-      expect(await replayProgress(f.adapter, PLUGIN_DIR, f.baselines)).toBe(0);
+      expect((await replayProgress(f.adapter, PLUGIN_DIR, f.baselines)).lines).toBe(0);
       expect(f.map.size).toBe(0);
     } finally {
       f.cleanup();

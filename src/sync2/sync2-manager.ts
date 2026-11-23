@@ -1021,13 +1021,13 @@ export class Sync2Manager {
     if (this.running) return;
     const work = (async () => {
       try {
-        const n = await replayProgress(
+        const replayed = await replayProgress(
           this.deps.vault.adapter,
           `${this.deps.vault.configDir}/plugins/${this.deps.selfPluginId}`,
           this.deps.baselines,
         );
-        if (n > 0) {
-          this.deps.logger.info("progress log replayed into the baselines", { lines: n });
+        if (replayed.lines > 0) {
+          this.deps.logger.info("progress log replayed into the baselines", replayed);
         }
       } catch (err) {
         // Cost, never correctness (§IV.2 row 7a): a failed replay means

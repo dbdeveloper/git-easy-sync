@@ -598,12 +598,18 @@ own files, whose new version is installed only at the next start (chapter 7).
 
 **Written by** the drain. **Read by** the next Commit, which first replays the lines
 into the baselines and only then looks for changes, and by the next drain, which
-does the same when it starts. A line is replayed only when the disk holds it — the
-file hashes to the line's version, or, for a deletion, the file is gone (owner,
-2026-11-23, chapter 6): on a phone a power loss can keep a line while losing the write
-it describes, and a blind replay once turned "the old note is back on disk" into "the
-new one is", so the next Commit sent the old note over the Repo's newer one. A line
-that does not match is dropped, as if never written. Replaying deletes the log.
+does the same when it starts. A line the disk has undone is not replayed (owner,
+2026-11-23, chapter 6): when the file holds the OLD version again (its baseline) or is
+gone — for a deletion, when the file is still there. On a phone a power loss can keep a
+line while losing the write it describes; the start-up recovery then puts the old note
+back, and a blind replay would call it new, so the next Commit would send the old note
+over the Repo's newer one (found on a seeded test disk; never seen on a device). Any
+other content is replayed — the new version, and also a file the person edited after
+the drain stopped. A dropped line counts as never written: the drain asks GitHub
+again. The price: right after an interrupted sync, undoing a just-pulled change to
+exactly the old text, or deleting a just-pulled new file, looks the same as the power
+loss — that file comes back from the Repo once (nothing is lost). The check reads a
+file only when its size equals the old version's. Replaying deletes the log.
 
 **Goes away** at the end of a completed drain, after the drain has written the
 baselines itself.
