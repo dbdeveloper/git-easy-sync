@@ -18,6 +18,7 @@ import FileBaselinesStore from "../../src/sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile, modifyMarkerPathFor, stagingPathFor } from "../../src/sync2/atomic-write";
 import { appendProgress, replayProgress } from "../../src/sync2/vault-step-progress";
 import { calculateGitBlobSHA } from "../../src/utils";
+import { runSelfUpdateBootloader } from "../../src/sync2/plugin-update-bootloader";
 
 const PLUGIN_DIR = ".obsidian/plugins/git-easy-sync";
 const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
@@ -28,7 +29,8 @@ function fixture() {
   fs.mkdirSync(path.join(root, PLUGIN_DIR, ".runtime"), { recursive: true });
   const vault = new Vault(root);
   const baselines = new FileBaselinesStore({ vault: vault as never, selfPluginId: "git-easy-sync" });
-  return { root, vault, baselines, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
+  const abs = (p: string) => path.join(root, p);
+  return { root, vault, baselines, abs, cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
 // H4 (owner, 2026-11-23). A pulled note was written by the rename strategy
@@ -118,4 +120,63 @@ describe("🔑 H5: the in-place write's marker proves the staged bytes complete"
       f.cleanup();
     }
   });
+});
+
+// H8 (owner, 2026-11-24: accepted, pinned). A self-update apply that fails
+// once (the bootloader returns "failed" at main.js, manifest.json or
+// styles.css) is FINISHED by the same start's sweep: all three files new,
+// nothing left over, the staged bytes sha-checked. Not a mix of versions —
+// so the sweep must keep installing our own staged pairs; skipping them
+// would leave an old manifest.json beside a new main.js. (A rename that
+// fails for good, in the sweep too, leaves main.js missing — the H14 class,
+// a stated limit.)
+describe("🔑 H8: a failed self-update apply is finished by the sweep", () => {
+  const NAMES: Array<[string, string, string]> = [
+    ["main.js", "main.ges-tmp.js", ".main.js.ges-tmp."],
+    ["manifest.json", "manifest.ges-tmp.json", ".manifest.json.ges-tmp."],
+    ["styles.css", "styles.ges-tmp.css", ".styles.css.ges-tmp."],
+  ];
+  for (const k of [0, 1, 2]) {
+    it(`fails at ${NAMES[k][0]} → after the sweep all three are new, nothing left`, async () => {
+      const f = fixture();
+      try {
+        for (const [final, tmp, marker] of NAMES) {
+          fs.writeFileSync(f.abs(`${PLUGIN_DIR}/${final}`), `OLD ${final}`);
+          fs.writeFileSync(f.abs(`${PLUGIN_DIR}/${tmp}`), `NEW ${final}`);
+          fs.writeFileSync(f.abs(`${PLUGIN_DIR}/${marker}`), await sha(`NEW ${final}`));
+        }
+        const real = f.vault.adapter;
+        const failing = new Proxy(real, {
+          get(t, prop, recv) {
+            if (prop === "rename") {
+              return async (a: string, b: string) => {
+                if (a.endsWith(NAMES[k][1])) throw new Error("rename refused");
+                return (t as unknown as { rename: (x: string, y: string) => Promise<void> }).rename(a, b);
+              };
+            }
+            const v = Reflect.get(t, prop, recv);
+            return typeof v === "function" ? v.bind(t) : v;
+          },
+        });
+        const res = await runSelfUpdateBootloader({
+          adapter: failing as never,
+          pluginDir: PLUGIN_DIR,
+          computeSha: calculateGitBlobSHA,
+          reloadPlugin: () => {},
+          scheduleReload: () => {},
+          log: () => {},
+        });
+        expect(res).toMatchObject({ action: "failed", failedFile: NAMES[k][0] });
+
+        await new AtomicWriteRecovery(f.vault as never, f.baselines).sweep(); // later on the same start
+
+        for (const [final] of NAMES) {
+          expect(fs.readFileSync(f.abs(`${PLUGIN_DIR}/${final}`), "utf8")).toBe(`NEW ${final}`);
+        }
+        expect(fs.readdirSync(f.abs(PLUGIN_DIR)).filter((x) => x.includes("ges-"))).toEqual([]);
+      } finally {
+        f.cleanup();
+      }
+    });
+  }
 });

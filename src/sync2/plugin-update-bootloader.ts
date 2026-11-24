@@ -47,6 +47,12 @@
 // provides a free defense-in-depth layer — if the bootloader is
 // somehow bypassed (e.g., a code bug at the very top of main()
 // causes onload to fall through), the sweep catches the same case.
+// It also FINISHES an apply that failed here (the loop below stops at
+// the first failed file): the same start's sweep installs every pair
+// still staged — sha-checked — so the update ends complete, not mixed
+// (chapter 6 H8, power-loss-seeded.test.ts; owner 2026-11-24). Only a
+// rename that keeps failing, in the sweep too, can leave main.js
+// missing — the H14 class, a stated limit.
 
 import type { DataAdapter } from "obsidian";
 import { addRecheckPaths } from "./recheck-paths";
