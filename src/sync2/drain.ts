@@ -1371,15 +1371,33 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
               ) {
                 return statusFromError(restored.error, result);
               }
-              deps.logger?.error?.("The branch was deleted on GitHub and its last commit is gone — sending the whole vault again", {
-                err: String(restored.error),
+              // ⚠️ The branch may be BACK (owner, 2026-11-25, chapter 6
+              // H11): the client retries a ref create after a lost answer,
+              // and when GitHub had applied the first one the retry answers
+              // 422 "Reference already exists". Read the head again before
+              // concluding the commit is gone — a full rebuild of a branch
+              // that is there wipes the baselines, the ledger and the
+              // anchor for nothing.
+              const again = await deps.network.run(() => deps.client.getGuardedHead());
+              if (again.error !== null) return statusFromError(again.error, result);
+              if (again.result !== null) {
+                deps.logger?.warn?.("The branch was deleted on GitHub — it is back (restored by our earlier request or by another device)", {
+                  head: again.result,
+                  err: String(restored.error),
+                });
+                headHash = again.result;
+              } else {
+                deps.logger?.error?.("The branch was deleted on GitHub and its last commit is gone — sending the whole vault again", {
+                  err: String(restored.error),
+                });
+                return result("rebuild-needed");
+              }
+            } else {
+              deps.logger?.error?.("The branch was deleted on GitHub — restored it at this device's last synced commit", {
+                commit: baseHash,
               });
-              return result("rebuild-needed");
+              headHash = baseHash;
             }
-            deps.logger?.error?.("The branch was deleted on GitHub — restored it at this device's last synced commit", {
-              commit: baseHash,
-            });
-            headHash = baseHash;
           } else {
             // Synced before, but nothing to put back: the repository was
             // recreated empty, or there is no anchor.
