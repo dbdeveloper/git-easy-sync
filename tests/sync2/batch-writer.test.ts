@@ -735,6 +735,35 @@ describe("BatchWriter (Phase 2 group B)", () => {
     expect(fs.readFileSync(path.join(dir, "ua.md"), "utf8")).toBe(canonical);
   });
 
+  // Owner, 2026-11-24 (chapter 6, H10). The write-back rewrites the
+  // PERSON'S note; the canonical bytes exist only in memory. A plain write
+  // truncates the file first, so a process killed mid-write left the note
+  // cut short — its unsent edits gone, and the next Commit sending the
+  // remains. It goes through atomicWriteFile: the note on disk is always
+  // the old one or the new one.
+  it("🔑 H10: the write-back never writes the note in place with a plain write; a kill mid-write keeps the old note", async () => {
+    putVaultFile("crlf.md", "one\r\ntwo\r\n");
+    const ops: string[] = [];
+    const killed = wrapVault(
+      {
+        // The process dies while the new bytes are being written — wherever
+        // they are written.
+        write: async (...a: unknown[]) => {
+          if (typeof a[0] === "string" && !a[0].includes(".runtime")) throw new Error("killed mid-write");
+          return (vault.adapter as unknown as Record<string, AnyFn>).write(...a);
+        },
+        writeBinary: async (...a: unknown[]) => {
+          if (typeof a[0] === "string" && !a[0].includes(".runtime")) throw new Error("killed mid-write");
+          return (vault.adapter as unknown as Record<string, AnyFn>).writeBinary(...a);
+        },
+      },
+      ops,
+    );
+    await makeWriter({ vault: killed }).writeBatch([modified("crlf.md")]).catch(() => {});
+    expect(ops.filter((o) => o === "write:crlf.md" || o === "writeBinary:crlf.md")).toEqual([]);
+    expect(fs.readFileSync(path.join(dir, "crlf.md"), "utf8")).toBe("one\r\ntwo\r\n");
+  });
+
   it("🔑 GITKEEP I4: a non-empty .gitkeep is truncated to zero ON DISK and committed empty, with its own WARN", async () => {
     for (const p of ["notes/.gitkeep", ".mydir/.gitkeep"]) {
       warnings = [];

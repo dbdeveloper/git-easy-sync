@@ -391,7 +391,12 @@ export default class BatchWriter {
         this.autoCanonicalize(),
     );
     if (canon.changed && writeBack) {
-      await this.vault.adapter.write(path, canon.content as string);
+      // Crash-safe (owner, 2026-11-24, chapter 6 H10): this rewrites the
+      // PERSON'S note, and the canonical bytes exist only here. A plain
+      // write truncates first — a process killed mid-write left the note
+      // cut short, its unsent edits gone. atomicWriteFile leaves the old
+      // note or the new one; a small note keeps its open editor's cursor.
+      await atomicWriteFile(this.vault, path, canon.bytes);
       // WARN (ARCHITECTURE "Log levels"): the file changed without a person.
       if (isGitkeep(path)) {
         // GITKEEP I4 (owner, 2026-10-28): its own words, not "canonicalized".
