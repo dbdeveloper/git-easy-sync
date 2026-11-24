@@ -371,11 +371,25 @@ export async function atomicWriteFile(
       // can be durable while the staged bytes are not, and the sweep then
       // installed a torn file over a good note. Small files only (≤ the
       // size gate), so the hash is cheap.
-      await vault.adapter.write(markerPath, await calculateGitBlobSHA(bytes));
+      const wantSha = await calculateGitBlobSHA(bytes);
+      await vault.adapter.write(markerPath, wantSha);
       const tModify0 = performance.now();
+      let modified = false;
       try {
         // Step 3: write new bytes in place. Editor stays attached.
-        await modBin.call(vault, existing, bytes);
+        try {
+          await modBin.call(vault, existing, bytes);
+        } catch (err) {
+          // H18 (owner, 2026-11-24, chapter 6): the in-place write failed
+          // while the plugin keeps running (an I/O error, not a kill) —
+          // the note may now be torn. Write the new bytes once more and
+          // read them back; only then is the write done. If that fails
+          // too, the staged copy and its marker stay for the next start's
+          // sweep (removing them here left a torn note with no good copy,
+          // read by the next Commit as an edit).
+          await rewriteAndCheck(vault, path, bytes, wantSha, err);
+        }
+        modified = true;
         const tRest0 = performance.now();
         // Step 4: caller updates snapshot.
         if (afterCommit) {
@@ -404,7 +418,13 @@ export async function atomicWriteFile(
           }
         }
       } catch (err) {
-        // Best-effort cleanup; sweep handles whatever's left.
+        // The note never got the new bytes (rewriteAndCheck failed too):
+        // keep the staged copy and its marker for the next start's sweep.
+        if (!modified) throw err;
+        // The note holds the new bytes; a later step failed (the caller's
+        // afterCommit, a cleanup remove). It is the person's note again
+        // now — an editor may already have saved over it — so it is never
+        // touched; best-effort cleanup, and the error goes to the caller.
         try {
           await vault.adapter.remove(markerPath);
         } catch {
@@ -428,6 +448,29 @@ export async function atomicWriteFile(
   // leave a dead tab) and reopens it fresh + cursor after; no-op for new files / nothing open
   // / no hook. This is what makes a background sync-pull into an open file safe too.
   await withViewPreserve(path, () => renameStrategyWrite(vault, path, bytes, afterCommit));
+}
+
+// H18: after a failed in-place write, write the new bytes once more and
+// read them back. A plain write, not a rename of the staged copy: the note
+// is never missing (a rename on Capacitor needs the note removed first, and
+// a second failure there left NO note in this session — the next Commit
+// would read a deletion). Done only when the note reads back as the new
+// bytes; otherwise the original error is thrown and the staged pair stays
+// for the next start's sweep.
+async function rewriteAndCheck(
+  vault: Vault,
+  path: string,
+  bytes: ArrayBuffer,
+  wantSha: string,
+  original: unknown,
+): Promise<void> {
+  try {
+    await vault.adapter.writeBinary(path, bytes);
+    if ((await calculateGitBlobSHA(await vault.adapter.readBinary(path))) === wantSha) return;
+  } catch {
+    // fall through: the original error is the one the caller sees
+  }
+  throw original;
 }
 
 // The crash-safe atomic write: stage new bytes in .ges-tmp → move any live file aside to
