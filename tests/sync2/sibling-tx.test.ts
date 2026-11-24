@@ -158,7 +158,7 @@ describe("SiblingTx (§II.11 / §VIII C.14-22)", () => {
     expect(fs.existsSync(markAbs())).toBe(false);
   });
 
-  it("C.15: crash between the mark and a full new-file write (absent OR torn) → BACKWARD: metadata untouched, artifact cleaned, unmark", async () => {
+  it("C.15: crash between the mark and a full new-file write (absent OR torn) → BACKWARD: metadata untouched, a torn copy KEPT (owner A), unmark", async () => {
     const oldSib = await sibling("old\n", 1000);
     await store.save(stateWith([oldSib]));
     const newSib = await sibling("merged\n", 2000, "phone", false);
@@ -189,7 +189,10 @@ describe("SiblingTx (§II.11 / §VIII C.14-22)", () => {
     expect(durable.entries.get(BASE)!.siblings.map((s) => s.sha)).toEqual([
       oldSib.sha,
     ]);
-    expect(fs.existsSync(siblingAbs(newSib))).toBe(false); // untrusted artifact removed
+    // Owner, 2026-11-24 (chapter 6 H13, "A"): a copy that does not match
+    // the mark is never deleted — torn and edited look the same. It stays
+    // as a copy without a record; a torn one is the person's to remove.
+    expect(fs.readFileSync(siblingAbs(newSib), "utf8")).toBe("GARBAGE after power loss");
     expect(fs.existsSync(siblingAbs(oldSib))).toBe(true);
   });
 
@@ -296,7 +299,7 @@ describe("SiblingTx (§II.11 / §VIII C.14-22)", () => {
       oldSib.sha, // rolled back
     ]);
     expect(durable.lastSiblingTxGuid).toBeNull();
-    expect(fs.existsSync(siblingAbs(newSib))).toBe(false);
+    expect(fs.existsSync(siblingAbs(newSib))).toBe(true); // not matching the mark → kept (owner A)
     expect(fs.existsSync(siblingAbs(oldSib))).toBe(true); // untouched
   });
 
@@ -410,6 +413,75 @@ describe("SiblingTx (§II.11 / §VIII C.14-22)", () => {
     expect(fs.existsSync(siblingAbs(newSib))).toBe(false); // our artifact
     expect(fs.existsSync(siblingAbs(oldSib))).toBe(true); // synthetic now — the scan owns it
     expect(fs.existsSync(markAbs())).toBe(false);
+  });
+
+  // Owner, 2026-11-24 (chapter 6 H13, "A"). Between a crash inside the
+  // replacement and its recovery the copies are ordinary files the person
+  // can open and edit. Recovery cannot tell an edited copy from a torn one,
+  // so it never deletes a copy that does not match its mark: it stays as a
+  // copy without a record, shown in the panel.
+  describe("🔑 H13: recovery never deletes a copy that does not match its mark", () => {
+    const writeMark = (oldSibling: FileInfo, newSibling: FileInfo) =>
+      (tx as never as { writeMark: (m: unknown) => Promise<void> })["writeMark"]({
+        guid: "guid-test",
+        path: BASE,
+        oldSibling,
+        newSibling,
+      });
+
+    it("BACKWARD: the person edited the new copy before the recovery → it stays, the record goes back to the old copy", async () => {
+      const oldSib = await sibling("old\n", 1000);
+      const newSib = await sibling("merged\n", 2000);
+      await store.save(stateWith([oldSib]));
+      await writeMark(oldSib, newSib);
+      fs.writeFileSync(siblingAbs(newSib), "merged\nMY OWN EDIT\n");
+      await tx.recoverIfNeeded();
+      expect(fs.readFileSync(siblingAbs(newSib), "utf8")).toBe("merged\nMY OWN EDIT\n");
+      expect((await store.load()).entries.get(BASE)!.siblings.map((x) => x.sha)).toEqual([oldSib.sha]);
+      expect(fs.existsSync(markAbs())).toBe(false);
+    });
+
+    it("record already gone: an edited new copy stays; a pristine one is still cleaned (C.21)", async () => {
+      const oldSib = await sibling("old\n", 1000);
+      const newSib = await sibling("merged\n", 2000);
+      await store.save(emptyConflictsState());
+      await writeMark(oldSib, newSib);
+      fs.writeFileSync(siblingAbs(newSib), "merged\nMY OWN EDIT\n");
+      await tx.recoverIfNeeded();
+      expect(fs.readFileSync(siblingAbs(newSib), "utf8")).toBe("merged\nMY OWN EDIT\n");
+    });
+
+    it("FORWARD: the person edited the OLD copy before the recovery → it stays (the new copy is committed)", async () => {
+      const oldSib = await sibling("old\n", 1000);
+      const newSib = await sibling("merged\n", 2000);
+      await store.save(stateWith([oldSib]));
+      await writeMark(oldSib, newSib);
+      fs.writeFileSync(siblingAbs(oldSib), "old\nMY OWN EDIT\n");
+      await tx.recoverIfNeeded();
+      expect((await store.load()).entries.get(BASE)!.siblings.map((x) => x.sha)).toEqual([newSib.sha]);
+      expect(fs.readFileSync(siblingAbs(oldSib), "utf8")).toBe("old\nMY OWN EDIT\n");
+      expect(fs.existsSync(siblingAbs(newSib))).toBe(true);
+    });
+
+    it("FORWARD: old and new copies share one file name → the committed copy is not deleted", async () => {
+      const oldSib = await sibling("old\n", 1000, "phone", false);
+      const newSib = await sibling("merged\n", 1000, "phone"); // same time label, same device → same name
+      expect(siblingAbs(oldSib)).toBe(siblingAbs(newSib));
+      await store.save(stateWith([oldSib]));
+      await writeMark(oldSib, newSib);
+      await tx.recoverIfNeeded();
+      expect((await store.load()).entries.get(BASE)!.siblings.map((x) => x.sha)).toEqual([newSib.sha]);
+      expect(fs.readFileSync(siblingAbs(newSib), "utf8")).toBe("merged\n");
+    });
+
+    it("FORWARD: same file name AND same content → the one file stays (the name guard, as the transaction's step 4)", async () => {
+      const oldSib = await sibling("same\n", 1000, "phone");
+      const newSib = { ...oldSib };
+      await store.save(stateWith([oldSib]));
+      await writeMark(oldSib, newSib);
+      await tx.recoverIfNeeded();
+      expect(fs.readFileSync(siblingAbs(newSib), "utf8")).toBe("same\n");
+    });
   });
 
   it("C.22: verifySiblingFileIntegrity — a size mismatch fails WITHOUT hashing (size-first short-circuit)", async () => {

@@ -1399,6 +1399,29 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
   });
 
+  // Owner, 2026-11-24 (chapter 6 H13): a NEW plugin instance's start-up
+  // must see an older instance's drain still stopping (live-drains.ts).
+  it("🔑 a drain is counted in the live-drain count while it runs — and uncounted after, even when it throws", async () => {
+    const { drainsInFlight } = await import("../../src/sync2/live-drains");
+    let seen = -1;
+    deps.drainFn = async () => {
+      seen = drainsInFlight();
+      return okResult();
+    };
+    manager = new Sync2Manager(deps);
+    await manager.resumeQueue();
+    expect(seen).toBe(1);
+    expect(drainsInFlight()).toBe(0);
+    deps.drainFn = async () => {
+      seen = drainsInFlight();
+      throw new Error("boom");
+    };
+    manager = new Sync2Manager(deps);
+    await manager.resumeQueue().catch(() => {});
+    expect(seen).toBe(1);
+    expect(drainsInFlight()).toBe(0);
+  });
+
   it("the SAME identity is a no-op — no wipe on an ordinary sync", async () => {
     await hotMetaRef.update({
       remoteIdentity: { owner: "me", repo: "repo-A", branch: "main" },

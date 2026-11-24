@@ -70,6 +70,7 @@ import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary"
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, progressFilePath, replayProgress } from "./vault-step-progress";
+import { enterDrain, leaveDrain } from "./live-drains";
 
 // ── DrainStatus (unchanged shape — the Settings tab renders it) ─────
 
@@ -1411,6 +1412,7 @@ export class Sync2Manager {
   private async drain(): Promise<void> {
     if (this.running) return; // H3: collapse into the in-flight drain
     this.running = true;
+    enterDrain(); // seen by a NEW plugin instance's start-up (live-drains.ts)
     this.abortRequested = false;
     this.deps.cancelSignal?.reset();
     this.lastDrainWasCancelled = false;
@@ -1659,6 +1661,7 @@ export class Sync2Manager {
       // list, a Commit's repository check — as "Sync cancelled" until
       // the next drain. Before the idle event: listeners run on it.
       this.deps.cancelSignal?.reset();
+      leaveDrain();
       this.running = false;
       this.emitDrainStatus({
         state: "idle",

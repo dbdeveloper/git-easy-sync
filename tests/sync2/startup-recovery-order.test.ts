@@ -187,4 +187,21 @@ describe("🔑 initSync2 puts store files back before any store is built", () =>
     expect(settle).toBeLessThan(ledger);
     expect(ledger).toBeLessThan(sweep);
   });
+  // Owner, 2026-11-24 (chapter 6 H13): files the person sees are made whole
+  // at start — the conflict-copy replacement too, after the sweep and
+  // before anything shows or cleans conflicts; skipped while an older
+  // instance's drain is still stopping.
+  it("the conflict-copy recovery runs at start, after the sweep, before the conflict model, guarded by the live-drain count", () => {
+    const sweep = main.indexOf("await recovery.sweep();");
+    const guard = main.indexOf("if (drainsInFlight() === 0) {");
+    const sib = main.indexOf("await siblingTx.recoverIfNeeded();");
+    const analyzer = main.indexOf("await conflictAnalyzer.refresh();");
+    const reconcile = main.indexOf("void this.reconcileConflictsV2();");
+    expect(sweep).toBeGreaterThan(0);
+    expect(sweep).toBeLessThan(guard);
+    expect(guard).toBeLessThan(sib);
+    expect(sib - guard).toBeLessThan(80);
+    expect(sib).toBeLessThan(analyzer);
+    expect(analyzer).toBeLessThan(reconcile);
+  });
 });

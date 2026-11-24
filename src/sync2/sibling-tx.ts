@@ -27,10 +27,20 @@
 // It was `sibling-tx-mark.json` until 2026-11-11; the old name is NOT
 // read (owner: no migration while the plugin has a single user).
 //
-// Recovery runs ONCE, as the FIRST line of drain(), under the running
-// lock (owner, third revision) — process_conflicts() knows nothing
-// about the mark, and no 422-restart can ever see a live mark within
-// one drain (STEP3 runs once, after the batch loop).
+// Recovery runs at the PLUGIN'S START (initSync2, after the atomic-write
+// sweep; owner, 2026-11-24, chapter 6 H13 — the copies are files the
+// person sees, and waiting for the next Sync left them half-replaced for
+// hours) and still ONCE as the FIRST line of drain(), under the running
+// lock, for a replacement cut off without a restart. At start it is
+// skipped while an older plugin instance's drain is still stopping
+// (live-drains.ts). process_conflicts() knows nothing about the mark,
+// and no 422-restart can ever see a live mark within one drain (STEP3
+// runs once, after the batch loop).
+//
+// A copy that does not match its mark is NEVER removed (owner,
+// 2026-11-24): a torn one cannot be told from one the person edited
+// between the crash and the recovery; it stays as a copy without a
+// record.
 
 import { normalizePath, type Vault } from "obsidian";
 import { atomicWriteFile } from "./atomic-write";
@@ -44,6 +54,10 @@ import { FileInfo } from "./diff3";
 import { fileInfoFromJson, fileInfoToJson } from "./drain-journal";
 
 export const SIBLING_TX_MARKER = ".sibling-tx-mark";
+
+function siblingName(f: FileInfo): string {
+  return buildSiblingFilePath(f.path ?? "", f.timeLabel ?? 0, f.deviceLabel);
+}
 
 export interface SiblingTxMark {
   guid: string;
@@ -253,8 +267,11 @@ export default class SiblingTx {
         conflicts.lastSiblingTxGuid = null;
         await this.store.save(conflicts);
       }
-      // The new file is unconditionally OUR transaction artifact.
-      await this.removeSiblingFileIfExists(mark.newSibling);
+      // The new file is OUR transaction artifact only while it still
+      // matches the mark; a changed one may hold the person's edits
+      // (owner, 2026-11-24, chapter 6 H13) — it stays, as a copy
+      // without a record.
+      if (newFileOk) await this.removeSiblingFileIfExists(mark.newSibling);
       // mark.oldSibling deliberately untouched: if still on disk it is
       // an ordinary synthetic now — the next process_conflicts scan
       // owns its fate (C.4/C.6), not this transaction.
@@ -280,7 +297,17 @@ export default class SiblingTx {
         conflicts.lastSiblingTxGuid = mark.guid;
         await this.store.save(conflicts); // completes step 3
       }
-      await this.removeSiblingFileIfExists(mark.oldSibling); // step 4
+      // Step 4 — only an old copy that still matches the mark, and never
+      // when both derive the SAME file name (that file IS the new copy just
+      // committed — the transaction's own step 4 has the same guard). An
+      // old copy the person edited stays, as a copy without a record
+      // (owner, 2026-11-24, chapter 6 H13).
+      if (
+        siblingName(mark.oldSibling) !== siblingName(mark.newSibling) &&
+        (await this.verifySiblingFileIntegrity(mark.oldSibling))
+      ) {
+        await this.removeSiblingFileIfExists(mark.oldSibling);
+      }
     } else {
       // BACKWARD — the new file is torn/absent: roll to the
       // pre-transaction state.
@@ -315,9 +342,11 @@ export default class SiblingTx {
         conflicts.lastSiblingTxGuid = null;
         await this.store.save(conflicts); // reverses step 3
       }
-      // Remove the new file whether it appeared or not, torn or not —
-      // it is untrusted either way.
-      await this.removeSiblingFileIfExists(mark.newSibling);
+      // The new file is NOT removed (owner, 2026-11-24, chapter 6 H13):
+      // here it is absent or does not match the mark, and a torn copy
+      // cannot be told from one the person edited between the crash and
+      // this recovery. It stays as a copy without a record, shown in the
+      // panel; a torn one is the person's to delete.
       // The old sibling FILE is deliberately untouched here (§II.11
       // closing note): intact → the live journal re-folds next
       // Vault-step; unusable → the record already degraded above.

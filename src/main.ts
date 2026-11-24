@@ -75,6 +75,7 @@ import { PluginDataDamagedModal } from "./ui/plugin-data-damaged-modal";
 import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
 import FileBaselinesStore, { BASELINES_DIRNAME } from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile, restoreMissingFromBackup } from "./sync2/atomic-write";
+import { drainsInFlight } from "./sync2/live-drains";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
 import { CancelSignal } from "./cancel-signal";
 import GitignoreInvariants from "./sync2/gitignore-invariants";
@@ -1820,6 +1821,27 @@ export default class GitHubSyncPlugin extends Plugin {
       }
     } catch (err) {
       this.logger.error("Atomic-write recovery sweep failed", `${err}`);
+    }
+
+    // A conflict-copy replacement a crash interrupted is finished or rolled
+    // back HERE, at start (owner, 2026-11-24, chapter 6 H13): the copies are
+    // files the person sees and can edit, and waiting for the next Sync left
+    // them half-replaced for hours — an edit made meanwhile was then deleted.
+    // After the sweep (the mark and the copies are atomic writes); before
+    // anything shows or cleans conflicts. The drain still runs it first too,
+    // for a failure that left no restart. Skipped while an OLDER instance's
+    // drain is still stopping (a reload — Obsidian does not await onunload):
+    // its mark may be live; that drain's successor recovers it.
+    if (drainsInFlight() === 0) {
+      try {
+        await siblingTx.recoverIfNeeded();
+      } catch (err) {
+        this.logger.warn("initSync2: conflict-copy replacement recovery failed — the next Sync retries", {
+          err: describeError(err),
+        });
+      }
+    } else {
+      this.logger.info("initSync2: an older instance's Sync is still stopping — conflict-copy recovery left to the next Sync");
     }
 
     // DOT-FILES §8.1.4 PHASE 2 — the fresh migration pass. AFTER the sweep

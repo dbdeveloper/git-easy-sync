@@ -960,7 +960,7 @@ of every Commit, so a Commit makes a network request only in this one case.
 
 | Phase / part | Code |
 |---|---|
-| Prepare | `drainOnce`: `siblingTx.recoverIfNeeded`, `replayProgress`, `sweepSyncStore` |
+| Prepare | `drainOnce`: `siblingTx.recoverIfNeeded` (also at the plugin's start, `initSync2` — chapter 5, §5.5), `replayProgress`, `sweepSyncStore` |
 | Restart block (start, and after every 422) | `processConflicts` (the ledger against the vault, chapter 5) → token check → `journal.load` → `getGuardedHead` → `liftHolds` (install held plugin updates, chapter 7) → discovery → folding (adding discovered changes to the tracked files) → conflict-branch name from the anchor record → `.recheck-paths` → `applyHolds` (hold back new plugin updates, chapter 7) |
 | Discovery (layer 1) | `src/sync2/discovery.ts`: `getChangedFilesFromGitHubRepo`, `COMPARE_FILES_CAP = 300` |
 | Layer 2 | `drain.ts`, before the short-circuit; `LAYER2_TREE_THRESHOLD = 4`; `getContentsMetadataAtRef` in `src/github/client.ts` |

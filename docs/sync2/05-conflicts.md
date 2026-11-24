@@ -305,21 +305,34 @@ A replacement is a small transaction of five steps:
 4. remove the old copy (if it is already gone, that is fine);
 5. remove the mark.
 
-The first thing every drain does is look for a mark. If there is one, a previous
-drain was cut off in the middle. The checks run in this order:
+The copies are files the person sees and can edit, so a mark is looked for **at the
+plugin's start**, right after the recovery of interrupted writes and before anything
+shows or cleans conflicts (owner, 2026-11-24, chapter 6) — not only by the next drain,
+which could leave the copies half-replaced for hours. The drain still looks first
+thing, for a replacement cut off without a restart (an error, a Cancel). At start the
+look is skipped while an older instance of the plugin is still stopping its drain
+after a reload: Obsidian does not wait for a plugin's unload, and that drain's mark
+may be live. The checks run in this order:
 
 - **The ledger no longer has the conflict** (the person resolved it in between):
-  remove the new file — it is the transaction's own — and leave the old one, which is
-  now an ordinary synthetic copy (§5.7).
+  remove the new file only if it still matches the mark — then it is the
+  transaction's own — and leave the old one, which is now an ordinary synthetic copy
+  (§5.7).
 - **The new copy is complete** (its size, then its fingerprint, match the mark):
-  forward — finish step 3 if the saved id says it did not happen, remove the old copy,
-  remove the mark.
-- **The new copy is missing or torn:** backward — if step 3 was saved, put the old
-  copy back into the ledger; if the old copy is no longer usable either, drop the
-  last element of the list instead (older copies stay and keep the conflict open);
-  remove the new file; never touch the old one. What is lost is one update of the
-  copy, never data: the same drain finds the new version again (the anchor did not
-  move) and writes the copy anew.
+  forward — finish step 3 if the saved id says it did not happen, remove the old copy
+  if it still matches the mark and does not share the new copy's file name, remove the
+  mark.
+- **The new copy is missing or does not match:** backward — if step 3 was saved, put
+  the old copy back into the ledger; if the old copy is no longer usable either, drop
+  the last element of the list instead (older copies stay and keep the conflict open);
+  never touch the old one. What is lost is one update of the copy, never data: the
+  same drain finds the new version again (the anchor did not move) and writes the copy
+  anew.
+
+**A copy that does not match its mark is never removed** (owner, 2026-11-24): a torn
+copy cannot be told from one the person edited between the crash and the recovery. It
+stays as a copy without a record, which the panel shows; a torn one is the person's to
+delete.
 
 No phone platform offers a way to force a file onto storage (no `fsync` in Obsidian
 Mobile's file layer), so the transaction does not rely on write order surviving a
