@@ -180,3 +180,37 @@ describe("🔑 H8: a failed self-update apply is finished by the sweep", () => {
     });
   }
 });
+
+// H10 (owner, 2026-11-24). The canonical write-back now goes through
+// atomicWriteFile. For a small note that already exists that is the
+// in-place path: staged copy, marker with sha, then the note itself. A
+// process killed INSIDE that last write can leave the note torn — the next
+// start's sweep installs the staged, checked bytes.
+describe("🔑 H10: a kill inside the in-place write is repaired at the next start", () => {
+  it("the note torn mid-write → after the sweep it holds the complete new bytes", async () => {
+    const f = fixture();
+    try {
+      fs.writeFileSync(f.abs("n.md"), "one\r\ntwo\r\n");
+      const v = f.vault as unknown as {
+        getAbstractFileByPath: (p: string) => unknown;
+        modifyBinary: (file: { path: string }, b: ArrayBuffer) => Promise<void>;
+      };
+      v.getAbstractFileByPath = (p) => (fs.existsSync(f.abs(p)) ? new TFile(p) : null);
+      let reached!: () => void;
+      const atModify = new Promise<void>((r) => (reached = r));
+      v.modifyBinary = async (file, b) => {
+        fs.writeFileSync(f.abs(file.path), Buffer.from(b).subarray(0, 3)); // half of it
+        reached();
+        await new Promise(() => {}); // the process dies here
+      };
+      void atomicWriteFile(f.vault as never, "n.md", enc("one\ntwo\n"));
+      await atModify;
+      expect(fs.readFileSync(f.abs("n.md"), "utf8")).toBe("one"); // torn
+
+      await new AtomicWriteRecovery(f.vault as never, f.baselines).sweep(); // next start
+      expect(fs.readFileSync(f.abs("n.md"), "utf8")).toBe("one\ntwo\n");
+    } finally {
+      f.cleanup();
+    }
+  });
+});

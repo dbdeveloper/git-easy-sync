@@ -394,8 +394,13 @@ export default class BatchWriter {
       // Crash-safe (owner, 2026-11-24, chapter 6 H10): this rewrites the
       // PERSON'S note, and the canonical bytes exist only here. A plain
       // write truncates first — a process killed mid-write left the note
-      // cut short, its unsent edits gone. atomicWriteFile leaves the old
-      // note or the new one; a small note keeps its open editor's cursor.
+      // cut short, its unsent edits gone, with nothing to repair it from.
+      // Through atomicWriteFile the new bytes are staged first: a large or
+      // new note is swapped in by rename (old or new, never half; an open
+      // tab is closed and reopened with its cursor); a small one is
+      // modified in place and keeps its editor — a kill inside that write
+      // can leave it torn until the next start, whose recovery installs
+      // the staged, sha-checked new note.
       await atomicWriteFile(this.vault, path, canon.bytes);
       // WARN (ARCHITECTURE "Log levels"): the file changed without a person.
       if (isGitkeep(path)) {
