@@ -731,6 +731,45 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       return (await conflictStore.load()).entries.get(NOTE)!;
     };
 
+    // ACCEPTED LIMIT (owner, 2026-11-25, chapter 6 H13). Only a disk error
+    // can stop a copy replacement midway (it has no network request and no
+    // cancel point). If one does, and the person then edits the new copy
+    // before the next Sync, the recovery keeps that copy (it no longer
+    // matches the mark) — but the same Sync repeats the replacement under
+    // the same name and writes the fresh copy over the edit. Pinned so the
+    // chapter's row points at the behaviour, and a change to it is seen.
+    it("ACCEPTED LIMIT H13: a disk error inside a replacement, then an edit of the new copy → the next Sync's redo writes over that edit", async () => {
+      await birth();
+      baseCommit = world.head;
+      world.committedAt += 5000;
+      await world.commitFiles({ [NOTE]: ver(10) });
+      vaultFiles.files.set(NOTE, { content: ver(9), mtime: 200 });
+      await stageBatch({ [NOTE]: ver(9) });
+      // The disk fails at step 3 (the ledger save) — after the new copy is written.
+      const origSave = conflictStore.save.bind(conflictStore);
+      const origRun = siblingTx.runReplaceTransaction.bind(siblingTx);
+      let armed = false;
+      siblingTx.runReplaceTransaction = async (c, p, o, n) => {
+        armed = true;
+        return origRun(c, p, o, n);
+      };
+      conflictStore.save = async (c) => {
+        if (armed) {
+          armed = false;
+          throw new Error("EIO");
+        }
+        return origSave(c);
+      };
+      await drainOnce(makeDeps()).catch(() => {});
+      conflictStore.save = origSave;
+      siblingTx.runReplaceTransaction = origRun;
+      const newCopy = fs.readdirSync(dir).find((x) => x.includes("conflict") && fs.readFileSync(path.join(dir, x), "utf8") === ver(10))!;
+      fs.writeFileSync(path.join(dir, newCopy), `${ver(10)}MY EDIT\n`); // the person edits the copy
+      const r = await drainOnce(makeDeps()); // the next Sync: recovery first, then the redo
+      expect(r.status).toBe("ok");
+      expect(fs.readFileSync(path.join(dir, newCopy), "utf8")).toBe(ver(10)); // the edit is gone
+    });
+
     it("🔑 the field run: 6 → 8/7 → 10/9 leaves ONE sibling, holding 10; the old file is gone", async () => {
       const sib1 = await birth();
       const rec = await nextRound(ver(10), ver(9));

@@ -37,10 +37,13 @@
 // and no 422-restart can ever see a live mark within one drain (STEP3
 // runs once, after the batch loop).
 //
-// A copy that does not match its mark is NEVER removed (owner,
-// 2026-11-24): a torn one cannot be told from one the person edited
-// between the crash and the recovery; it stays as a copy without a
-// record.
+// A copy that does not match its mark is NEVER removed by the recovery
+// (owner, 2026-11-24): a torn one cannot be told from one the person
+// edited. It keeps its name, so the next drain's repeat of the
+// replacement writes the fresh copy over it — a torn copy is mended; an
+// edit made after a DISK ERROR inside the replacement (nothing else can
+// stop it midway: no network, no cancel point) and before the next Sync
+// is overwritten. Accepted, owner 2026-11-25 (chapter 6 H13).
 
 import { normalizePath, type Vault } from "obsidian";
 import { atomicWriteFile } from "./atomic-write";
@@ -344,9 +347,9 @@ export default class SiblingTx {
       }
       // The new file is NOT removed (owner, 2026-11-24, chapter 6 H13):
       // here it is absent or does not match the mark, and a torn copy
-      // cannot be told from one the person edited between the crash and
-      // this recovery. It stays as a copy without a record, shown in the
-      // panel; a torn one is the person's to delete.
+      // cannot be told from one the person edited. It stays until the
+      // next drain repeats the replacement under the same name (see the
+      // header).
       // The old sibling FILE is deliberately untouched here (§II.11
       // closing note): intact → the live journal re-folds next
       // Vault-step; unusable → the record already degraded above.

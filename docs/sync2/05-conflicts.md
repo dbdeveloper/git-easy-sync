@@ -309,7 +309,9 @@ The copies are files the person sees and can edit, so a mark is looked for **at 
 plugin's start**, right after the recovery of interrupted writes and before anything
 shows or cleans conflicts (owner, 2026-11-24, chapter 6) — not only by the next drain,
 which could leave the copies half-replaced for hours. The drain still looks first
-thing, for a replacement cut off without a restart (an error, a Cancel). At start the
+thing, for a replacement cut off without a restart — only a disk error inside one of
+its writes can do that: the transaction makes no network request and has no point where
+a Cancel stops it, so in normal operation it always runs to the end. At start the
 look is skipped while an older instance of the plugin is still stopping its drain
 after a reload: Obsidian does not wait for a plugin's unload, and that drain's mark
 may be live. The checks run in this order:
@@ -329,10 +331,13 @@ may be live. The checks run in this order:
   same drain finds the new version again (the anchor did not move) and writes the copy
   anew.
 
-**A copy that does not match its mark is never removed** (owner, 2026-11-24): a torn
-copy cannot be told from one the person edited between the crash and the recovery. It
-stays as a copy without a record, which the panel shows; a torn one is the person's to
-delete.
+**A copy that does not match its mark is never removed by the recovery** (owner,
+2026-11-24): a torn copy cannot be told from one the person edited. But it keeps its
+name, and the next drain repeats the replacement and writes the fresh copy under that
+same name — so a torn copy is mended there, and an edit made to that copy after a disk
+error inside the replacement, before the next Sync, is overwritten. Accepted (owner,
+2026-11-25): it takes a disk error and an edit of the conflict copy itself; after a
+kill the recovery runs at start, before the person can open anything.
 
 No phone platform offers a way to force a file onto storage (no `fsync` in Obsidian
 Mobile's file layer), so the transaction does not rely on write order surviving a
