@@ -78,6 +78,18 @@ The bucket form takes a glob — `tests/integration/scenarios/sync2/conflicts*` 
 
 Pass `cancelSignal: new CancelSignal()` to put the client on the **production HTTP path**: it wires a real `WorkerClient` carrying that signal (under Node it runs its main-thread fallback: `fetch` + an `AbortController` per request), and hands the same signal to the manager, so `manager.cancelDrain()` aborts a request in flight exactly as in Obsidian. Without it the client talks through mock-obsidian's `requestUrl`, which the fault injector sees — and `fetch` on the production path is NOT seen by `installRequestFaultInjector`; wrap `globalThis.fetch` instead (see `edges/big-files.test.ts`).
 
+### The fixture is Obsidian-shaped (owner, 2026-11-25, chapter 6)
+
+- **In-place writes.** The fixture's vault answers `getAbstractFileByPath` with a `TFile` for an existing file
+  Obsidian would index (no path segment starting with `.`) and has `modifyBinary`, so `atomicWriteFile` takes its
+  in-place path for small notes, as on a device; dot-paths stay on the rename strategy, as Obsidian 1.14.5 does.
+- **A client over an existing vault is the plugin's next start.** `createSync2Client` runs the start-up recovery
+  in `main.ts initSync2`'s order (pinned by `tests/integration-fixture-order.test.ts`): `restoreMissingFromBackup`
+  → stores → `recoverStaleCommitClaims` → ledger → `AtomicWriteRecovery.sweep` → copy-replacement recovery.
+- **A "kill"** is a write that never returns: abandon that client, call `forgetLiveDrainsAsAKillWould()`, and start a
+  new one over the same vault (`ownsVaultPath: true`). See `crash-safety/crash-safety.test.ts`.
+- `sync2AllAndAssertNoErrors` fails when a sync leaves a NEW `*.ges-tmp*` / `*.ges-bak*` / in-place marker.
+
 ### Fault injection
 
 `tests/integration/helpers.ts` exports the test-side wrappers; `mock-obsidian.ts` carries the `RequestFaultInjector` itself:

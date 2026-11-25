@@ -14,11 +14,18 @@ import { mkdtempSync, rmSync } from "fs";
 import * as os from "os";
 import * as path from "path";
 import type { Vault as ObsidianVault } from "obsidian";
+import * as fs from "fs";
 import {
   Vault as MockVault,
+  TFile,
   recordedNotices,
   clearRecordedNotices,
 } from "../../../../mock-obsidian";
+import { AtomicWriteRecovery, restoreMissingFromBackup } from "../../../../src/sync2/atomic-write";
+import { BASELINES_DIRNAME } from "../../../../src/sync2/file-baselines";
+import { CONFLICTS_FILE } from "../../../../src/sync2/conflict-store-v2";
+import BatchClaimer from "../../../../src/sync2/get-batch";
+import { drainsInFlight } from "../../../../src/sync2/live-drains";
 import GithubClient from "../../../../src/github/client";
 import Logger from "../../../../src/logger";
 import GI, { whitelistedGitignoreDirs } from "../../../../src/gi";
@@ -142,6 +149,22 @@ export async function createSync2Client(
     opts.vaultPath ??
     mkdtempSync(path.join(os.tmpdir(), "git-easy-sync-int-"));
   const vault = new MockVault(vaultPath) as unknown as ObsidianVault;
+  inPlaceWritesAsObsidian(vault, vaultPath);
+
+  // ── THE PLUGIN'S START, as main.ts initSync2 runs it (owner, 2026-11-25,
+  // chapter 6). A client over an existing vault is the next session of the
+  // plugin; the same start-up recovery runs here, in the same order
+  // (pinned by tests/integration-fixture-order.test.ts):
+  //   restoreMissingFromBackup → stores → recoverStaleCommitClaims →
+  //   ledger → AtomicWriteRecovery.sweep → copy-replacement recovery.
+  // (The self-update bootloader and its settle are not composed here.)
+  {
+    const runtime = `${CONFIG_DIR}/plugins/${SELF_PLUGIN_ID}/.runtime`;
+    await restoreMissingFromBackup(vault, {
+      dirs: [`${runtime}/${BASELINES_DIRNAME}`],
+      files: [`${runtime}/${CONFLICTS_FILE}`],
+    });
+  }
 
   const settings: GitHubSyncSettings = {
     ...DEFAULT_SETTINGS,
@@ -262,6 +285,8 @@ export async function createSync2Client(
     syncStore,
   });
   await deletedStore.load();
+  await deletedStore.reconcile();
+  await new BatchClaimer({ vault, selfPluginId: SELF_PLUGIN_ID, syncStore, logger }).recoverStaleCommitClaims();
   // ConflictAnalyzer + counter-only ConflictWatcher. The watcher's
   // only side effect is `counter.invalidate()` on relevant vault
   // events. Production main.ts wires identically.
@@ -281,6 +306,8 @@ export async function createSync2Client(
     computeSha: calculateGitBlobSHA,
     generateGuid: () => crypto.randomUUID(),
   });
+  await new AtomicWriteRecovery(vault, baselines).sweep();
+  if (drainsInFlight() === 0) await siblingTx.recoverIfNeeded();
   const conflictAnalyzer = new ConflictAnalyzer({
     vault,
     store: conflictStoreV2,
@@ -429,10 +456,53 @@ export async function resetKeepingSettings(c: Sync2TestClient): Promise<void> {
   if (outcome !== "done") throw new Error(`reset (keeping settings): ${outcome}`);
 }
 
+// As Obsidian (owner, 2026-11-25, chapter 6): a file the vault INDEXES is
+// a TFile, so atomicWriteFile takes its in-place path (modifyBinary) as in
+// the product. Obsidian 1.14.5 indexes no path with a segment starting
+// with "." (`.obsidian/…`, `.gitignore`), so those stay on the rename
+// strategy — as they do on a device. Read from the running asar.
+function inPlaceWritesAsObsidian(vault: ObsidianVault, root: string): void {
+  const v = vault as unknown as {
+    getAbstractFileByPath: (p: string) => unknown;
+    modifyBinary: (f: { path: string }, b: ArrayBuffer) => Promise<void>;
+  };
+  v.getAbstractFileByPath = (p: string) => {
+    if (p.split("/").some((seg) => seg.startsWith("."))) return null;
+    const abs = path.join(root, p);
+    return fs.existsSync(abs) && fs.statSync(abs).isFile() ? new TFile(p) : null;
+  };
+  v.modifyBinary = async (f, b) => vault.adapter.writeBinary(f.path, b);
+}
+
+// Every atomic write in the vault cleans up after itself: a sync that ended
+// well leaves no NEW staging file (*.ges-tmp*, *.ges-bak*) and no in-place
+// marker (.<name>.ges-tmp.) anywhere (owner, 2026-11-25). New ones only —
+// a scenario may plant such a name itself (S1 checks it never travels).
+export function stagingLeftovers(vaultPath: string): string[] {
+  const out: string[] = [];
+  const walk = (rel: string) => {
+    for (const e of fs.readdirSync(path.join(vaultPath, rel), { withFileTypes: true })) {
+      const p = rel === "" ? e.name : `${rel}/${e.name}`;
+      if (e.isDirectory()) walk(p);
+      else if (e.name.includes(".ges-tmp") || e.name.includes(".ges-bak")) out.push(p);
+    }
+  };
+  walk("");
+  return out;
+}
+
+// A process KILL between two clients over one vault: a drain left hanging
+// still counts itself in the live-drain count (live-drains.ts), which a
+// real kill would reset — the next session starts from zero.
+export function forgetLiveDrainsAsAKillWould(): void {
+  delete (globalThis as Record<symbol, unknown>)[Symbol.for("git-easy-sync.drains-in-flight")];
+}
+
 export async function sync2AllAndAssertNoErrors(
   c: Sync2TestClient,
 ): Promise<void> {
   clearRecordedNotices();
+  const planted = new Set(stagingLeftovers(c.vaultPath));
   if (intSyncMode() === "split") {
     await c.manager.commitOnly();
     await c.manager.resumeQueue();
@@ -444,6 +514,10 @@ export async function sync2AllAndAssertNoErrors(
     .filter((m) => m.toLowerCase().includes("error"));
   if (errors.length > 0) {
     throw new Error(`syncAll errors: ${errors.join("; ")}`);
+  }
+  const left = stagingLeftovers(c.vaultPath).filter((p) => !planted.has(p));
+  if (left.length > 0) {
+    throw new Error(`staging files left after a sync: ${left.join(", ")}`);
   }
 }
 
