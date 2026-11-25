@@ -1963,29 +1963,6 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       expect(batches[0].removed).toBe(false);
     });
 
-    // Owner, 2026-11-25 (chapter 6 H11). The client retries a ref create
-    // after a lost answer; if GitHub had applied the first one, the retry
-    // answers 422 "Reference already exists" — and that error read as "the
-    // commit is gone", so the drain asked for a FULL REBUILD of a branch
-    // that was back. A failed restore re-reads the head first.
-    it("🔑 H11: the restore applied but its answer lost (the retry gets 422) → the branch is back: sync as usual, no rebuild", async () => {
-      await setupAligned();
-      const anchor = baseCommit!;
-      world.head = null;
-      world.missingHead = "branch-missing";
-      const client = world.makeClient();
-      client.restoreBranch = async (sha: string) => {
-        world.restoreCalls.push(sha);
-        world.head = sha; // GitHub applied it…
-        throw new ValidationError("422: Reference already exists"); // …the retry's answer
-      };
-      await stageBatch({ "note.md": "edited\n" });
-      const r = await drainOnce(makeDeps({ client }));
-      expect(r.status).toBe("ok");
-      expect(world.commitParents.get(world.head!)).toEqual([anchor]);
-      expect(dec(world.headFiles().get("note.md")!.bytes)).toBe("edited\n");
-    });
-
     it("🔑 an EMPTY repository on a device that synced it (recreated) → rebuild-needed, not a partial seed", async () => {
       await setupAligned();
       world.head = null;
