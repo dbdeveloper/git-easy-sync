@@ -784,6 +784,14 @@ keeps a copy when History deletes a file; these items wait for the UI.
       "Plugin data damaged — Please open Settings and press [Reset] to recreate all needed data." The timer does not
       sync. **Sync** and **Commit** show the same window and do nothing; no file in the vault is gone. In Settings,
       **Reset** → type RESET → **Reinit plugin using Settings**: the next **Sync** works again.
+- [ ] 🖥️📱 **Crash-safety changes of chapter 6 on a real device** (new 2026-11-25 — the integration suite never takes
+      these paths: its mock vault has no in-place write and never runs the plugin's start). Install the build on A.
+      - With a SMALL note open in a tab, let another device change it and Sync: the note updates in place (cursor
+        stays), and no `*.ges-tmp.*` file or `.<name>.ges-tmp.` marker is left beside it.
+      - Restart Obsidian: the log's start shows the usual lines and no "store files put back" / "conflict-copy
+        replacement recovery" warnings (nothing was interrupted).
+      - With "Auto-canonicalize text files" on, Commit a note with Windows line endings: it is rewritten with LF,
+        nothing is left beside it.
 - [ ] 🖥️📱 **History works right after a Cancel** (new 2026-11-21). Start a Sync, press **Cancel sync**, then
       open a file's History: the list of versions loads (it used to fail with "Sync cancelled" until the next
       sync).
