@@ -25,14 +25,13 @@ import { calculateGitBlobSHA } from "../../src/utils";
 
 // Atomic-write protocol covered here:
 //
-//   atomicWriteFile(vault, path, bytes, afterCommit?)
+//   atomicWriteFile(vault, path, bytes)
 //
 // Sequence:
 //   1. writeBinary(<path>.ges-tmp, bytes)
 //   2. if exists(<path>): rename(<path>, <path>.ges-bak)
 //   3. rename(<path>.ges-tmp, <path>)
-//   4. afterCommit()  ← snapshot.recordSync, typically
-//   5. remove(<path>.ges-bak)
+//   4. remove(<path>.ges-bak)
 //
 // Crash-recovery sweep (post-Stage-13, suffix semantics corrected):
 //   *.ges-tmp:                           dispatch by ownership via
@@ -118,32 +117,6 @@ describe("atomicWriteFile", () => {
     );
     expect(readText(f.root, "x.md")).toBe("v2\n");
     expect(fs.existsSync(path.join(f.root, "x.ges-tmp.md"))).toBe(false);
-    expect(fs.existsSync(path.join(f.root, "x.ges-bak.md"))).toBe(false);
-  });
-
-  it("afterCommit runs after the file is in place but before backup cleanup", async () => {
-    // Strict invariant: at the time afterCommit fires, the install
-    // is committed AND .ges-bak still exists. The cleanup is what
-    // races against the user-perspective "we're done"; afterCommit
-    // sees the canonical post-install state.
-    fs.writeFileSync(path.join(f.root, "x.md"), "v1");
-    const observed: Array<{
-      fileContent: string;
-      bakExists: boolean;
-    }> = [];
-    await atomicWriteFile(
-      f.vault as unknown as import("obsidian").Vault,
-      "x.md",
-      bytesOf("v2"),
-      async () => {
-        observed.push({
-          fileContent: readText(f.root, "x.md"),
-          bakExists: fs.existsSync(path.join(f.root, "x.ges-bak.md")),
-        });
-      },
-    );
-    expect(observed).toEqual([{ fileContent: "v2", bakExists: true }]);
-    // Post-afterCommit: cleanup ran.
     expect(fs.existsSync(path.join(f.root, "x.ges-bak.md"))).toBe(false);
   });
 
@@ -514,7 +487,7 @@ describe("AtomicWriteRecovery — modify-in-place markers (forward-recovery)", (
     "marker + ges-tmp present + target already has new bytes → " +
       "rename overwrites (idempotent forward-complete)",
     async () => {
-      // Simulates: modifyBinary + afterCommit completed but the
+      // Simulates: modifyBinary completed but the
       // marker / ges-tmp cleanup crashed. Recovery still renames;
       // the result is byte-identical because ges-tmp has the same
       // bytes as the live file.

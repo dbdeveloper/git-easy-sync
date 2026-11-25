@@ -249,12 +249,8 @@ describe.each(["desktop", "mobile"] as const)("%s", (platform) => {
           fs.writeFileSync(f.abs(file.path), Buffer.from(b).subarray(0, 3));
           throw new Error("EIO");
         };
-        let committed = 0;
-        await atomicWriteFile(f.vault as never, "n.md", enc("new note, complete\n"), async () => {
-          committed++;
-        });
+        await atomicWriteFile(f.vault as never, "n.md", enc("new note, complete\n"));
         expect(fs.readFileSync(f.abs("n.md"), "utf8")).toBe("new note, complete\n");
-        expect(committed).toBe(1);
         expect(leftovers(f)).toEqual([]);
       } finally {
         f.cleanup();
@@ -358,21 +354,33 @@ describe.each(["desktop", "mobile"] as const)("%s", (platform) => {
       }
     });
 
-    it("afterCommit throws after a good in-place write → the note is not touched again, the error reaches the caller", async () => {
+    it("a cleanup remove throws after a good in-place write → the note is not touched again, the error reaches the caller", async () => {
       const f = fixture();
       try {
         fs.writeFileSync(f.abs("n.md"), "old note\n");
         harness(f).modifyBinary = async (file, b) => {
           fs.writeFileSync(f.abs(file.path), Buffer.from(b));
         };
-        await expect(
-          atomicWriteFile(f.vault as never, "n.md", enc("new note\n"), async () => {
-            fs.writeFileSync(f.abs("n.md"), "new note\nthe person typed on\n"); // the editor saved meanwhile
-            throw new Error("hook failed");
+        const real = f.vault.adapter;
+        let once = true;
+        Object.defineProperty(f.vault, "adapter", {
+          value: new Proxy(real, {
+            get(t, prop, recv) {
+              if (prop === "remove") return async (p: string) => {
+                if (once && p.endsWith("n.ges-tmp.md")) {
+                  once = false;
+                  fs.writeFileSync(f.abs("n.md"), "new note\nthe person typed on\n"); // the editor saved meanwhile
+                  throw new Error("remove failed");
+                }
+                return (t as unknown as { remove: (x: string) => Promise<void> }).remove(p);
+              };
+              const val = Reflect.get(t, prop, recv);
+              return typeof val === "function" ? val.bind(t) : val;
+            },
           }),
-        ).rejects.toThrow("hook failed");
+        });
+        await expect(atomicWriteFile(f.vault as never, "n.md", enc("new note\n"))).rejects.toThrow("remove failed");
         expect(fs.readFileSync(f.abs("n.md"), "utf8")).toBe("new note\nthe person typed on\n");
-        expect(leftovers(f)).toEqual([]);
       } finally {
         f.cleanup();
       }

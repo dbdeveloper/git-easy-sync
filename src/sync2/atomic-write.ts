@@ -12,15 +12,13 @@ import { safeRename } from "./cross-platform";
 //   1. writeBinary(<path>.ges-tmp, newBytes)
 //   2. if exists(<path>): rename(<path>, <path>.ges-bak)
 //   3. rename(<path>.ges-tmp, <path>)
-//   4. caller's afterCommit() — typically recordSync, so snapshot
-//      matches the just-installed bytes BEFORE cleanup
-//   5. remove(<path>.ges-bak)
+//   4. remove(<path>.ges-bak)
 //
-// Why this order: with `recordSync` between rename-into-place and
-// backup cleanup, the recovery sweep on plugin onload can use the
-// snapshot's `remoteSha` to disambiguate "write succeeded but
-// cleanup didn't run" from "write was partial / recordSync didn't
-// run". See AtomicWriteRecovery below.
+// A crash between 3 and 4 leaves both files; the recovery sweep on the
+// next start compares the file with its baseline to decide which one
+// stays. See AtomicWriteRecovery below. (Step 4 was once a caller's
+// afterCommit hook — recordSync — between 3 and 5; no caller has passed
+// one since THE SWITCH, and it was removed 2026-11-25.)
 //
 // Files involved are always within the same vault directory, so the
 // renames are POSIX-atomic on the underlying filesystem. ConflictStore
@@ -294,7 +292,6 @@ export async function atomicWriteFile(
   vault: Vault,
   path: string,
   bytes: ArrayBuffer,
-  afterCommit?: () => Promise<void>,
 ): Promise<void> {
   // Editor-friendly fast path: when the target file already exists
   // in the vault (TFile present) and the runtime exposes the
@@ -334,9 +331,8 @@ export async function atomicWriteFile(
       //      target state — forward-complete by renaming it."
       //   3. modifyBinary(target, newBytes) — in-place write that
       //      preserves any open editor's cursor + scroll.
-      //   4. afterCommit() — caller updates snapshot.
-      //   5. remove(`.ges-tmp`) — staging file no longer needed.
-      //   6. remove(marker) — flips recovery's signal off LAST,
+      //   4. remove(`.ges-tmp`) — staging file no longer needed.
+      //   5. remove(marker) — flips recovery's signal off LAST,
       //      so the marker is a true "this was in progress" signal
       //      throughout its lifetime (never present without
       //      forward-recovery context).
@@ -346,8 +342,8 @@ export async function atomicWriteFile(
       //     sha → remove(target), rename ges-tmp → target,
       //     remove(marker). Forward-completes the operation. Any other
       //     tmp (torn, or an empty marker) → dropped, the target stays.
-      //   - marker without ges-tmp → just remove(marker). Step 5
-      //     ran (ges-tmp gone) but step 6 crashed; the modify
+      //   - marker without ges-tmp → just remove(marker). Step 4
+      //     ran (ges-tmp gone) but step 5 crashed; the modify
       //     completed successfully and the marker is a stale
       //     leftover.
       //   - ges-tmp without marker → existing Path A logic drops
@@ -391,15 +387,11 @@ export async function atomicWriteFile(
         }
         modified = true;
         const tRest0 = performance.now();
-        // Step 4: caller updates snapshot.
-        if (afterCommit) {
-          await afterCommit();
-        }
-        // Step 5: remove staging FIRST. If we crash between this
-        // and step 6, the marker alone remains and recovery's
+        // Step 4: remove staging FIRST. If we crash between this
+        // and step 5, the marker alone remains and recovery's
         // "marker without ges-tmp → cleanup" branch drops it.
         await vault.adapter.remove(tmpPath);
-        // Step 6: remove marker last. The marker's presence has
+        // Step 5: remove marker last. The marker's presence has
         // always been a true "in progress" signal up to this point.
         await vault.adapter.remove(markerPath);
         if (awPerfSink) {
@@ -421,8 +413,8 @@ export async function atomicWriteFile(
         // The note never got the new bytes (rewriteAndCheck failed too):
         // keep the staged copy and its marker for the next start's sweep.
         if (!modified) throw err;
-        // The note holds the new bytes; a later step failed (the caller's
-        // afterCommit, a cleanup remove). It is the person's note again
+        // The note holds the new bytes; a later step failed (a cleanup
+        // remove). It is the person's note again
         // now — an editor may already have saved over it — so it is never
         // touched; best-effort cleanup, and the error goes to the caller.
         try {
@@ -447,7 +439,7 @@ export async function atomicWriteFile(
   // a tab, the hook closes it BEFORE the rename (the rename's "file vanished" would otherwise
   // leave a dead tab) and reopens it fresh + cursor after; no-op for new files / nothing open
   // / no hook. This is what makes a background sync-pull into an open file safe too.
-  await withViewPreserve(path, () => renameStrategyWrite(vault, path, bytes, afterCommit));
+  await withViewPreserve(path, () => renameStrategyWrite(vault, path, bytes));
 }
 
 // H18: after a failed in-place write, write the new bytes once more and
@@ -474,7 +466,7 @@ async function rewriteAndCheck(
 }
 
 // The crash-safe atomic write: stage new bytes in .ges-tmp → move any live file aside to
-// .ges-bak → rename tmp→path → afterCommit → drop .ges-bak; roll back from .ges-bak on
+// .ges-bak → rename tmp→path → drop .ges-bak; roll back from .ges-bak on
 // error. Extracted so atomicWriteFile runs it INSIDE withViewPreserve without a giant inline
 // wrap. Used for large existing files (avoid the modifyBinary freeze) + brand-new files
 // (no TFile to modify in place).
@@ -482,7 +474,6 @@ async function renameStrategyWrite(
   vault: Vault,
   path: string,
   bytes: ArrayBuffer,
-  afterCommit?: () => Promise<void>,
 ): Promise<void> {
   // Pre-suffix staging paths so Obsidian's file explorer still
   // recognizes the staging file by extension (a `.md.ges-tmp`
@@ -516,12 +507,6 @@ async function renameStrategyWrite(
     // and we want to fail loudly if it isn't.
     await vault.adapter.rename(tmpPath, path);
 
-    // Step 4: caller updates snapshot so subsequent recovery sweeps
-    // can match file ↔ snapshot SHA.
-    if (afterCommit) {
-      await afterCommit();
-    }
-
     // Step 5: cleanup .ges-bak. No-op when the file didn't exist
     // before (no rename happened in step 2).
     if (await vault.adapter.exists(bakPath)) {
@@ -536,7 +521,7 @@ async function renameStrategyWrite(
           bytes: bytes.byteLength,
           strategy: "rename",
           stageMs: Math.round(tRenPromote0 - tRenStage0),
-          modifyMs: Math.round(now - tRenPromote0), // promote+afterCommit+cleanup
+          modifyMs: Math.round(now - tRenPromote0), // promote+cleanup
           restMs: 0,
           totalMs,
         });
