@@ -154,14 +154,14 @@ async function recoverOneFile(
   // something COMPLETELY; it says nothing about whether what we install
   // is VALID.
   //
-  // An empty marker is a pair staged by a build from BEFORE this
-  // change: applied as it always was, because dropping it would strand
-  // an update for no reason.
+  // An EMPTY marker proves nothing and is not applied either (owner,
+  // 2026-11-25, no legacy paths): it used to be accepted as "a pair
+  // staged by a build from before 2026-10-02".
   if (markerExists && tmpExists) {
     const expected = (await readMarkerSha(adapter, markerPath)) ?? "";
-    if (expected !== "") {
+    {
       const actual = await shaOfFile(adapter, deps.computeSha, tmpPath);
-      if (actual !== expected) {
+      if (expected === "" || actual !== expected) {
         log?.(
           `Self-update bootloader: ${fileName} staged bytes FAILED the sha ` +
             `the marker promised — dropped, running code untouched`,

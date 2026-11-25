@@ -15,6 +15,11 @@ import {
 import type { DataAdapter } from "obsidian";
 import { calculateGitBlobSHA } from "../../src/utils";
 
+// The git-blob sha a staged file's marker carries (required since
+// 2026-11-25: an empty marker proves nothing and is not applied).
+const shaOf = async (text: string): Promise<string> =>
+  calculateGitBlobSHA(new TextEncoder().encode(text).buffer as ArrayBuffer);
+
 function makeFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "bootloader-test-"));
   const vault = new MockVault(root) as unknown as { adapter: DataAdapter };
@@ -194,7 +199,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "old-code-bytes",
         [FILES.main.tmp]: "new-code-bytes",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("new-code-bytes"),
       });
       const r = captureReload();
       const notices: string[] = [];
@@ -243,7 +248,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
         [FILES.main.final]: "code",
         [FILES.manifest.final]: '{"version":"1.0.0"}',
         [FILES.manifest.tmp]: '{"version":"2.0.0"}',
-        [FILES.manifest.marker]: "",
+        [FILES.manifest.marker]: await shaOf('{"version":"2.0.0"}'),
       });
       const r = captureReload();
 
@@ -275,7 +280,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
         [FILES.main.final]: "code",
         [FILES.styles.final]: "/* old */",
         [FILES.styles.tmp]: "/* new */",
-        [FILES.styles.marker]: "",
+        [FILES.styles.marker]: await shaOf("/* new */"),
       });
       const r = captureReload();
 
@@ -310,13 +315,13 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "old-main",
         [FILES.main.tmp]: "new-main",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("new-main"),
         [FILES.manifest.final]: "{}",
         [FILES.manifest.tmp]: '{"new":true}',
-        [FILES.manifest.marker]: "",
+        [FILES.manifest.marker]: await shaOf('{"new":true}'),
         [FILES.styles.final]: "/* old */",
         [FILES.styles.tmp]: "/* new */",
-        [FILES.styles.marker]: "",
+        [FILES.styles.marker]: await shaOf("/* new */"),
       });
       const r = captureReload();
       const notices: { msg: string; duration?: number }[] = [];
@@ -370,7 +375,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "old-main",
         [FILES.main.tmp]: "new-main",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("new-main"),
         [FILES.manifest.final]: '{"version":"1"}',
         [FILES.manifest.tmp]: "INCOMPLETE-BYTES",
         // no manifest marker
@@ -415,7 +420,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
     try {
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.tmp]: "new-code-bytes",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("new-code-bytes"),
         [FILES.main.bak]: "old-code-bytes",
       });
       const r = captureReload();
@@ -447,7 +452,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "old",
         [FILES.main.tmp]: "new",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("new"),
       });
       const adapter: DataAdapter = {
         ...f.adapter,
@@ -484,9 +489,9 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
     try {
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.tmp]: "x",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("x"),
         [FILES.manifest.tmp]: "{}",
-        [FILES.manifest.marker]: "",
+        [FILES.manifest.marker]: await shaOf("{}"),
       });
       const r = captureReload();
       const notices: { msg: string; duration?: number }[] = [];
@@ -655,7 +660,7 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "OLD",
         [FILES.main.tmp]: "NEW",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("NEW"),
       });
 
       // Watch the live path across every adapter call. `rename(final →
@@ -698,7 +703,7 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "OLD",
         [FILES.main.tmp]: "NEW",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("NEW"),
       });
       setMockPlatform("mobile");
 
@@ -730,7 +735,7 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "OLD",
         [FILES.main.tmp]: "NEW",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("NEW"),
       });
       const r = captureReload();
       await runSelfUpdateBootloader({
@@ -763,8 +768,6 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
 // sha) and costs one hash of a few hundred KB at the top of an onload
 // that is applying an update anyway.
 describe("the marker's sha is what makes the staged bytes trustworthy", () => {
-  const shaOf = async (text: string): Promise<string> =>
-    calculateGitBlobSHA(new TextEncoder().encode(text).buffer as ArrayBuffer);
 
   it("🔑 a staging file TRUNCATED after the marker was written is NOT applied", async () => {
     const f = makeFixture();
@@ -805,6 +808,35 @@ describe("the marker's sha is what makes the staged bytes trustworthy", () => {
     }
   });
 
+  // Owner, 2026-11-25 (no legacy): an EMPTY marker was accepted as "a
+  // pair staged by a build from before 2026-10-02" and applied on its
+  // presence alone. It proves nothing — treated like a sha that does not
+  // match: not applied, the pair cleared.
+  it("🔑 an EMPTY marker proves nothing: the staged file is NOT applied, the pair is cleared", async () => {
+    const f = makeFixture();
+    try {
+      await setup(f.adapter, f.pluginDir, {
+        [FILES.main.final]: "RUNNING CODE",
+        [FILES.main.tmp]: "NEW CODE",
+        [FILES.main.marker]: "",
+      });
+      const r = captureReload();
+      const out = await runSelfUpdateBootloader({
+        adapter: f.adapter,
+        pluginDir: f.pluginDir,
+        reloadPlugin: r.reloadPlugin,
+        scheduleReload: r.scheduleReload,
+        computeSha: calculateGitBlobSHA,
+      });
+      expect(out.action).toBe("no-pending");
+      expect(await f.adapter.read(`${f.pluginDir}/${FILES.main.final}`)).toBe("RUNNING CODE");
+      expect(await f.adapter.exists(`${f.pluginDir}/${FILES.main.tmp}`)).toBe(false);
+      expect(await f.adapter.exists(`${f.pluginDir}/${FILES.main.marker}`)).toBe(false);
+    } finally {
+      f.cleanup();
+    }
+  });
+
   it("a pair whose sha matches IS applied", async () => {
     const f = makeFixture();
     try {
@@ -839,7 +871,7 @@ describe("the marker's sha is what makes the staged bytes trustworthy", () => {
       await setup(f.adapter, f.pluginDir, {
         [FILES.main.final]: "RUNNING CODE",
         [FILES.main.tmp]: "NEW CODE",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("NEW CODE"),
       });
       const r = captureReload();
       const out = await runSelfUpdateBootloader({
@@ -886,10 +918,10 @@ describe("the bootloader's toast names the new version", () => {
       {
         [FILES.main.final]: "old-main",
         [FILES.main.tmp]: "new-main",
-        [FILES.main.marker]: "",
+        [FILES.main.marker]: await shaOf("new-main"),
         [FILES.manifest.final]: '{"version":"2.0.2"}',
         [FILES.manifest.tmp]: '{"version":"2.0.3"}',
-        [FILES.manifest.marker]: "",
+        [FILES.manifest.marker]: await shaOf('{"version":"2.0.3"}'),
       },
       "2.0.2",
     );
@@ -900,7 +932,7 @@ describe("the bootloader's toast names the new version", () => {
     const files = {
       [FILES.main.final]: "old-main",
       [FILES.main.tmp]: "new-main",
-      [FILES.main.marker]: "",
+      [FILES.main.marker]: await shaOf("new-main"),
       [FILES.manifest.final]: '{"version":"2.0.2-beta"}',
     };
     expect(await run(files, "2.0.2-beta")).toEqual(['Plugin "git-easy-sync" updated']);
