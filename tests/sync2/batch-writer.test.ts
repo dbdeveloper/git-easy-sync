@@ -739,9 +739,11 @@ describe("BatchWriter (Phase 2 group B)", () => {
   // PERSON'S note; the canonical bytes exist only in memory. A plain write
   // truncates the file first, so a process killed mid-write left the note
   // cut short — its unsent edits gone, and the next Commit sending the
-  // remains. It goes through atomicWriteFile: the note on disk is always
-  // the old one or the new one.
-  it("🔑 H10: the write-back never writes the note in place with a plain write; a kill mid-write keeps the old note", async () => {
+  // remains. It goes through atomicWriteFile: after a kill the next start
+  // finishes or undoes the write, so the note is the old one or the new one.
+  // Both platforms: a phone's rename cannot replace a file (chapter 6).
+  it.each(["desktop", "mobile"] as const)("🔑 H10 (%s): the write-back never writes the note in place with a plain write; a kill mid-write keeps the old note", async (platform) => {
+    setMockPlatform(platform);
     putVaultFile("crlf.md", "one\r\ntwo\r\n");
     const ops: string[] = [];
     const killed = wrapVault(
@@ -759,9 +761,13 @@ describe("BatchWriter (Phase 2 group B)", () => {
       },
       ops,
     );
-    await makeWriter({ vault: killed }).writeBatch([modified("crlf.md")]).catch(() => {});
-    expect(ops.filter((o) => o === "write:crlf.md" || o === "writeBinary:crlf.md")).toEqual([]);
-    expect(fs.readFileSync(path.join(dir, "crlf.md"), "utf8")).toBe("one\r\ntwo\r\n");
+    try {
+      await makeWriter({ vault: killed }).writeBatch([modified("crlf.md")]).catch(() => {});
+      expect(ops.filter((o) => o === "write:crlf.md" || o === "writeBinary:crlf.md")).toEqual([]);
+      expect(fs.readFileSync(path.join(dir, "crlf.md"), "utf8")).toBe("one\r\ntwo\r\n");
+    } finally {
+      setMockPlatform("desktop");
+    }
   });
 
   it("🔑 GITKEEP I4: a non-empty .gitkeep is truncated to zero ON DISK and committed empty, with its own WARN", async () => {

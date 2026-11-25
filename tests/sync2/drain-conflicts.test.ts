@@ -770,6 +770,69 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
       expect(fs.readFileSync(path.join(dir, newCopy), "utf8")).toBe(ver(10)); // the edit is gone
     });
 
+    // ACCEPTED LIMIT (owner, 2026-11-23, chapter 6 H12). A phone has no
+    // fsync: after a power loss the journal can keep a conflict's flag while
+    // conflicts.json reads empty (the batch end saves the ledger first, but
+    // write order proves nothing then). The conflict degrades to an untracked
+    // copy: the copy keeps the other device's version, the conflict branch is
+    // joined into main and deleted, and the person's next edit of the note
+    // goes to main as an ordinary change. Nothing leaves the vault. Pinned so
+    // the chapter's row points at the behaviour, and a change to it is seen.
+    it("ACCEPTED LIMIT H12: a lost ledger beside a journal that keeps the flag → an untracked copy; the next edit goes to main", async () => {
+      // The anchor and the branch name as the plugin keeps them between drains.
+      let anchor: string | null = null;
+      let branch: { name: string } | null = null;
+      const hot = {
+        getLastSyncCommitSha: () => anchor,
+        getConflictBranch: () => branch,
+        getHeldPluginUpdates: () => ({}),
+        update: async (f: { lastSyncCommitSha?: string | null; conflictBranchName?: string | null }) => {
+          if (f.lastSyncCommitSha !== undefined) anchor = f.lastSyncCommitSha;
+          if (f.conflictBranchName !== undefined) branch = f.conflictBranchName === null ? null : { name: f.conflictBranchName };
+        },
+      };
+      const deps = () => makeDeps({ hot } as Partial<DrainDeps>);
+      // The conflict: base 6, local 7, remote 8 → the copy holds 8, the branch 7.
+      anchor = await world.commitFiles({ [NOTE]: ver(6) });
+      baselines.set(NOTE, { baselineSha: await sha(ver(6)), mtime: 50, size: enc(ver(6)).byteLength });
+      vaultFiles.files.set(NOTE, { content: ver(7), mtime: 100 });
+      await world.commitFiles({ [NOTE]: ver(8) });
+      await stageBatch({ [NOTE]: ver(7) });
+      expect((await drainOnce(deps())).status).toBe("ok");
+      const sib = (await conflictStore.load()).entries.get(NOTE)!.siblings[0];
+      const copy = remoteSiblingName(sib.timeLabel!);
+      expect(world.branchHeads.size).toBe(1);
+      // A later drain with another file's batch persists NOTE's flag with
+      // its journal, and stops before the journal is removed.
+      vaultFiles.files.set("other.md", { content: "other\n", mtime: 300 });
+      await stageBatch({ "other.md": "other\n" });
+      const origClear = journal.clear.bind(journal);
+      journal.clear = async () => {
+        throw new Error("power lost");
+      };
+      await drainOnce(deps()).catch(() => {});
+      journal.clear = origClear;
+      expect((await journal.load())?.trackedFiles.get(NOTE)?.isManualConflict).toBe(true);
+      // …and the ledger did not survive.
+      fs.writeFileSync(path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime/conflicts.json"), "");
+      expect((await conflictStore.load()).entries.size).toBe(0);
+
+      const r = await drainOnce(deps());
+      expect(r.status).toBe("ok");
+      expect(world.branchHeads.size).toBe(0); // joined into main and deleted
+      expect(dec(world.headFiles().get(NOTE)!.bytes)).toBe(ver(8)); // main kept the other side
+      expect(fs.readFileSync(path.join(dir, copy), "utf8")).toBe(ver(8)); // the copy stays
+
+      // The person edits the note: the edit goes to main over the other
+      // version, which is left only in the copy (and in main's history).
+      vaultFiles.files.set(NOTE, { content: ver(9), mtime: 400 });
+      await stageBatch({ [NOTE]: ver(9) });
+      const r2 = await drainOnce(deps());
+      expect(r2.status).toBe("ok");
+      expect(dec(world.headFiles().get(NOTE)!.bytes)).toBe(ver(9));
+      expect(fs.readFileSync(path.join(dir, copy), "utf8")).toBe(ver(8));
+    });
+
     it("🔑 the field run: 6 → 8/7 → 10/9 leaves ONE sibling, holding 10; the old file is gone", async () => {
       const sib1 = await birth();
       const rec = await nextRound(ver(10), ver(9));
