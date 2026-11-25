@@ -111,7 +111,9 @@ remote commits in one drain — and only then, in phase 5, does it write what it
 received. Two things follow. The person can edit any file while the drain runs: the
 batches are decided from what the Commit recorded, and each file is read fresh in
 phase 5. And an interrupted drain has not left half-merged files behind: the vault
-either has the old version or the final one.
+has the old version or the final one — or, after a kill in the middle of a write, a
+note cut off whose complete new version the plugin puts in place at its next start
+(chapter 6, §6.3; a power loss on a phone has limits, §6.9).
 
 Before phase 5 the drain writes to the vault only to finish or install something
 that is already decided: a conflict-copy replacement an earlier drain started
@@ -766,8 +768,9 @@ the tracked record, local from the vault. The result is acted on:
 
 - **The vault already has the result** — nothing to write.
 - **A version to write** — the drain writes it (from the merge, from the sync store,
-  or downloaded from GitHub), with the crash-safe write of chapter 6, so the file
-  holds either the old content or the new. A received deletion removes the file;
+  or downloaded from GitHub), with the crash-safe write of chapter 6, so once the
+  plugin's next start has finished or undone an interrupted write, the file holds the
+  old content or the new. A received deletion removes the file;
   before removing, the drain keeps its last content for the Deleted bin.
 - **A conflict** — the drain places a conflict copy with the remote version next to
   the file and marks the file in conflict (§4.9).
@@ -824,8 +827,8 @@ After the last file, the drain removes folders that the sync left empty (chapter
 
 ### Wrapping up
 
-When every tracked file has been handled, the drain records its result, in this
-order:
+When every tracked file has been handled, the paths this drain answered leave the
+recheck list (§4.5). Then the drain records its result, in this order:
 
 1. **Baselines.** Each tracked file's remote version becomes its baseline; a file
    deleted on GitHub loses its baseline. (Files skipped in phase 5 and the plugin's
@@ -956,7 +959,8 @@ damaged, and it refuses before asking GitHub (chapter 1, §1.5.1). Until
 then nothing is recorded: without a network the Sync ends as a network failure (a
 Commit says "Commit waits for GitHub: initial commit"), and a repository GitHub does
 not know ends as "unknown repo" with a red sync icon. The same check runs at the start
-of every Commit, so a Commit makes a network request only in this one case.
+of every Commit, so a Commit asks GitHub only this, and for the last synced version
+of a note that suddenly became empty (chapter 6, §6.8); it never sends anything.
 
 | Phase / part | Code |
 |---|---|

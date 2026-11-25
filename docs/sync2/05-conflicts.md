@@ -127,8 +127,9 @@ it is never read or merged by another device.
 
 **Created when first needed.** The name is chosen the first time the drain has to
 ask whether a version is already on the branch (below), and it is written into the
-drain journal *before* the first request that touches the branch, so a crash can
-never leave a branch whose name the device does not know. Between drains the name is
+drain journal *before* the first request that touches the branch, so a kill can
+never leave a branch whose name the device does not know. (After a power loss on a
+phone that save can be lost while the branch exists — chapter 6, §6.1.) Between drains the name is
 kept in the anchor record (§1.5.1). A drain with nothing for the branch never chooses
 a name, so an empty Sync costs no extra request for it. A new branch starts at the head of `main` the drain already
 holds (§4.9): it shares `main`'s history, which GitHub needs to compare the two.
@@ -342,7 +343,9 @@ kill the recovery runs at start, before the person can open anything.
 No phone platform offers a way to force a file onto storage (no `fsync` in Obsidian
 Mobile's file layer), so the transaction does not rely on write order surviving a
 power loss. It relies on checking: every step can be detected afterwards by reading
-the files, and every step can be repeated. What stays outside this guarantee is a
+the files, as long as the mark survives, and every step can be repeated. A power loss
+can keep a later step and lose an earlier one — the mark's removal, say, but not the
+ledger's save — and then nothing is left to check (chapter 6, §6.1). What stays outside this guarantee is a
 plain local write or removal that fails in the middle of a replacement for a reason
 of its own (another program holding the file); the transaction contains no network
 request.
@@ -411,10 +414,11 @@ The one that stays is decided by a fixed order — a tracked copy before a synth
 one, then the newer time in the name, then the name itself — the same order the
 synthetic clean-up uses (§5.7), so the two can never remove opposite files.
 
-**Only the drain writes the ledger** among the parts that work with conflicts. The
-conflict panel, the editors and the Commit only read it together with the disk.
-(Outside conflict work, Reset deletes the ledger, and a change of repository or
-branch and the recovery that resends the whole vault empty it — chapter 1, §1.5.6.)
+**Only the drain writes the ledger** among the parts that work with conflicts — and
+the plugin's start, which finishes or undoes a copy replacement the drain left
+unfinished (§5.5). The conflict panel, the editors and the Commit only read it
+together with the disk. (Outside conflict work, both Resets delete the ledger, and
+the recovery that resends the whole vault empties it — chapter 1, §1.5.6.)
 
 **What the person sees.** A conflict editor whose conflict was resolved outside it —
 the copy deleted or made equal in the file tree — closes silently, without asking,
@@ -535,8 +539,10 @@ anyway* road, because stopping would stop all syncing for a few files.
   GitHub wins over an open editor session anyway (an open editor of a replaced copy
   closes, and the new copy appears in the panel). Editing a copy as a plain note
   during a Sync is the person's own risk.
-- **An edit made after a crash in the middle of a replacement**, before the next
-  drain: recovery may remove that copy.
+- **An edit made to a copy after a disk error in the middle of its replacement**,
+  before the next Sync: the redo of the replacement writes the fresh copy under the
+  same name over it (§5.5). After a kill the recovery runs at start, before the
+  person can open anything, and never removes a copy that does not match its mark.
 - **Two versions from the same device within the same second** would give two
   copies with the same name. The copy that is already there is kept, with the
   person's edits, and the second version is not written into a copy: the person
@@ -553,7 +559,7 @@ anyway* road, because stopping would stop all syncing for a few files.
 | **I1** — no local change is lost silently | Every version of a file in conflict goes to the conflict branch (§5.3); the branch is joined into `main`'s history, never dropped (§4.10); the person's file is never written by conflict work, except the version lines of a managed `.gitignore` (§5.4); a copy removed by a deletion on GitHub goes through the Deleted bin (§5.4). |
 | **I2** — no remote change is overwritten silently | A file in conflict never goes to `main` until the person decides (§5.6); every new version from GitHub reaches the copy or a second copy (§5.4), except a second version from one device within the same second, which stays only in `main` and its history (§5.8); a skipped update is asked about again (§5.8). |
 | **I3** — synchronization settles | A resolution is noticed by the next Commit and drain (§5.6); finalize follows when no conflict is left (§4.10); a deletion on GitHub closes a conflict without the person (§5.4). |
-| **I5** — the bookkeeping stays consistent | Only the drain writes the ledger (§5.6); the replacement transaction keeps ledger and files in step (§5.5); every copy is announced before it is written (§5.4, §5.7). |
+| **I5** — the bookkeeping stays consistent | Only the drain writes the ledger, apart from the start-up recovery of an unfinished replacement (§5.6, §5.5); the replacement transaction keeps ledger and files in step (§5.5); every copy is announced before it is written (§5.4, §5.7). |
 | **I7** — a crash after any batch is harmless | The branch name is saved before the branch is touched (§5.3); a replacement cut off in the middle is completed or undone (§5.5); chapter 6. |
 
 ---
@@ -647,6 +653,8 @@ the conflict.
 **Why only the drain writes the ledger.** The panel, the editors and the Commit
 used to apply resolutions and save the ledger themselves; with a separate Commit and
 drain that raced. Reading the disk through one rule gives everyone the same answer.
+The start-up recovery of an unfinished replacement (§5.5) is the one exception: it
+completes the drain's own transaction, before anything shows or reads conflicts.
 
 **Why conflicts follow paths.** A record that followed a moved file would need a
 transactional rename with its own recovery. Treating a move like a deletion plus a
@@ -671,7 +679,8 @@ that froze a copy at the first version from GitHub.
 conflict editor never writes into the copy while the person works, and a newer
 version wins over an open editor anyway (2026-11-04). A guard would need repeated
 merges or retries for a case that ordinary use does not reach. The same holds for an
-edit made after a crash in the middle of a replacement.
+edit made to a copy after a disk error in the middle of its replacement (owner,
+2026-11-25).
 
 **Why a new copy does not write over an existing one** (owner, 2026-11-19). A copy's name
 is the file, the device and the second of the commit. After Reset, a change of
