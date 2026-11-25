@@ -165,3 +165,16 @@ describe("the create-branch question", () => {
     expect(createBranchQuestion("notes2")).toBe('Branch "notes2" does not exist on GitHub. Create it from this vault?');
   });
 });
+
+// Owner, 2026-11-25: the zero-byte guard restores the last synced version
+// from the plugin's own store first, from GitHub only when it is missing
+// there — the notice no longer says "from GitHub".
+describe("the zero-byte restore notice", () => {
+  it("names what was restored without naming a source", async () => {
+    const fs = await import("fs");
+    const path = await import("path");
+    const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
+    expect(main).toContain('`"${name}" suddenly became empty — restored its last synced version.`');
+    expect(main).not.toContain("restored the previous version from GitHub");
+  });
+});

@@ -2131,7 +2131,9 @@ export default class GitHubSyncPlugin extends Plugin {
       onZeroByteRestored: (path: string) => {
         const name = path.slice(path.lastIndexOf("/") + 1);
         new Notice(
-          `"${name}" suddenly became empty — restored the previous version from GitHub.`,
+          // Not "from GitHub" (owner, 2026-11-25): the bytes usually come
+          // from the plugin's own store, from GitHub only when missing there.
+          `"${name}" suddenly became empty — restored its last synced version.`,
           6000,
         );
       },
