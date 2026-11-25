@@ -71,12 +71,6 @@ export interface BootloaderDeps {
   // every self-update silently. Absent → the marker degrades to the
   // presence-only signal it was before 2026-10-02.
   computeSha?: (bytes: ArrayBuffer) => Promise<string>;
-  // Keep `<file>.ges-bak` after a successful apply. Default false —
-  // the backup is scaffolding, and leaving it would put a stale copy
-  // of our own code in the plugin folder forever. Set on the ONE
-  // platform where the swap window cannot be closed, so a user whose
-  // phone died mid-swap has something to rename back.
-  keepBackup?: boolean;
   adapter: DataAdapter;
   pluginDir: string; // e.g. ".obsidian/plugins/git-easy-sync"
   // Closure that invokes app.plugins.reloadPlugin(<self id>). Wrapped
@@ -237,12 +231,13 @@ async function recoverOneFile(
       } catch {
         // best-effort
       }
-      if (deps.keepBackup !== true) {
-        try {
-          await adapter.remove(bakPath);
-        } catch {
-          // best-effort
-        }
+      // The backup is scaffolding: gone after a successful apply (a
+      // keepBackup option that kept it was never set and was removed
+      // 2026-11-25). Only a swap cut off midway leaves it, for the sweep.
+      try {
+        await adapter.remove(bakPath);
+      } catch {
+        // best-effort
       }
     } catch (err) {
       log?.(`Self-update bootloader: ${fileName} apply failed`, {

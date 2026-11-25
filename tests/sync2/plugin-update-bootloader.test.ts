@@ -708,9 +708,10 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
     }
   });
 
-  it("the previous version is still there afterwards, under .ges-bak", async () => {
-    // Not housekeeping: it is the ONE thing a user can act on when the
-    // window does fire on a phone. README says to rename it back.
+  // keepBackup (kept the old version under .ges-bak after a successful
+  // apply) was never set by the plugin and was removed (owner,
+  // 2026-11-25): the backup is scaffolding for the swap window only.
+  it("a successful apply leaves no .ges-bak behind", async () => {
     const f = makeFixture();
     try {
       await setup(f.adapter, f.pluginDir, {
@@ -724,14 +725,9 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
         scheduleReload: r.scheduleReload,
-        keepBackup: true,
       });
-      expect(await f.adapter.exists(`${f.pluginDir}/${FILES.main.bak}`)).toBe(
-        true,
-      );
-      expect(await f.adapter.read(`${f.pluginDir}/${FILES.main.bak}`)).toBe(
-        "OLD",
-      );
+      expect(await f.adapter.read(`${f.pluginDir}/${FILES.main.final}`)).toBe("NEW");
+      expect(await f.adapter.exists(`${f.pluginDir}/${FILES.main.bak}`)).toBe(false);
     } finally {
       f.cleanup();
     }
