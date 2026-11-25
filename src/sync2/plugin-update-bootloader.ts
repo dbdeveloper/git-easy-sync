@@ -65,12 +65,11 @@ import { recordSelfUpdateApplied } from "./self-update-applied";
 const SELF_UPDATE_FILES = ["main.js", "manifest.json", "styles.css"];
 
 export interface BootloaderDeps {
-  // Git-blob SHA of the given bytes. OPTIONAL by design: this runs at
-  // the very top of onload, and a composition that cannot hash must
-  // still be able to apply — a wiring gap here would otherwise stop
-  // every self-update silently. Absent → the marker degrades to the
-  // presence-only signal it was before 2026-10-02.
-  computeSha?: (bytes: ArrayBuffer) => Promise<string>;
+  // Git-blob SHA of the given bytes — the check of the staged file
+  // against its marker. Required (owner, 2026-11-25): it was optional so
+  // a composition that cannot hash could still apply, but the plugin
+  // always passes it, and the "no hash" path was dead code.
+  computeSha: (bytes: ArrayBuffer) => Promise<string>;
   adapter: DataAdapter;
   pluginDir: string; // e.g. ".obsidian/plugins/git-easy-sync"
   // Closure that invokes app.plugins.reloadPlugin(<self id>). Wrapped
@@ -158,7 +157,7 @@ async function recoverOneFile(
   // An empty marker is a pair staged by a build from BEFORE this
   // change: applied as it always was, because dropping it would strand
   // an update for no reason.
-  if (markerExists && tmpExists && deps.computeSha !== undefined) {
+  if (markerExists && tmpExists) {
     const expected = (await readMarkerSha(adapter, markerPath)) ?? "";
     if (expected !== "") {
       const actual = await shaOfFile(adapter, deps.computeSha, tmpPath);
@@ -326,9 +325,8 @@ export async function runSelfUpdateBootloader(
   }
 
   // Tell the NEXT onload what landed, so the baseline can follow (see
-  // self-update-applied.ts). Only with a hash function: without one we
-  // cannot vouch for the bytes, and the commit re-checks them instead.
-  if (deps.computeSha !== undefined) {
+  // self-update-applied.ts).
+  {
     const entries: Array<{ path: string; sha: string }> = [];
     for (const fileName of appliedFiles) {
       try {

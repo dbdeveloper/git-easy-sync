@@ -106,6 +106,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -132,6 +133,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -166,6 +168,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -197,6 +200,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const notices: string[] = [];
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -244,6 +248,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -275,6 +280,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -316,6 +322,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const notices: { msg: string; duration?: number }[] = [];
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         pluginLabel: "git-easy-sync",
@@ -372,6 +379,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -413,6 +421,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -451,6 +460,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const r = captureReload();
 
       const result = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -482,6 +492,7 @@ describe("runSelfUpdateBootloader — marker-based recovery for main.js + manife
       const notices: { msg: string; duration?: number }[] = [];
 
       await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         pluginLabel: "git-easy-sync",
@@ -660,6 +671,7 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
 
       const r = captureReload();
       const out = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -692,6 +704,7 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
 
       const r = captureReload();
       const out = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -721,6 +734,7 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
       });
       const r = captureReload();
       await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         reloadPlugin: r.reloadPlugin,
@@ -840,30 +854,6 @@ describe("the marker's sha is what makes the staged bytes trustworthy", () => {
       f.cleanup();
     }
   });
-
-  it("without a sha function the check is skipped, not failed", async () => {
-    // The bootloader runs at the very top of onload; a composition that
-    // cannot hash must still be able to apply, or an unrelated wiring
-    // gap would silently stop every self-update.
-    const f = makeFixture();
-    try {
-      await setup(f.adapter, f.pluginDir, {
-        [FILES.main.final]: "RUNNING CODE",
-        [FILES.main.tmp]: "NEW CODE",
-        [FILES.main.marker]: await shaOf("SOMETHING ELSE"),
-      });
-      const r = captureReload();
-      const out = await runSelfUpdateBootloader({
-        adapter: f.adapter,
-        pluginDir: f.pluginDir,
-        reloadPlugin: r.reloadPlugin,
-        scheduleReload: r.scheduleReload,
-      });
-      expect(out.action).toBe("applied");
-    } finally {
-      f.cleanup();
-    }
-  });
 });
 
 // Owner, 2026-10-05: the plugin-updated toasts name the NEW version — the
@@ -876,6 +866,7 @@ describe("the bootloader's toast names the new version", () => {
       const r = captureReload();
       const notices: string[] = [];
       await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
         adapter: f.adapter,
         pluginDir: f.pluginDir,
         pluginLabel: "git-easy-sync",
