@@ -1109,3 +1109,121 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     });
   },
 );
+
+// Chapter 6 (the owner's 2026-11-22 decision, applied 2026-11-27): the
+// SECOND metafile rewrite. When a file
+// changes between the Commit's hash pass and its blob pass, writeBlobs drops
+// that entry and rewrites meta.json — and it did so with a plain write, a
+// site the 2026-11-22 decision missed. The Deleted bin has already released
+// the batch's deletions by then (the hand-off runs before the bytes, in a new
+// batch and in a fold alike), so a process killed inside that write tore the
+// only reference to their copies: the repair discards the batch, and the
+// store sweep reaps them. Now the rewrite is crash-safe too. (The FIRST
+// write of a new batch's meta.json stays plain: it runs before the hand-off,
+// so tearing it discards a batch the next Commit simply builds again.)
+describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+  "🔑 a handed-off deletion survives a stop inside the rewrite after a dropped entry ($platform)",
+  ({ platform }) => {
+    const PLUGIN = "git-easy-sync";
+    const MUTATING = new Set(["write", "writeBinary", "rename", "remove", "mkdir", "rmdir", "append"]);
+    const S = "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0";
+    beforeEach(() => setMockPlatform(platform));
+    afterEach(() => setMockPlatform("desktop"));
+
+    type Bin = { peek: (p: string) => string | null; release: (ps: string[]) => Promise<void>; holds: () => boolean };
+    const makeBin = (handedOffAlready: boolean): Bin => {
+      const shas = new Map(handedOffAlready ? [] : [["gone.md", S]]);
+      return {
+        peek: (p) => shas.get(p) ?? null,
+        release: async (ps) => ps.forEach((p) => shas.delete(p)),
+        holds: () => shas.has("gone.md"),
+      };
+    };
+    // hot.md reads "hot\n" in the hash pass and something else in the blob
+    // pass (an edit landing between them); the k-th mutating call stops the
+    // process, a write TORN first, as a kill inside the write leaves it.
+    const live = (vault: Vault, k: number) => {
+      let n = 0;
+      let dead = false;
+      let hotReads = 0;
+      const real = vault.adapter as unknown as Record<string, (...x: unknown[]) => unknown>;
+      const adapter = new Proxy({}, {
+        get: (_t, m: string) => async (...a: unknown[]) => {
+          if (m === "readBinary" && a[0] === "hot.md" && ++hotReads >= 2) {
+            return new TextEncoder().encode("hot, edited meanwhile\n").buffer;
+          }
+          if (MUTATING.has(m)) {
+            if (dead) throw new Error("process gone");
+            n++;
+            if (n === k) {
+              dead = true;
+              if (m === "write" && typeof a[1] === "string") await real.write(a[0], (a[1] as string).slice(0, Math.floor((a[1] as string).length / 2)));
+              if (m === "writeBinary" && a[1] instanceof ArrayBuffer) await real.writeBinary(a[0], (a[1] as ArrayBuffer).slice(0, Math.floor((a[1] as ArrayBuffer).byteLength / 2)));
+              throw new Error(`killed at ${m} #${n}`);
+            }
+          }
+          return real[m](...a);
+        },
+      });
+      return { v: { configDir: vault.configDir, adapter }, ops: () => n };
+    };
+    const writer = (v: unknown, store: SyncStore, bin: Bin) =>
+      new BatchWriter({ workerClient: new WorkerClient(), vault: v as never, selfPluginId: PLUGIN, syncStore: store,
+        autoCanonicalize: () => false, logger: { info: () => {}, warn: () => {} }, deletedBin: bin as never });
+    const changes: FileChange[] = [
+      { kind: "added", path: "a.md", size: 2, mtime: 1 },
+      { kind: "added", path: "hot.md", size: 4, mtime: 1 },
+      { kind: "deleted", path: "gone.md" } as FileChange,
+    ];
+
+    const shapes = [
+      {
+        name: "a new batch",
+        seed: async (root: string, vault: Vault, store: SyncStore) => ({ bin: makeBin(false), store, root, vault }),
+        run: (v: unknown, s: SyncStore, bin: Bin) => writer(v, s, bin).writeBatch(changes),
+      },
+      {
+        name: "a fold into the tail",
+        seed: async (root: string, vault: Vault, store: SyncStore) => {
+          // The tail already holds the deletion, handed off in that earlier pass.
+          const bin = makeBin(false);
+          await writer(vault, store, bin).writeBatch([changes[0], changes[2]]);
+          expect(bin.holds()).toBe(false);
+          return { bin, store, root, vault };
+        },
+        run: (v: unknown, s: SyncStore, bin: Bin) => writer(v, s, bin).consolidateIntoTail([changes[1]]),
+      },
+    ];
+
+    it.each(shapes)("$name, killed at every disk operation, repaired → the deletion's copy is still referenced", async (shape) => {
+      const fixture = async () => {
+        const root = mkdtempSync(path.join(tmpdir(), "bw-reduced-"));
+        fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+        fs.writeFileSync(path.join(root, "a.md"), "a\n");
+        fs.writeFileSync(path.join(root, "hot.md"), "hot\n");
+        const vault = new Vault(root);
+        const store = new SyncStore({ vault: vault as never, selfPluginId: PLUGIN });
+        return shape.seed(root, vault, store);
+      };
+      // The reference run: the entry IS dropped, so the rewrite IS reached.
+      const ref = await fixture();
+      const r = live(ref.vault, -1);
+      await shape.run(r.v, ref.store, ref.bin);
+      const total = r.ops();
+      const q = path.join(ref.root, ".obsidian/plugins", PLUGIN, ".runtime/push-queue");
+      const meta = JSON.parse(fs.readFileSync(path.join(q, fs.readdirSync(q)[0], "meta.json"), "utf8"));
+      expect(meta.entries.map((e: { path: string }) => e.path).sort()).toEqual(["a.md", "gone.md"]);
+      rmSync(ref.root, { recursive: true, force: true });
+
+      for (let k = 1; k <= total; k++) {
+        const f = await fixture();
+        await shape.run(live(f.vault, k).v, f.store, f.bin).catch(() => {});
+        await new BatchClaimer({ vault: f.vault as never, selfPluginId: PLUGIN, syncStore: f.store,
+          logger: { info: () => {}, warn: () => {} } }).recoverStaleCommitClaims();
+        const refs = await collectQueueReferencedShas(f.vault as never, PLUGIN);
+        expect(refs.has(S) || f.bin.holds(), `k=${k}/${total}: the deletion's copy is still referenced or in the bin`).toBe(true);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+  },
+);

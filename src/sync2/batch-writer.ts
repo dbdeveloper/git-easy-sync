@@ -458,9 +458,17 @@ export default class BatchWriter {
         ...meta,
         entries: meta.entries.filter((e) => !dropped.includes(e.path)),
       };
-      await this.vault.adapter.write(
+      // ⚠️ Atomic (chapter 6) — the owner's 2026-11-22 decision, applied
+      // 2026-11-27 to the site it missed. The bin has already handed this batch's deletions
+      // off (releaseHandedOff runs before writeBlobs, in a new batch and a
+      // fold alike), so a torn meta.json here lost their copies for good:
+      // the repair discards the batch, the store sweep reaps them. A stop
+      // inside leaves staging files that restoreMetaFromStaging puts back,
+      // as for the fold's own rewrite.
+      await atomicWriteFile(
+        this.vault,
         `${dir}/${BATCH_META_FILE}`,
-        JSON.stringify(reduced),
+        new TextEncoder().encode(JSON.stringify(reduced)).buffer as ArrayBuffer,
       );
     }
   }
