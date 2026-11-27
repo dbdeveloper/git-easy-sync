@@ -828,6 +828,13 @@ keeps a copy when History deletes a file; these items wait for the UI.
       (`main.ges-tmp.js`, `manifest.ges-tmp.json` + their sha markers); click-enable → no error in the console,
       the staging files gone, `main.js` byte-identical to the 2.0.10 build; the log's first line is `Plugin
       onload start {"version": "2.0.10-beta"}` followed by `applied self-update settled in the baseline`.)*
+- [ ] 🌐 **A Reset drops an update that has not been installed yet (new 2026-11-28).** Device A
+      pushes a new build; on B press Sync and, within ~2 s of the summary, Settings → Reset plugin
+      → either way. Expected: no reload (Settings stays open), no "Plugin data damaged" at the next
+      start, no `main.ges-tmp.js` / `.main.js.ges-tmp.` left in the plugin folder, `main.js` still
+      the old build; the log has `Plugin reload skipped: no new build of this plugin is waiting any
+      more`. After setting the plugin up again, a Sync brings the new build and the plugin updates
+      itself as usual. ⚠️ Needs a real new build on A and this build (2026-11-28 or later) on B.
 - [x] 🌐 **Other plugins: one toast each, with the version.** An ENABLED plugin updated by a
       sync is reloaded and gets its own 3 s toast, `Plugin "cmdr" updated to 0.5.5` (no
       "to …" for a rebuild of the same version). No aggregated "N plugins updated" toast.

@@ -370,11 +370,14 @@ given with the step.
    the window); a killed process starts from nothing, as it should.
 1. **A Reset that was cut off is finished** — first of all, because whatever the
    other steps would recover belongs to state the person already chose to throw away.
-   A full Reset leaves `.reset-in-progress` in the plugin's folder: `.runtime/` is
-   wiped, the settings become the defaults, the marker goes. The Reset that keeps the
-   settings ([Reinit plugin using Settings], or [Continue] in the "Repository
-   settings changed" window) leaves `.reset-keep-settings-in-progress`: `.runtime/` is
-   wiped, the settings stay, the marker goes (§6.7).
+   A full Reset leaves `.reset-in-progress` in the plugin's folder: a staged build of
+   the plugin is removed, `.runtime/` is wiped, the settings become the defaults, the
+   marker goes. The Reset that keeps the settings ([Reinit plugin using Settings], or
+   [Continue] in the "Repository settings changed" window) leaves
+   `.reset-keep-settings-in-progress`: the staged build is removed, `.runtime/` is
+   wiped, the settings stay, the marker goes (§6.7). Because this comes before step 2,
+   a build staged before the Reset — or the part of it a cut left whole — is never
+   installed.
 2. **The plugin's own update is installed**, if another device's newer `main.js`,
    `manifest.json` or `styles.css` is staged next to the running ones and its
    fingerprint matches. The plugin then reloads itself with the new code, and this
@@ -584,10 +587,14 @@ person is told so. Then:
 
 1. the marker is written (`.reset-in-progress`, or `.reset-keep-settings-in-progress`
    for the way that keeps the settings);
-2. `.runtime/` is removed;
-3. the engine's records are set up anew;
-4. for a full Reset, the settings become the defaults;
-5. the marker is removed.
+2. a new build of the plugin that a Sync staged and the next start would install is
+   removed — markers first, then the staged files (owner, 2026-11-27: "if we restore
+   everything, we do it totally"); the plugin stays on the build it runs, and our own
+   reload planned after that Sync skips itself, since nothing new is waiting;
+3. `.runtime/` is removed;
+4. the engine's records are set up anew;
+5. for a full Reset, the settings become the defaults;
+6. the marker is removed.
 
 A stop anywhere in between leaves the marker, and the next start finishes the Reset
 (§6.4, step 1). The vault is never touched: notes stay, and conflict copies stay as
@@ -778,7 +785,7 @@ stays in GitHub's history. Inferred from the write order, not reproduced. Accept
 a platform limit (owner, 2026-11-27); a fix would keep the old fingerprints until the
 next start — new state, and a design of its own.
 
-**"Plugin data damaged" right after a Reset — decided, not yet built.** When a drain brings a new build of
+**"Plugin data damaged" right after a Reset — fixed (2026-11-28).** When a drain brings a new build of
 the plugin itself, the files are staged in the plugin's folder, and the plugin reloads
 itself about three seconds after the Sync — a cancelled one too, once something was
 staged (read in the code). A Reset between the staging and the next start of the plugin
@@ -789,12 +796,15 @@ records their baselines without checking that a repository is recorded. Sync sta
 without a repository is "Plugin data damaged" (§6.8): the person meets that window
 right after a Reset and has to reset once more; no file is lost, and no kill is needed.
 Reproduced on a seeded disk (2026-11-27): after the start the baseline of `main.js` is
-written and no repository is recorded. Decided (owner, 2026-11-27): a Reset throws the
+written and no repository is recorded. Fixed (owner, 2026-11-27): a Reset throws the
 staged build away — "if we restore everything, we do it totally". Both Resets remove
-it after writing their marker, and the start that finishes a Reset cut off removes it
-before the bootloader runs, so half a build is never installed; our pending reload then
-skips itself. The plugin stays on the old build; the next Sync with a repository that
-holds a newer one updates it by the version rule (chapter 4, read not run).
+it after writing their marker (§6.7), and the start that finishes a Reset cut off
+removes it before the bootloader runs (§6.4, step 1), so no part of it is installed;
+our pending reload skips itself. The removal tries every file even after a failure, so
+a pair stays whole only if the disk refuses to remove both of its halves. The plugin
+stays on the old build; the next Sync with a repository that holds a newer one updates
+it by the version rule (chapter 4) — the newer build is staged, the older one never
+reaches the repository (tested: `drain.test.ts`, "SELF after a Reset").
 
 **The conflict editor's write on [Continue], over 256 KiB — accepted, left as it is.** After an
 interrupted session, [Continue] writes the restored side back the rename way when the
@@ -952,6 +962,14 @@ more Reset.
   `tests/integration/scenarios/sync2/crash-safety/two-copies.test.ts`: reloads in the
   middle of a pull, a push (three points) and a Commit, on both platforms and both
   Sync shapes.
+- **A Reset and a staged build of the plugin** (§6.7, §6.9).
+  `tests/sync2/reset-staged-build.test.ts` stages a build with the drain's own code,
+  shows the bootloader would install it, and then that after either Reset nothing is
+  installed and no baseline is written; the order (after the marker, before the wipe)
+  and a removal that fails midway are pinned. `tests/main-interrupted-reset.test.ts`
+  runs `main.ts`'s real start over a Reset cut off with the whole build staged and with
+  half of it. `tests/main-reload-queue.test.ts` pins that our planned reload skips
+  itself when nothing is staged any more.
 - **Not tested.** Rows marked "none (inferred)" in §6.5 and §6.6; the power-loss
   limits of §6.9 beyond the progress-log variant; the start with editors open (§6.4),
   which needs a device; a stop between the two steps of the phone's own-update

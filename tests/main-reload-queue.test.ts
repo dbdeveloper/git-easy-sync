@@ -398,3 +398,85 @@ describe("🔑 our self-update: old copy → the old main.js again (stopped at t
     expect(three.started).toEqual(["commit"]);
   });
 });
+
+// A Reset in the seconds between the Sync that staged a new build of ours and
+// our planned reload throws the staged build away (chapter 6; owner,
+// 2026-11-27, option б). The reload then has nothing new to load: it skips
+// itself — reloading would only close Settings under the person's hands —
+// and releases what was asked meanwhile, as when the reload does not happen
+// for any other reason.
+describe("🔑 our planned reload skips itself when a Reset removed the staged build", () => {
+  afterEach(() => {
+    for (const k of KEYS) delete (globalThis as Record<symbol, unknown>)[Symbol.for(k)];
+    claimCurrentCopy();
+  });
+
+  const withDisk = (staged: boolean, calls: string[]) => {
+    const { p, started } = plugin({ pending: false });
+    p.app = {
+      plugins: {
+        enabledPlugins: new Set([manifest.id]),
+        plugins: {},
+        disablePlugin: async (id: string) => void calls.push(`disable ${id}`),
+        enablePlugin: async (id: string) => {
+          calls.push(`enable ${id}`);
+          return true;
+        },
+      },
+      workspace: { getLeavesOfType: () => [] },
+      vault: {
+        configDir: ".obsidian",
+        // The staged pair of main.js: there, or removed by the Reset.
+        adapter: { exists: async (path: string) => (path.includes("ges-tmp") ? staged : true), read: async () => "{}" },
+      },
+    };
+    return { p, started };
+  };
+
+  it("🔑 nothing staged any more → no disable, no enable; what was asked runs here", async () => {
+    vi.useFakeTimers();
+    try {
+      claimCurrentCopy();
+      const calls: string[] = [];
+      const { p, started } = withDisk(false, calls);
+      (p as unknown as { handlePluginsAffectedReload(ids: string[]): void }).handlePluginsAffectedReload([manifest.id]);
+      await p.commit(); // asked in the window → queued
+      expect(started).toEqual([]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual([]);
+      expect(p.selfReloadPending).toBe(false);
+      expect(started).toEqual(["commit"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the build still staged → the reload happens as before", async () => {
+    vi.useFakeTimers();
+    try {
+      claimCurrentCopy();
+      const calls: string[] = [];
+      const { p } = withDisk(true, calls);
+      (p as unknown as { handlePluginsAffectedReload(ids: string[]): void }).handlePluginsAffectedReload([manifest.id]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual([`disable ${manifest.id}`, `enable ${manifest.id}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("another plugin's reload is not affected", async () => {
+    vi.useFakeTimers();
+    try {
+      claimCurrentCopy();
+      const calls: string[] = [];
+      const { p } = withDisk(false, calls);
+      (p.app as { plugins: { enabledPlugins: Set<string> } }).plugins.enabledPlugins.add("other-plugin");
+      (p as unknown as { handlePluginsAffectedReload(ids: string[]): void }).handlePluginsAffectedReload(["other-plugin", manifest.id]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual(["disable other-plugin", "enable other-plugin"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

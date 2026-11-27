@@ -360,9 +360,10 @@ would run the old Repo's state against whatever they name now: with another bran
 every file that branch lacks reads as "deleted on GitHub" and leaves the vault (probed
 against real GitHub, 2026-11-22). In normal operation, and after a kill, the plugin
 should not get there by itself: the writers of that state check the record first, and
-an interrupted Reset is finished at the next start. One writer does not — the start
-that records a self-update's baselines, which a Reset in the seconds before the
-plugin's own reload can reach (chapter 6, §6.9; open). After a power loss it can, because
+an interrupted Reset is finished at the next start. One writer does not check — the
+start that records a self-update's baselines — and a Reset in the seconds before the
+plugin's own reload used to reach it; since 2026-11-28 a Reset throws the staged build
+away, so that start has nothing to record (chapter 6, §6.9). After a power loss it can, because
 neither platform forces writes onto storage (chapter 6, §6.1): the write that recorded
 the Repo on the first sync may be lost while later state survives, or a Reset cut off in the middle may
 lose its marker but keep part of the wipe (inferred from the write order, not

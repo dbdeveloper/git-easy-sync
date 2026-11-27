@@ -731,7 +731,9 @@ Three buttons live in Settings under **.gitignore**:
   wipes ALL plugin state: GitHub token, repository settings, sync
   history, the queue of unsent commits, pending conflicts. **Reinit
   plugin using Settings** wipes the same except Settings; the next
-  sync rebuilds the data from GitHub. If the plugin says **Plugin data
+  sync rebuilds the data from GitHub. Both also drop an update of
+  this plugin that has arrived but is not installed yet; a later
+  sync brings it again. If the plugin says **Plugin data
   damaged** (its own records under `.runtime/` were removed or broken
   from outside, or by a power loss during the first sync or a reset),
   Commit and Sync stay stopped until one of these two

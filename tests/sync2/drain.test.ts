@@ -1059,6 +1059,46 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(baselines.get(SELF_MAIN)!.baselineSha).toBe(oldSha);
   });
 
+  // After a Reset (chapter 6; owner, 2026-11-27, option б) the staged build
+  // is gone and nothing is recorded: no sync pointer, no baselines. The
+  // plugin runs its old build; the repository holds a newer one. The next
+  // Sync — its Commit puts the running files in a batch, they have no
+  // baseline — meets the newer build and decides by the version in
+  // manifest.json: the newer one wins and is STAGED for the next start; the
+  // older one never goes to the repository.
+  describe("SELF after a Reset: no pointer, no baselines, the repository holds another build", () => {
+    const SELF_MAIN = `.obsidian/plugins/${PLUGIN_ID}/main.js`;
+    const SELF_MANIFEST = `.obsidian/plugins/${PLUGIN_ID}/manifest.json`;
+    const manifestAt = (v: string) => JSON.stringify({ id: PLUGIN_ID, version: v });
+    const afterReset = async (localVersion: string, remoteVersion: string) => {
+      await world.commitFiles({ [SELF_MAIN]: "REPO BUILD", [SELF_MANIFEST]: manifestAt(remoteVersion) });
+      baseCommit = null;
+      vaultFiles.files.set(SELF_MAIN, { content: "RUNNING BUILD", mtime: 9e12 });
+      vaultFiles.files.set(SELF_MANIFEST, { content: manifestAt(localVersion), mtime: 9e12 });
+      // Newer by the clock on purpose: the version decides, not the clock.
+      await stageBatch({ [SELF_MAIN]: "RUNNING BUILD", [SELF_MANIFEST]: manifestAt(localVersion) }, 9e12);
+    };
+
+    it("🔑 the repository's build is newer → it is staged; the running files and the repository stay as they are", async () => {
+      await afterReset("1.0.0", "2.0.0");
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(vaultFiles.files.get(SELF_MAIN)!.content).toBe("RUNNING BUILD");
+      expect(vaultFiles.staged.get(SELF_MAIN)?.content).toBe("REPO BUILD");
+      expect(vaultFiles.staged.get(SELF_MANIFEST)?.content).toBe(manifestAt("2.0.0"));
+      expect(dec(world.headFiles().get(SELF_MAIN)!.bytes)).toBe("REPO BUILD");
+      expect(dec(world.headFiles().get(SELF_MANIFEST)!.bytes)).toBe(manifestAt("2.0.0"));
+    });
+
+    it("the running build is newer → it goes to the repository; nothing is staged", async () => {
+      await afterReset("3.0.0", "2.0.0");
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(vaultFiles.staged.size).toBe(0);
+      expect(dec(world.headFiles().get(SELF_MAIN)!.bytes)).toBe("RUNNING BUILD");
+    });
+  });
+
   it("SELF: a staged update is not re-downloaded on the next sync", async () => {
     // The pending update outlives the drain that fetched it — on a
     // phone, re-pulling a megabyte on every sync until the user

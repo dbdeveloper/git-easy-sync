@@ -36,6 +36,7 @@ import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import { writeSettingsCopyIfChanged } from "../../src/sync2/settings-copy";
 import { writeNetworkErrorMark } from "../../src/sync2/network-boundary";
 import { removeResetMarker, wipeRuntimeDir } from "../../src/sync2/reset";
+import { discardStagedSelfUpdate } from "../../src/sync2/plugin-update-bootloader";
 import BatchClaimer from "../../src/sync2/get-batch";
 import { atomicWriteFile } from "../../src/sync2/atomic-write";
 import { calculateGitBlobSHA } from "../../src/utils";
@@ -73,6 +74,9 @@ describe.each(["desktop", "mobile"] as const)("🔑 a retired copy's engine writ
     claimCurrentCopy();
     fs.mkdirSync(path.join(root, PD, ".runtime"), { recursive: true });
     fs.writeFileSync(path.join(root, "note.md"), "note");
+    // A staged build of ours (what a Reset throws away).
+    fs.writeFileSync(path.join(root, PD, "main.ges-tmp.js"), "new build");
+    fs.writeFileSync(path.join(root, PD, ".main.js.ges-tmp."), "sha");
     await addRecheckPaths(vault.adapter as never, PD, ["a.md"]);
     await appendProgress(vault.adapter as never, PD, [{ path: "note.md", sha: "1".repeat(40) } as never]);
     await new SyncStore({ vault: vault as never, selfPluginId: ID }).saveBlobToSyncStore(await calculateGitBlobSHA(enc("x")), enc("x"));
@@ -118,6 +122,7 @@ describe.each(["desktop", "mobile"] as const)("🔑 a retired copy's engine writ
     ["network failure mark", () => writeNetworkErrorMark(vault as never, ID, { kind: "network", at: 1, message: "x" } as never)],
     ["reset: wipe .runtime", () => wipeRuntimeDir(vault as never, ID)],
     ["reset: remove its marker", () => removeResetMarker(vault as never, ID)],
+    ["reset: throw the staged build of ours away", () => discardStagedSelfUpdate(vault.adapter as never, PD)],
     ["batch claimer: claim", () => new BatchClaimer({ vault: vault as never, selfPluginId: ID, syncStore: new SyncStore({ vault: vault as never, selfPluginId: ID }) } as never).getBatch()],
     ["batch claimer: start-up repair", () => new BatchClaimer({ vault: vault as never, selfPluginId: ID, syncStore: new SyncStore({ vault: vault as never, selfPluginId: ID }) } as never).recoverStaleCommitClaims()],
   ];
@@ -172,6 +177,7 @@ describe("🔑 pin: every guarded write function starts with refuseIfRetired()",
     ["reset.ts", /^async function writeResetMarker\(/m],
     ["reset.ts", /export async function wipeRuntimeDir\(/],
     ["reset.ts", /export async function removeResetMarker\(/],
+    ["plugin-update-bootloader.ts", /export async function discardStagedSelfUpdate\(/],
     ["network-boundary.ts", /export async function writeNetworkErrorMark\(/],
     ["drain-deps.ts", /removeBatchDir: async \(dir\) => \{/],
   ];

@@ -183,6 +183,17 @@ function writeManifest(
   );
 }
 
+// What the drain leaves when it brings a new build of OUR OWN plugin: the
+// staged main.js and its marker. Our own reload happens only while it is
+// there — a Reset meanwhile throws it away and the reload skips itself
+// (chapter 6; tests/main-reload-queue.test.ts).
+function stageOwnBuild(root: string): void {
+  const dir = path.join(root, ".obsidian", "plugins", "git-easy-sync");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "main.ges-tmp.js"), "NEW BUILD");
+  fs.writeFileSync(path.join(dir, ".main.js.ges-tmp."), "sha");
+}
+
 // ── §4.1 the gate BEFORE the reload ─────────────────────────────────
 //
 // Phase 1's other half, and the one that prevents the damage rather
@@ -546,6 +557,7 @@ describe("per-plugin toasts, removals, and our own reload delay", () => {
     const f = fixture(pm);
     writeManifest(f.root, "cmdr", { id: "cmdr", version: "0.5.5", minAppVersion: "0.0.1" });
     writeManifest(f.root, self, { id: self, version: "2.0.3", minAppVersion: "0.0.1" });
+    stageOwnBuild(f.root);
     f.plugin.handlePluginsAffectedReload(["cmdr", self]);
     await vi.advanceTimersByTimeAsync(4000);
 
@@ -562,6 +574,7 @@ describe("per-plugin toasts, removals, and our own reload delay", () => {
       keepInMap: { cmdr: true, [self]: true },
     });
     const f = fixture(pm, ["cmdr", self]);
+    stageOwnBuild(f.root);
     f.plugin.handlePluginsAffectedReload(["cmdr", self]);
 
     await vi.advanceTimersByTimeAsync(1000);

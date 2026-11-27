@@ -199,6 +199,8 @@ import { TokenExpiredFlag } from "./token-expired-flag";
 import {
   runSelfUpdateBootloader,
   extractAffectedPluginId,
+  discardStagedSelfUpdate,
+  hasStagedSelfUpdate,
 } from "./sync2/plugin-update-bootloader";
 import manifest from "../manifest.json";
 
@@ -632,8 +634,14 @@ export default class GitHubSyncPlugin extends Plugin {
       // tail: wipe .runtime/ → settings = DEFAULTS → marker gone.
       // Logger doesn't exist yet; failures go to console and leave
       // the marker in place so the next load retries.
+      // A Reset throws the staged build of this plugin away too (owner,
+      // 2026-11-27, chapter 6), so a Reset cut off does that first — here,
+      // BEFORE the bootloader below, which would otherwise install the
+      // build, or the part of it the cut left whole.
+      const ownPluginDir = `${this.app.vault.configDir}/plugins/${manifest.id}`;
       try {
         if (await hasResetMarker(this.app.vault, manifest.id)) {
+          await discardStagedSelfUpdate(this.app.vault.adapter, ownPluginDir);
           await wipeRuntimeDir(this.app.vault, manifest.id);
           // The settings are NOT loaded yet (loadSettings runs below), so
           // there is no live object to reset in place and nobody holds a
@@ -661,6 +669,7 @@ export default class GitHubSyncPlugin extends Plugin {
         // fields the person typed stay. After the full Reset above, which
         // has wiped already, this only drops its marker.
         if (await hasKeepSettingsResetMarker(this.app.vault, manifest.id)) {
+          await discardStagedSelfUpdate(this.app.vault.adapter, ownPluginDir);
           await wipeRuntimeDir(this.app.vault, manifest.id);
           await removeKeepSettingsResetMarker(this.app.vault, manifest.id);
           this.logger?.warn("An interrupted settings-keeping reset was completed on load");
@@ -4719,6 +4728,19 @@ export default class GitHubSyncPlugin extends Plugin {
     }
   }
 
+  // Is a build of this plugin still staged for the next start? Unknown (a
+  // failed check) counts as yes: the reload then happens as it always did.
+  private async ownBuildStaged(): Promise<boolean> {
+    try {
+      return await hasStagedSelfUpdate(
+        this.app.vault.adapter,
+        normalizePath(`${this.app.vault.configDir}/plugins/${manifest.id}`),
+      );
+    } catch {
+      return true;
+    }
+  }
+
   // A plugin's manifest AS IT IS ON DISK right now. `null` when it is
   // missing or unreadable — the caller treats that as "do not touch",
   // which is the fail-safe direction (§4.1).
@@ -4779,6 +4801,15 @@ export default class GitHubSyncPlugin extends Plugin {
       if (isRetiredCopy()) {
         this.logger?.info("Plugin reload skipped: this plugin copy was switched off", { id });
         return;
+      }
+      // A Reset since the Sync threw our staged build away (owner,
+      // 2026-11-27, chapter 6): nothing new to load. Reloading would only
+      // close Settings under the person's hands — skip, and release what was
+      // asked meanwhile.
+      if (id === manifest.id && !(await this.ownBuildStaged())) {
+        this.logger?.info("Plugin reload skipped: no new build of this plugin is waiting any more", { id });
+        await this.releaseSelfReload();
+        continue;
       }
       // §4.1 — the gate, and it has to be HERE: before `disablePlugin`,
       // which is the act that does the damage. Read at reload time, from

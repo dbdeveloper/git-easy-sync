@@ -21,13 +21,15 @@
 // Onload: a surviving marker means an interrupted reset the user had
 // already confirmed — the caller (main.ts, BEFORE any store loads and
 // BEFORE the token latch is constructed) replays the tail:
-// wipe → settings = DEFAULTS → removeResetMarker.
+// staged build of ours removed → wipe → settings = DEFAULTS →
+// removeResetMarker — all before the self-update bootloader.
 //
 // O4: reset creates NOTHING — every store re-creates its directories
 // lazily on first write.
 
 import { normalizePath, type Vault } from "obsidian";
 import { refuseIfRetired } from "./live-drains";
+import { discardStagedSelfUpdate } from "./plugin-update-bootloader";
 
 export const RESET_MARKER_NAME = ".reset-in-progress";
 // The "repository settings changed" window's Reset — everything EXCEPT the
@@ -182,6 +184,10 @@ export async function resetRuntimeState(
     deps.onQuiet?.();
     const keepSettings = opts?.keepSettings ?? false;
     await writeResetMarker(deps.vault, deps.selfPluginId, keepSettings);
+    // The staged build of our own plugin goes too (owner, 2026-11-27,
+    // chapter 6) — after the marker, so a cut is finished at the next start
+    // before the bootloader could install any of it.
+    await discardStagedSelfUpdate(deps.vault.adapter, pluginDir(deps.vault, deps.selfPluginId));
     await wipeRuntimeDir(deps.vault, deps.selfPluginId);
     await deps.reinitStores();
     if (keepSettings) await removeKeepSettingsResetMarker(deps.vault, deps.selfPluginId);

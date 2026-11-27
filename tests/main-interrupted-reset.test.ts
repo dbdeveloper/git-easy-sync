@@ -114,3 +114,85 @@ describe("onload finishes an interrupted settings-keeping Reset", () => {
     }
   });
 });
+
+// Owner, 2026-11-27 (chapter 6, option б): a Reset throws the staged build of
+// our own plugin away. A Reset cut off before it finished leaves its marker;
+// the start finishes it — the stage included — BEFORE the bootloader runs, so
+// a build is never installed after a Reset, and never half of one: the Reset
+// removes the markers first, so a cut can leave some files' pairs whole and
+// others not. The stage is the drain's own (stageSelfUpdate); the first case
+// proves the bootloader would install it.
+describe("🔑 a Reset cut off leaves no build of ours to install", () => {
+  const RUNNING: Record<string, string> = {
+    "main.js": "RUNNING CODE",
+    "manifest.json": JSON.stringify({ id: "git-easy-sync", version: "1.0.0" }),
+    "styles.css": ".old {}",
+  };
+  const NEW: Record<string, string> = {
+    "main.js": "NEW CODE",
+    "manifest.json": JSON.stringify({ id: "git-easy-sync", version: "2.0.0" }),
+    "styles.css": ".new {}",
+  };
+  let dir: string;
+  let p: any;
+  const abs = (rel: string) => path.join(dir, PLUGIN_DIR, rel);
+  const stageLeft = () => fs.readdirSync(path.join(dir, PLUGIN_DIR)).filter((n) => n.includes("ges-tmp")).sort();
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "main-reset-stage-"));
+    fs.mkdirSync(path.join(dir, PLUGIN_DIR, ".runtime"), { recursive: true });
+    for (const [f, c] of Object.entries(RUNNING)) fs.writeFileSync(abs(f), c);
+    p = Object.create(GitHubSyncPlugin.prototype);
+    p.app = { vault: new Vault(dir), workspace: { onLayoutReady: () => {} } };
+    p.loadData = async () => ({ ...DEFAULT_SETTINGS });
+    p.saveData = async () => {};
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  const stage = async (files: string[]) => {
+    const { makeVaultFileReader } = await import("../src/sync2/vault-file-reader");
+    const { calculateGitBlobSHA } = await import("../src/utils");
+    const reader = makeVaultFileReader({ vault: p.app.vault, selfPluginId: "git-easy-sync", computeSha: calculateGitBlobSHA });
+    for (const f of files) await reader.stageSelfUpdate(`${PLUGIN_DIR}/${f}`, new TextEncoder().encode(NEW[f]).buffer as ArrayBuffer);
+  };
+  const runOnload = async (): Promise<void> => {
+    try {
+      await p.onload();
+    } catch {
+      // Steps after the start-up recovery need a real Obsidian; not under test.
+    }
+  };
+  const expectRunningBuild = () => {
+    for (const f of Object.keys(RUNNING)) expect(fs.readFileSync(abs(f), "utf8"), f).toBe(RUNNING[f]);
+    expect(stageLeft()).toEqual([]);
+    expect(fs.existsSync(abs(".runtime/.self-update-applied"))).toBe(false);
+  };
+
+  it("the seed is a real stage: with no Reset marker the start installs it", async () => {
+    await stage(["main.js", "manifest.json", "styles.css"]);
+    await runOnload();
+    expect(fs.readFileSync(abs("main.js"), "utf8")).toBe(NEW["main.js"]);
+  });
+
+  it.each([".reset-in-progress", ".reset-keep-settings-in-progress"])(
+    "🔑 %s + the whole build staged → the start keeps the running build",
+    async (marker) => {
+      await stage(["main.js", "manifest.json", "styles.css"]);
+      fs.writeFileSync(abs(marker), "");
+      await runOnload();
+      expectRunningBuild();
+      expect(fs.existsSync(abs(marker))).toBe(false);
+    },
+  );
+
+  it.each([".reset-in-progress", ".reset-keep-settings-in-progress"])(
+    "🔑 %s + half a build (the Reset was cut after main.js's marker went) → nothing of it is installed",
+    async (marker) => {
+      await stage(["main.js", "manifest.json", "styles.css"]);
+      fs.rmSync(abs(".main.js.ges-tmp."));
+      fs.writeFileSync(abs(marker), "");
+      await runOnload();
+      expectRunningBuild();
+    },
+  );
+});

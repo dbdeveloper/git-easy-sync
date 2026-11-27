@@ -56,6 +56,7 @@
 
 import type { DataAdapter } from "obsidian";
 import { addRecheckPaths } from "./recheck-paths";
+import { refuseIfRetired } from "./live-drains";
 import { pluginUpdatedText, readPluginVersion } from "./plugin-js";
 import { recordSelfUpdateApplied } from "./self-update-applied";
 
@@ -370,6 +371,60 @@ export async function runSelfUpdateBootloader(
     appliedFiles,
   });
   return { action: "applied", appliedFiles };
+}
+
+// Is a build of our own plugin waiting for the next start? A marker and its
+// staged file, for any of the three files: what the bootloader needs to
+// install it. A lone half is not a build (the bootloader drops it).
+export async function hasStagedSelfUpdate(
+  adapter: DataAdapter,
+  pluginDir: string,
+): Promise<boolean> {
+  for (const fileName of SELF_UPDATE_FILES) {
+    if (
+      (await adapter.exists(`${pluginDir}/${markerNameFor(fileName)}`)) &&
+      (await adapter.exists(`${pluginDir}/${stagingNameFor(fileName, "ges-tmp")}`))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// A Reset throws the staged build away (owner, 2026-11-27, chapter 6: "if
+// we restore everything, we do it totally"). Left in place, the reload
+// already planned — or the next start — installed it after the Reset, and
+// the start after that wrote baselines for the new files with no
+// repository recorded: "Plugin data damaged", right after a Reset. The
+// plugin stays on the build it runs; a later Sync brings the newer one by
+// the version rule (chapter 4).
+//
+// All markers first, then the staged files: a staged file without its
+// marker is never installed (case C above). A cut in the middle can still
+// leave another file's pair whole — the Reset's marker covers that: the
+// start finishes the Reset, this included, BEFORE the bootloader runs.
+// Every removal is tried even when one before it failed (then the pair is
+// broken from the other side); the first failure is thrown at the end, so
+// the Reset's marker stays and the next start tries again. `.ges-bak` is an
+// apply's scaffolding, not part of the stage — left to the apply's repair.
+export async function discardStagedSelfUpdate(
+  adapter: DataAdapter,
+  pluginDir: string,
+): Promise<void> {
+  refuseIfRetired();
+  const paths = [
+    ...SELF_UPDATE_FILES.map((f) => `${pluginDir}/${markerNameFor(f)}`),
+    ...SELF_UPDATE_FILES.map((f) => `${pluginDir}/${stagingNameFor(f, "ges-tmp")}`),
+  ];
+  let failed: unknown = null;
+  for (const p of paths) {
+    try {
+      if (await adapter.exists(p)) await adapter.remove(p);
+    } catch (err) {
+      failed ??= err;
+    }
+  }
+  if (failed !== null) throw failed;
 }
 
 // The marker's content, trimmed. Unreadable → treated as empty, i.e.
