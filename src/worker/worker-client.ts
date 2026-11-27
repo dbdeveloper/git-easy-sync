@@ -209,6 +209,16 @@ export function computeCpuPoolSize(
   return Math.max(2, Math.min(4, hc - 1));
 }
 
+// A STOP, not a failure: terminate() runs only in onunload, so a call that
+// meets it belongs to a plugin copy that is going away. As a CancelledError
+// it is never retried (a plain Error became a NetworkError in the GitHub
+// client, was retried with pauses, and ended as "network error" with the
+// red mark written on disk) and every loop that leaves on "Cancel sync"
+// leaves on it, silently.
+function terminatedError(): Error {
+  return new CancelledError("WorkerClient terminated");
+}
+
 export default class WorkerClient {
   private cpuPool: PooledWorker[] = [];
   private networkWorker: Worker | null = null;
@@ -223,6 +233,13 @@ export default class WorkerClient {
   private readonly cancelSignal: CancelSignal | undefined;
   // Fallback mode's in-flight http requests, so a cancel can abort them.
   private readonly fallbackAborts = new Map<string, AbortController>();
+  // Set by terminate(). From then on every call rejects at once — in
+  // fallback mode and on the inline paths too, where no worker is involved
+  // (chapter 6, two plugin copies; owner, 2026-11-27: "kill everything you
+  // can"). Obsidian does not wait for onunload, so the old copy's code runs
+  // on after a disable + enable until its next await fails; this is what
+  // makes that await fail.
+  private terminated = false;
   // Kept to spawn a replacement for a CPU worker stopped by a cancel.
   private workerCtor: (new (url: string) => Worker) | null = null;
   private readonly mergeTimeoutMs: number;
@@ -360,14 +377,18 @@ export default class WorkerClient {
     op: WorkerRequest,
     transfer: Transferable[] = [],
   ): Promise<T> {
+    if (this.terminated) return Promise.reject(terminatedError());
     if (this.fallbackMode) {
       const handler = FALLBACK_HANDLERS[op.op];
       if (op.op !== "http-request") return handler(op) as Promise<T>;
       const ctrl = new AbortController();
       this.fallbackAborts.set(op.id, ctrl);
-      return (handler(op, ctrl.signal) as Promise<T>).finally(() =>
-        this.fallbackAborts.delete(op.id),
-      );
+      return (handler(op, ctrl.signal) as Promise<T>)
+        .catch((e: unknown) => {
+          // terminate() aborted it: say so, as the worker path does.
+          throw this.terminated ? terminatedError() : e;
+        })
+        .finally(() => this.fallbackAborts.delete(op.id));
     }
     return new Promise<T>((resolve, reject) => {
       const id = op.id;
@@ -440,6 +461,7 @@ export default class WorkerClient {
   // path (which uses the same atob-based implementation as the
   // worker).
   async decodeBase64(b64: string): Promise<ArrayBuffer> {
+    if (this.terminated) throw terminatedError();
     if (this.fallbackMode || b64.length < WorkerClient.BASE64_WORKER_THRESHOLD) {
       return fallbackDecodeBase64(b64);
     }
@@ -458,6 +480,7 @@ export default class WorkerClient {
   // hot commit path use hashGitBlob below, which moves the buffer
   // there and back instead.
   async computeGitBlobSHA(bytes: ArrayBuffer): Promise<string> {
+    if (this.terminated) throw terminatedError();
     if (
       this.fallbackMode ||
       bytes.byteLength < WorkerClient.SHA_WORKER_THRESHOLD
@@ -486,6 +509,7 @@ export default class WorkerClient {
   // A worker error rejects, and the bytes are gone with it: the caller
   // cannot retry without reading the file again.
   async hashGitBlob(bytes: ArrayBuffer): Promise<HashedBlob> {
+    if (this.terminated) throw terminatedError();
     if (
       this.fallbackMode ||
       bytes.byteLength < WorkerClient.SHA_WORKER_THRESHOLD
@@ -524,6 +548,7 @@ export default class WorkerClient {
     base: string,
     theirs: string,
   ): Promise<MergeTextResult> {
+    if (this.terminated) throw terminatedError();
     // DIFF3-MYERS step C: EVERY merge goes to a worker (owner,
     // 2026-10-30). Bytes were the wrong measure — a 93 KB note with blank
     // lines merged for 40 s on the main thread under node-diff3 — and only
@@ -548,6 +573,7 @@ export default class WorkerClient {
   // gave up (over the time budget). `signal` = the tab closed: the worker
   // is stopped and replaced at once, the call rejects with CancelledError.
   async diffLines(a: string, b: string, signal?: AbortSignal): Promise<LineDiffPart[] | null> {
+    if (this.terminated) throw terminatedError();
     if (signal?.aborted) throw new CancelledError();
     if (this.fallbackMode) return fallbackDiffLines(a, b, this.diffTimeoutMs);
     const id = this.newRequestId();
@@ -590,6 +616,7 @@ export default class WorkerClient {
     headers?: Record<string, string>;
     body?: string;
   }): Promise<HttpRequestResult> {
+    if (this.terminated) throw terminatedError();
     const sig = this.cancelSignal;
     sig?.throwIfCancelled();
     const op: WorkerRequest = {
@@ -646,6 +673,10 @@ export default class WorkerClient {
   // After terminate the client is unusable — caller must construct
   // a fresh one for the next sync.
   terminate(): void {
+    this.terminated = true;
+    // Fallback mode: abort the requests in flight (the worker path ends
+    // them by terminating the network worker below).
+    for (const ctrl of this.fallbackAborts.values()) ctrl.abort();
     for (const p of this.cpuPool) {
       try {
         p.worker.terminate();
@@ -664,7 +695,7 @@ export default class WorkerClient {
     }
     this.cleanupBlobUrls();
     for (const [, p] of this.pending) {
-      p.reject(new Error("WorkerClient terminated"));
+      p.reject(terminatedError());
     }
     this.pending.clear();
   }

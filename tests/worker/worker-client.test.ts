@@ -1042,3 +1042,126 @@ describe("WorkerClient diffLines — the diff editor's comparison, off the main 
     c.terminate();
   });
 });
+
+// Chapter 6, two plugin copies (owner, 2026-11-27: "kill everything you can").
+// Obsidian does not wait for a plugin's onunload: the OLD copy's code goes on
+// running after a disable + enable until its next await fails. onunload
+// terminates this client, so every await on it must fail at once — including
+// the main-thread fallback, where nothing is a worker (a WebView without
+// Worker, and the integration harness under Node), and the inline paths for
+// small inputs, which never reach a worker in any mode.
+describe("🔑 terminate() stops everything — a retired plugin copy computes and sends nothing", () => {
+  beforeEach(() => {
+    setupGlobals();
+    resetGlobals();
+  });
+  afterEach(() => {
+    resetGlobals();
+  });
+
+  const fallbackClient = (cancelSignal?: CancelSignal) =>
+    new WorkerClient({ workerCtor: undefined as unknown as typeof Worker, cancelSignal });
+
+  it.each([
+    ["without a cancel signal", false],
+    ["with a cancel signal that nobody fires", true],
+  ] as const)("fallback mode: the request in flight is aborted and rejects at once (%s)", async (_label, withSignal) => {
+    const client = fallbackClient(withSignal ? new CancelSignal() : undefined);
+    expect(client.isFallback).toBe(true);
+    const origFetch = globalThis.fetch;
+    let aborted = false;
+    globalThis.fetch = ((_u: string, init?: RequestInit) =>
+      new Promise((_res, rej) => {
+        init?.signal?.addEventListener("abort", () => {
+          aborted = true;
+          rej(new DOMException("aborted", "AbortError"));
+        });
+      })) as typeof fetch;
+    try {
+      const t0 = Date.now();
+      const p = client.httpRequest({ url: "https://api.github.com/x", method: "POST", body: "big" });
+      setTimeout(() => client.terminate(), 20);
+      await expect(p).rejects.toThrow(/WorkerClient terminated/);
+      expect(aborted).toBe(true);
+      expect(Date.now() - t0).toBeLessThan(1000);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it.each(["fallback", "workers"] as const)("%s: after terminate() no call runs — every one rejects, fetch is never called", async (mode) => {
+    const client =
+      mode === "fallback"
+        ? fallbackClient()
+        : new WorkerClient({
+            hardwareConcurrency: 4,
+            cpuWorkerSource: FAKE_CPU,
+            networkWorkerSource: FAKE_NETWORK,
+            workerCtor: FakeWorker as unknown as typeof Worker,
+          });
+    expect(client.isFallback).toBe(mode === "fallback");
+    const origFetch = globalThis.fetch;
+    let fetched = 0;
+    globalThis.fetch = (async () => {
+      fetched++;
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    try {
+      client.terminate();
+      const small = new TextEncoder().encode("a small file").buffer as ArrayBuffer;
+      const calls: Array<[string, () => Promise<unknown>]> = [
+        ["httpRequest", () => client.httpRequest({ url: "https://api.github.com/y" })],
+        ["computeGitBlobSHA (inline size)", () => client.computeGitBlobSHA(small)],
+        ["hashGitBlob (inline size)", () => client.hashGitBlob(small.slice(0))],
+        ["decodeBase64 (inline size)", () => client.decodeBase64("YQ==")],
+        ["mergeText", () => client.mergeText("a\n", "a\n", "a\n")],
+        ["diffLines", () => client.diffLines("a\n", "b\n")],
+        ["sha1Engine", () => client.sha1Engine()],
+      ];
+      for (const [name, call] of calls) {
+        await expect(call(), name).rejects.toThrow(/WorkerClient terminated/);
+      }
+      expect(fetched).toBe(0);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
+
+describe("🔑 the terminated error is a stop, not a network failure", () => {
+  beforeEach(() => {
+    setupGlobals();
+    resetGlobals();
+  });
+  afterEach(() => {
+    resetGlobals();
+  });
+
+  // A plain Error became a NetworkError in the GitHub client
+  // (asTransportError): retried with pauses, then "network error" with the
+  // red mark written on disk — by a plugin copy that was going away.
+  it.each(["fallback", "workers"] as const)("%s: a call after terminate() and a call in flight both reject with CancelledError", async (mode) => {
+    FakeWorker.instances = [];
+    FakeWorker.replyMode = "drop";
+    const client =
+      mode === "fallback"
+        ? new WorkerClient({ workerCtor: undefined as unknown as typeof Worker })
+        : new WorkerClient({
+            hardwareConcurrency: 4,
+            cpuWorkerSource: FAKE_CPU,
+            networkWorkerSource: FAKE_NETWORK,
+            workerCtor: FakeWorker as unknown as typeof Worker,
+          });
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = ((_u: string, init?: RequestInit) =>
+      new Promise((_res, rej) => init?.signal?.addEventListener("abort", () => rej(new DOMException("aborted", "AbortError"))))) as typeof fetch;
+    try {
+      const inFlight = client.httpRequest({ url: "https://api.github.com/x" });
+      client.terminate();
+      await expect(inFlight).rejects.toBeInstanceOf(CancelledError);
+      await expect(client.httpRequest({ url: "https://api.github.com/y" })).rejects.toBeInstanceOf(CancelledError);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+});
