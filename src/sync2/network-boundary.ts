@@ -34,6 +34,7 @@
 import type { CancelSignal } from "../cancel-signal";
 import { normalizePath, type Vault } from "obsidian";
 import { CancelledError } from "../errors";
+import { refuseIfRetired } from "./live-drains";
 
 export const NETWORK_ERROR_MARK_NAME = ".sync_network_error";
 
@@ -137,6 +138,7 @@ export async function writeNetworkErrorMark(
   selfPluginId: string,
   mark: NetworkErrorMark,
 ): Promise<void> {
+  refuseIfRetired();
   const p = networkErrorMarkPath(vault, selfPluginId);
   const dir = p.slice(0, p.lastIndexOf("/"));
   let acc = "";

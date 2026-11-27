@@ -6,6 +6,7 @@ import { normalizePath, TFile, Vault } from "obsidian";
 import { calculateGitBlobSHA } from "../utils";
 import type FileBaselinesStore from "./file-baselines";
 import { safeRename } from "./cross-platform";
+import { enterAtomicWrite, leaveAtomicWrite, refuseIfRetired } from "./live-drains";
 
 // Atomic-with-backup write of a vault file. Crash-safe sequence:
 //
@@ -301,6 +302,25 @@ export async function atomicWriteFile(
   path: string,
   bytes: ArrayBuffer,
   opts: { finishAfterStop?: boolean } = {},
+): Promise<void> {
+  // Two plugin copies (chapter 6; owner, 2026-11-27): a retired copy starts
+  // no write, and a write in flight is counted so the new copy's start
+  // waits for it (live-drains.ts). Checked once, here: a write already
+  // started finishes whole.
+  refuseIfRetired();
+  enterAtomicWrite();
+  try {
+    await writeAtomically(vault, path, bytes, opts);
+  } finally {
+    leaveAtomicWrite();
+  }
+}
+
+async function writeAtomically(
+  vault: Vault,
+  path: string,
+  bytes: ArrayBuffer,
+  opts: { finishAfterStop?: boolean },
 ): Promise<void> {
   // Editor-friendly fast path: when the target file already exists
   // in the vault (TFile present) and the runtime exposes the

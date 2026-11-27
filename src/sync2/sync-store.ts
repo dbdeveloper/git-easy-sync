@@ -20,6 +20,7 @@
 
 import { normalizePath, type Vault } from "obsidian";
 import { calculateGitBlobSHA } from "../utils";
+import { refuseIfRetired } from "./live-drains";
 
 // Minimal logging surface — the caller passes the project Logger.
 export interface SyncStoreLogger {
@@ -164,6 +165,7 @@ export default class SyncStore {
   // "last writer wins" is always harmless; a torn write is caught by
   // the next hash-on-load read.
   async saveBlobToSyncStore(sha: string, bytes: ArrayBuffer): Promise<void> {
+    refuseIfRetired();
     await this.ensureDir();
     const size = bytes.byteLength;
     const t0 = performance.now();
@@ -293,6 +295,7 @@ export default class SyncStore {
         // Pins are asked NOW, not at collection, and the unlink happens
         // under the same lock retain() pins under.
         const gone = await this.withLock(async () => {
+          refuseIfRetired();
           if (this.isPinned(sha)) return false;
           await this.vault.adapter.remove(this.blobPath(sha));
           return true;

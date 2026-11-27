@@ -26,6 +26,7 @@ import { atomicWriteFile } from "./atomic-write";
 import type { GitHubSyncSettings } from "../settings/settings";
 import type { RemoteIdentity } from "./hot-metadata";
 import { fieldsMatchRecord } from "./engine-connection";
+import { refuseIfRetired } from "./live-drains";
 
 export function settingsCopyPath(configDir: string, selfPluginId: string): string {
   return normalizePath(`${configDir}/plugins/${selfPluginId}/.runtime/data.json`);
@@ -54,6 +55,7 @@ export async function writeSettingsCopyIfChanged(
   selfPluginId: string,
   accept?: (onDisk: Partial<GitHubSyncSettings>) => boolean,
 ): Promise<boolean> {
+  refuseIfRetired();
   const source = await readText(vault, dataJsonPath(vault.configDir, selfPluginId));
   if (source === null) return false;
   if (accept) {

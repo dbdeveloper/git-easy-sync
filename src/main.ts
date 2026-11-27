@@ -75,7 +75,7 @@ import { PluginDataDamagedModal } from "./ui/plugin-data-damaged-modal";
 import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
 import FileBaselinesStore, { BASELINES_DIRNAME } from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile, restoreMissingFromBackup } from "./sync2/atomic-write";
-import { drainsInFlight } from "./sync2/live-drains";
+import { claimCurrentCopy, retireThisCopy, untilPreviousCopyStopped } from "./sync2/live-drains";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
 import { CancelSignal } from "./cancel-signal";
 import GitignoreInvariants from "./sync2/gitignore-invariants";
@@ -599,6 +599,15 @@ export default class GitHubSyncPlugin extends Plugin {
   async onload(): Promise<void> {
     const startedAt = Date.now();
     try {
+      // Two plugin copies (chapter 6; owner, 2026-11-27). Obsidian does not
+      // wait for the previous copy's onunload: after a disable + enable, an
+      // update by another tool or our own reload, its code runs on until its
+      // next await fails. So, before ANYTHING touches the disk: take the
+      // current-copy place (from here on the old copy starts no write), then
+      // wait until it has nothing in flight — no drain, no crash-safe write.
+      // live-drains.ts has the rules.
+      claimCurrentCopy();
+      await untilPreviousCopyStopped();
       // RESET-PLUGIN O6 — THE VERY FIRST check at load, before every
       // other recovery (self-update bootloader, atomic-write sweep,
       // conflict/autosave recovery): a surviving .reset-in-progress
@@ -1058,6 +1067,11 @@ export default class GitHubSyncPlugin extends Plugin {
   }
 
   async onunload(): Promise<void> {
+    // Two plugin copies (chapter 6; owner, 2026-11-27): give the place up
+    // FIRST — this copy starts no write from here on — and stop everything
+    // before the one await at the end. Obsidian does not await onunload:
+    // whatever follows an await runs later, beside the new copy.
+    retireThisCopy();
     this.connectionModal?.close();
     this.dataDamagedModal?.close();
     // §II.16 — the sync notice has duration 0. If the plugin goes away
@@ -1072,7 +1086,6 @@ export default class GitHubSyncPlugin extends Plugin {
       window.clearTimeout(this.layoutCaptureTimer);
       this.layoutCaptureTimer = null;
     }
-    await this.saveDiff2Layout();
     // 2.0.2-beta2 hardening (SYNC2-TODO "drain overlap spanning a
     // plugin reload"). Abort any in-flight drain on THIS (outgoing)
     // instance before teardown completes, so it can't keep pushing
@@ -1131,6 +1144,10 @@ export default class GitHubSyncPlugin extends Plugin {
     // Terminate Worker pool — each Worker holds Blob URLs + a thread
     // that the OS would otherwise keep alive until process exit.
     this.workerClient?.terminate();
+    // LAST, and the only await (see the top): the layout snapshot taken
+    // above (the capture timer is already cancelled). Its writes are plain
+    // and stay allowed after the copy retired.
+    await this.saveDiff2Layout();
   }
 
   // ── settings ────────────────────────────────────────────────────────
@@ -1829,19 +1846,15 @@ export default class GitHubSyncPlugin extends Plugin {
     // them half-replaced for hours — an edit made meanwhile was then deleted.
     // After the sweep (the mark and the copies are atomic writes); before
     // anything shows or cleans conflicts. The drain still runs it first too,
-    // for a failure that left no restart. Skipped while an OLDER instance's
-    // drain is still stopping (a reload — Obsidian does not await onunload):
-    // its mark may be live; that drain's successor recovers it.
-    if (drainsInFlight() === 0) {
-      try {
-        await siblingTx.recoverIfNeeded();
-      } catch (err) {
-        this.logger.warn("initSync2: conflict-copy replacement recovery failed — the next Sync retries", {
-          err: describeError(err),
-        });
-      }
-    } else {
-      this.logger.info("initSync2: an older instance's Sync is still stopping — conflict-copy recovery left to the next Sync");
+    // for a failure that left no restart. An OLDER copy's drain can no longer
+    // be running here: onload waited for it (untilPreviousCopyStopped,
+    // owner 2026-11-27) — the special case that skipped this recovery is gone.
+    try {
+      await siblingTx.recoverIfNeeded();
+    } catch (err) {
+      this.logger.warn("initSync2: conflict-copy replacement recovery failed — the next Sync retries", {
+        err: describeError(err),
+      });
     }
 
     // DOT-FILES §8.1.4 PHASE 2 — the fresh migration pass. AFTER the sweep

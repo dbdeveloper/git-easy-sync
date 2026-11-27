@@ -40,6 +40,7 @@ import { NewTreeRequestItem } from "../github/client";
 import { encodeBase64, hasTextExtension } from "../utils";
 import { utf8RoundTrip } from "./text-normalize";
 import { DELETED } from "./diff3";
+import { refuseIfRetired } from "./live-drains";
 
 // Flush threshold — counts BYTES of accumulated inline content, not
 // entries (one 5 MB file must flush by itself). A typical 100-file
@@ -117,6 +118,7 @@ export class UploadedBlobs {
   // record deferred to batch end would vanish with the crash it
   // exists to survive.
   async record(path: string, sha: string): Promise<void> {
+    refuseIfRetired();
     this.map[path] = sha;
     await this.vault.adapter.write(this.filePath, JSON.stringify(this.map));
   }
@@ -124,6 +126,7 @@ export class UploadedBlobs {
   // 422-on-createTree recovery: GitHub GC'd a blob a stale record
   // still points at — drop the whole batch's cache and re-upload.
   async clear(): Promise<void> {
+    refuseIfRetired();
     this.map = {};
     if (await this.vault.adapter.exists(this.filePath)) {
       await this.vault.adapter.remove(this.filePath);

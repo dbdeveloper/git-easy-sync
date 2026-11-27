@@ -67,6 +67,7 @@ import {
   QUEUE_DIRNAME,
   QUEUE_STAGING_DIRNAME,
 } from "./batch-metafile";
+import { refuseIfRetired } from "./live-drains";
 
 // Owner decision 2026-08-30: `[commit]` slices changes into batches of
 // at most 100 paths. Consolidation honours the same cap — a merge that
@@ -143,6 +144,7 @@ export default class BatchWriter {
   // Append a NEW batch for `changes`. Returns the batch id, or null
   // when `changes` is empty (nothing to write — no empty dirs).
   async writeBatch(changes: FileChange[]): Promise<string | null> {
+    refuseIfRetired();
     if (changes.length === 0) return null;
     await this.ensureDir(this.queueRoot);
     await this.ensureDir(this.stagingRoot);
@@ -198,6 +200,7 @@ export default class BatchWriter {
   // past claimed batches is gone: commit claims only the tail, drain
   // only the head — they can collide only at queue length 1.
   async consolidateIntoTail(changes: FileChange[]): Promise<string | null> {
+    refuseIfRetired();
     if (changes.length === 0) return null;
     const tailDir = await this.tailBatchDir();
     if (tailDir === null) return null;
@@ -532,6 +535,7 @@ export default class BatchWriter {
   }
 
   private async removeIfExists(path: string): Promise<void> {
+    refuseIfRetired();
     if (await this.vault.adapter.exists(path)) {
       await this.vault.adapter.remove(path);
     }

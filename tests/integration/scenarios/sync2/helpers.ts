@@ -25,7 +25,7 @@ import { AtomicWriteRecovery, restoreMissingFromBackup } from "../../../../src/s
 import { BASELINES_DIRNAME } from "../../../../src/sync2/file-baselines";
 import { CONFLICTS_FILE } from "../../../../src/sync2/conflict-store-v2";
 import BatchClaimer from "../../../../src/sync2/get-batch";
-import { drainsInFlight } from "../../../../src/sync2/live-drains";
+import { claimCurrentCopy, untilPreviousCopyStopped } from "../../../../src/sync2/live-drains";
 import GithubClient from "../../../../src/github/client";
 import Logger from "../../../../src/logger";
 import GI, { whitelistedGitignoreDirs } from "../../../../src/gi";
@@ -155,9 +155,17 @@ export async function createSync2Client(
   // chapter 6). A client over an existing vault is the next session of the
   // plugin; the same start-up recovery runs here, in the same order
   // (pinned by tests/integration-fixture-order.test.ts):
-  //   restoreMissingFromBackup → stores → recoverStaleCommitClaims →
-  //   ledger → AtomicWriteRecovery.sweep → copy-replacement recovery.
+  //   claim + wait for the older copy → restoreMissingFromBackup → stores →
+  //   recoverStaleCommitClaims → ledger → AtomicWriteRecovery.sweep →
+  //   copy-replacement recovery.
   // (The self-update bootloader and its settle are not composed here.)
+  // Two plugin copies (chapter 6; owner, 2026-11-27): the place first, then
+  // the wait — as main.ts onload's first lines. A client built from the same
+  // module graph as an earlier one is the SAME copy (its claim changes
+  // nothing); a test that wants two copies builds the second from a fresh
+  // graph (vi.resetModules + import of this file).
+  claimCurrentCopy();
+  await untilPreviousCopyStopped();
   {
     const runtime = `${CONFIG_DIR}/plugins/${SELF_PLUGIN_ID}/.runtime`;
     await restoreMissingFromBackup(vault, {
@@ -307,7 +315,7 @@ export async function createSync2Client(
     generateGuid: () => crypto.randomUUID(),
   });
   await new AtomicWriteRecovery(vault, baselines).sweep();
-  if (drainsInFlight() === 0) await siblingTx.recoverIfNeeded();
+  await siblingTx.recoverIfNeeded();
   const conflictAnalyzer = new ConflictAnalyzer({
     vault,
     store: conflictStoreV2,
@@ -491,11 +499,18 @@ export function stagingLeftovers(vaultPath: string): string[] {
   return out;
 }
 
-// A process KILL between two clients over one vault: a drain left hanging
-// still counts itself in the live-drain count (live-drains.ts), which a
-// real kill would reset — the next session starts from zero.
+// A process KILL between two clients over one vault: a drain or a write left
+// hanging still counts itself on the global object (live-drains.ts), and the
+// killed copy still holds the current-copy place — a real kill would reset
+// all of it, the next session starts from nothing.
 export function forgetLiveDrainsAsAKillWould(): void {
-  delete (globalThis as Record<symbol, unknown>)[Symbol.for("git-easy-sync.drains-in-flight")];
+  for (const k of [
+    "git-easy-sync.drains-in-flight",
+    "git-easy-sync.atomic-writes-in-flight",
+    "git-easy-sync.current-copy",
+  ]) {
+    delete (globalThis as Record<symbol, unknown>)[Symbol.for(k)];
+  }
 }
 
 export async function sync2AllAndAssertNoErrors(

@@ -58,6 +58,7 @@ import {
   formatMergeConflictBranchMessage,
 } from "./commit-message";
 import type { TrashHooks } from "./trash-hooks";
+import { refuseIfRetired } from "./live-drains";
 
 interface Logger {
   info(message: string, data?: unknown): void;
@@ -532,7 +533,10 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
       cancelSignal: args.cancelSignal,
     }),
     claimBatch: () => claimer.getBatch(),
-    removeBatchDir: (dir) => args.vault.adapter.rmdir(dir, true),
+    removeBatchDir: async (dir) => {
+      refuseIfRetired();
+      await args.vault.adapter.rmdir(dir, true);
+    },
     queueReferencedShas: () =>
       collectQueueReferencedShas(args.vault, args.selfPluginId),
     baselines: {

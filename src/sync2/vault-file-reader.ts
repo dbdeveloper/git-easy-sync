@@ -36,6 +36,7 @@ import {
   markerNameFor,
   stagingNameFor,
 } from "./plugin-update-bootloader";
+import { refuseIfRetired } from "./live-drains";
 
 export interface VaultFileReaderDeps {
   vault: Vault;
@@ -122,6 +123,7 @@ export function makeVaultFileReader(
     // first, it would make the bootloader apply a half-written file
     // over working code (bootloader case C exists for exactly this).
     async stageSelfUpdate(path, bytes) {
+      refuseIfRetired();
       const normalized = normalizePath(path);
       const { tmp, marker } = stagedPaths(normalized);
       await ensureParentDir(deps.vault, tmp);
@@ -185,6 +187,7 @@ export function makeVaultFileReader(
     canonicalize,
 
     async write(path, bytes) {
+      refuseIfRetired();
       const normalized = normalizePath(path);
       await ensureParentDir(deps.vault, normalized);
       // The SAME canonical form the commit side records
@@ -235,6 +238,7 @@ export function makeVaultFileReader(
     },
 
     async removeFolderIfEmpty(folder) {
+      refuseIfRetired();
       const normalized = normalizePath(folder);
       const { files, folders } = await deps.vault.adapter.list(normalized);
       if (files.length > 0 || folders.length > 0) return false;
@@ -243,6 +247,7 @@ export function makeVaultFileReader(
     },
 
     async remove(path) {
+      refuseIfRetired();
       const normalized = normalizePath(path);
       if (!(await deps.vault.adapter.exists(normalized))) return false;
       // Owner, 2026-10-05: a deletion that ARRIVES FROM THE SERVER never

@@ -70,7 +70,7 @@ import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary"
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, progressFilePath, replayProgress } from "./vault-step-progress";
-import { enterDrain, leaveDrain } from "./live-drains";
+import { enterDrain, leaveDrain, refuseIfRetired } from "./live-drains";
 
 // ── DrainStatus (unchanged shape — the Settings tab renders it) ─────
 
@@ -1254,6 +1254,7 @@ export class Sync2Manager {
     let truncated = 0;
     const failed = new Set<string>();
     for (const folder of plan.visited) {
+      refuseIfRetired();
       const path = `${folder}/.gitkeep`;
       // I25a: the drain running beside us just removed this one — the
       // folder is probably on its way out; look again next commit.

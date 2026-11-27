@@ -34,6 +34,7 @@
 
 import type { DataAdapter } from "obsidian";
 import { calculateGitBlobSHA } from "../utils";
+import { refuseIfRetired } from "./live-drains";
 
 export const PROGRESS_FILE = "vault-step-progress.jsonl";
 
@@ -94,6 +95,7 @@ export async function appendProgress(
   records: ProgressRecord[],
   dirKnown = false,
 ): Promise<boolean> {
+  refuseIfRetired();
   if (records.length === 0) return dirKnown;
   const payload = records.map((r) => `${JSON.stringify(r)}\n`).join("");
   try {
@@ -125,6 +127,7 @@ export async function replayProgress(
   baselines: ProgressBaselines,
   disk: ProgressDisk = adapterDisk(adapter),
 ): Promise<{ lines: number; dropped: number }> {
+  refuseIfRetired();
   const file = progressFilePath(pluginDir);
   if (!(await adapter.exists(file))) return { lines: 0, dropped: 0 };
   const raw = await adapter.read(file);
@@ -210,6 +213,7 @@ export async function clearProgress(
   adapter: DataAdapter,
   pluginDir: string,
 ): Promise<void> {
+  refuseIfRetired();
   const file = progressFilePath(pluginDir);
   if (await adapter.exists(file)) await adapter.remove(file);
 }

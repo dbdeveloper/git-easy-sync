@@ -40,6 +40,7 @@ import {
   QUEUE_DIRNAME,
   QUEUE_STAGING_DIRNAME,
 } from "./batch-metafile";
+import { refuseIfRetired } from "./live-drains";
 
 export interface GetBatchLogger {
   info(message: string, data?: unknown): void;
@@ -136,6 +137,7 @@ export default class BatchClaimer {
   }
 
   async getBatch(): Promise<ClaimedBatch | null> {
+    refuseIfRetired();
     const dir = await this.oldestBatchDir();
     if (dir === null) return null;
 
@@ -184,6 +186,7 @@ export default class BatchClaimer {
   // yet. Repair (or discard) each such dir so getBatch's in-run wait
   // never faces a marker that will never clear.
   async recoverStaleCommitClaims(): Promise<void> {
+    refuseIfRetired();
     // Staged batch dirs (QUEUE_STAGING_DIRNAME) first. One can only
     // outlive its writeBatch through a crash between its mkdir and the
     // rename into the queue — and at that point it holds nothing but
@@ -272,6 +275,7 @@ export default class BatchClaimer {
   // metafile, or null when the dir was discarded. Always leaves the
   // dir without a `.attempted-commit` marker.
   private async repairDir(dir: string): Promise<BatchMetafile | null> {
+    refuseIfRetired();
     const metaPath = `${dir}/${BATCH_META_FILE}`;
     const meta = await this.restoreMetaFromStaging(metaPath);
 

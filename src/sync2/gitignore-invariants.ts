@@ -21,6 +21,7 @@ import {
   versionLinePattern,
   parseForeignSilencer,
 } from "./gitignore-markers";
+import { refuseIfRetired } from "./live-drains";
 
 // Markers of the managed `invariants` section. Editing anything between
 // BEGIN and END on disk triggers a rewrite back to canonical on the next
@@ -923,6 +924,7 @@ export default class GitignoreInvariants {
   // on purpose (§3.1.2): an unreadable state file already reads as
   // empty, so atomicity buys nothing there.
   private async write(path: string, content: string): Promise<void> {
+    refuseIfRetired();
     await this.ensureParentDir(path);
     const bytes = enc.encode(content);
     await atomicWriteFile(

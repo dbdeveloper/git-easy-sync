@@ -25,6 +25,7 @@
 
 import { normalizePath, type Vault } from "obsidian";
 import { DELETED, FileInfo, emptyFileInfo } from "./diff3";
+import { refuseIfRetired } from "./live-drains";
 
 export interface TrackedFile {
   base: FileInfo;
@@ -163,6 +164,7 @@ export default class DrainJournal {
   // DISK, never memory (same §2.1 invariant as hot-metadata — the
   // max-seq slot is the recovery fallback and is never overwritten).
   async persist(state: DrainState): Promise<void> {
+    refuseIfRetired();
     const a = await this.readSlot("a");
     const b = await this.readSlot("b");
     const seqA = a === null ? -1 : a.seq;
@@ -206,6 +208,7 @@ export default class DrainJournal {
   // an older one the anchor has long passed. A slot that does not parse
   // counts as the oldest.
   async clear(): Promise<void> {
+    refuseIfRetired();
     const a = await this.readSlot("a");
     const b = await this.readSlot("b");
     const seqA = a === null ? -1 : a.seq;

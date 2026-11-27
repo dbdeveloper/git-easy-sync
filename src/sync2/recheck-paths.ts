@@ -46,6 +46,7 @@
 // extension, in `.runtime/` (per-device, never synced).
 
 import type { DataAdapter } from "obsidian";
+import { refuseIfRetired } from "./live-drains";
 
 export const RECHECK_PATHS_MARKER = ".recheck-paths";
 // ⚠️ NOT `.ges-tmp`: that suffix belongs to AtomicWriteRecovery.sweep,
@@ -87,6 +88,7 @@ export async function addRecheckPaths(
   pluginDir: string,
   paths: string[],
 ): Promise<void> {
+  refuseIfRetired();
   if (paths.length === 0) return;
   await ensureRuntimeDir(adapter, pluginDir);
   const file = recheckMarkerPath(pluginDir);
@@ -169,6 +171,7 @@ export async function dropRecheckPath(
   pluginDir: string,
   pathToDrop: string,
 ): Promise<void> {
+  refuseIfRetired();
   const current = await readRecheckPaths(adapter, pluginDir, pluginDir);
   if (current.torn) return; // the fallback list is not a real note
   const left = current.paths.filter((p) => p !== pathToDrop);
@@ -199,6 +202,7 @@ export async function clearRecheckPaths(
   adapter: DataAdapter,
   pluginDir: string,
 ): Promise<void> {
+  refuseIfRetired();
   const file = recheckMarkerPath(pluginDir);
   // The rewrite file too: the reader takes the union of both (H3).
   for (const p of [file, `${file}${REWRITE_SUFFIX}`]) {

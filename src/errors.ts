@@ -75,6 +75,17 @@ export class CancelledError extends SyncError {
   }
 }
 
+// This plugin copy was replaced or switched off (chapter 6, two plugin
+// copies; owner, 2026-11-27). Obsidian does not wait for onunload, so an old
+// copy's code can run on after a disable + enable or a reload; every write it
+// still tries is refused with this. A CancelledError on purpose: every loop
+// that already leaves on "Cancel sync" leaves on this too, silently.
+export class RetiredCopyError extends CancelledError {
+  constructor() {
+    super("Stopped: the plugin was reloaded or switched off");
+  }
+}
+
 // A three-way merge ran past its time limit (docs/tasks/DIFF3-MYERS.md
 // step C, owner 2026-10-30: one minute). Its worker was stopped; the
 // engine treats the file as a manual conflict. NOT a CancelledError: the

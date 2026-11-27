@@ -55,6 +55,7 @@ import {
 import ConflictStoreV2, { ConflictsState } from "./conflict-store-v2";
 import { FileInfo } from "./diff3";
 import { fileInfoFromJson, fileInfoToJson } from "./drain-journal";
+import { refuseIfRetired } from "./live-drains";
 
 export const SIBLING_TX_MARKER = ".sibling-tx-mark";
 
@@ -168,6 +169,7 @@ export default class SiblingTx {
   }
 
   private async deleteMark(): Promise<void> {
+    refuseIfRetired();
     const p = this.markPath();
     if (await this.vault.adapter.exists(p)) {
       await this.vault.adapter.remove(p);

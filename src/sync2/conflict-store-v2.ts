@@ -40,6 +40,7 @@ import {
 } from "./drain-journal";
 import type { FileInfo } from "./diff3";
 import { buildSiblingFilePath, parseSiblingFilename } from "./conflict-siblings";
+import { refuseIfRetired } from "./live-drains";
 
 export const CONFLICTS_FILE = "conflicts.json";
 
@@ -298,6 +299,7 @@ export default class ConflictStoreV2 {
   private saveChain: Promise<void> = Promise.resolve();
 
   private async writeNow(payload: ArrayBuffer): Promise<void> {
+    refuseIfRetired();
     await this.ensureRuntimeDir();
     await atomicWriteFile(this.vault, this.filePath(), payload);
   }

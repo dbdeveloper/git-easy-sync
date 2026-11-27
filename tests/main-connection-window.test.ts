@@ -377,8 +377,10 @@ describe("🔑 the automatic runs and the Settings page reach the window", () =>
   });
   // A window left from an unloaded instance would run its Reset under the
   // NEW instance (a reload, a self-update), whose manager it does not hold.
+  // Right after the copy gives its place up (two plugin copies, chapter 6,
+  // owner 2026-11-27: that comes first of all) — and before any await.
   it("the window closes with the plugin (onunload)", () => {
-    expect(main).toMatch(/async onunload\(\): Promise<void> \{\s*this\.connectionModal\?\.close\(\);\s*this\.dataDamagedModal\?\.close\(\);/);
+    expect(main).toMatch(/async onunload\(\): Promise<void> \{(\s*\/\/[^\n]*)*\s*retireThisCopy\(\);\s*this\.connectionModal\?\.close\(\);\s*this\.dataDamagedModal\?\.close\(\);/);
   });
   it("X is held back while [Reset and continue] works (\"X changes nothing\")", () => {
     const modal = fs.readFileSync(path.join(__dirname, "../src/ui/connection-changed-modal.ts"), "utf8");

@@ -47,6 +47,7 @@
 
 import { normalizePath, type Vault } from "obsidian";
 import { atomicWriteFile } from "./atomic-write";
+import { refuseIfRetired } from "./live-drains";
 
 // Frozen on-disk layout — see header.
 export const BASELINE_BUCKET_COUNT = 64;
@@ -178,6 +179,7 @@ export default class FileBaselinesStore {
     bucketId: string,
     bucket: CachedBucket,
   ): Promise<void> {
+    refuseIfRetired();
     await this.ensureDir();
     const filesObj: Record<string, FileBaseline> = {};
     for (const [path, entry] of bucket.files) filesObj[path] = entry;
@@ -386,6 +388,7 @@ export default class FileBaselinesStore {
   clear(): Promise<void> {
     return this.queue(async () => {
       this.cache.clear();
+      refuseIfRetired();
       const dir = this.baselinesDir();
       if (await this.vault.adapter.exists(dir)) {
         await this.vault.adapter.rmdir(dir, true);

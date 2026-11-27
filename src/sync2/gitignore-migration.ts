@@ -45,6 +45,7 @@ import {
   serializeMigrationList,
   parseMigrationList,
 } from "./gitignore-migrate";
+import { refuseIfRetired } from "./live-drains";
 
 // In the PLUGIN DIR, not `.runtime/`. RESET does `rmdir(.runtime, true)`,
 // and a half-renamed migration must still finish afterwards — the exact
@@ -236,6 +237,7 @@ async function renameSourcesAway(
   deps: MigrationDeps,
   sources: string[],
 ): Promise<void> {
+  refuseIfRetired();
   for (const source of sources) {
     if (!(await deps.vault.adapter.exists(source))) continue;
     const bak = await freeBakPath(deps.vault, source);
@@ -253,6 +255,7 @@ async function finish(
   deps: MigrationDeps,
   sources: string[],
 ): Promise<void> {
+  refuseIfRetired();
   // ⚠️ remotePending MERGES with whatever is already recorded. A manual
   // re-run can land before the drain that consumes the previous run's
   // list (§8.1.6), and replacing it would silently drop those paths — the
@@ -280,6 +283,7 @@ async function finish(
 export async function runMigrationResume(
   deps: MigrationDeps,
 ): Promise<MigrationResult> {
+  refuseIfRetired();
   const none = { sources: [], conflictPath: null };
 
   // Case 1 — the done marker is down, so step 6 is all that can be left.
@@ -362,6 +366,7 @@ export async function runMigrationFull(
   deps: MigrationDeps,
   opts: { force?: boolean } = {},
 ): Promise<MigrationResult> {
+  refuseIfRetired();
   const none = { sources: [], conflictPath: null };
   // The done marker gates the AUTOMATIC run only. The Settings button
   // (§8.1.5) exists precisely for the case the marker cannot cover: a
@@ -640,6 +645,7 @@ export function migrationReportText(
 // deletion entry is the one thing that must never be sent — it is the
 // known `422 BadObjectState` (memory project-github-422-on-deletion-entry).
 export async function clearRemotePending(deps: MigrationDeps): Promise<void> {
+  refuseIfRetired();
   const marker = await readDoneMarker(deps);
   if (marker === null) return;
   await deps.vault.adapter.write(
@@ -665,6 +671,7 @@ export async function readDoneMarker(
     raw = await readIfPresent(deps.vault, legacyDonePath(deps));
     if (raw === null) return null;
     try {
+      refuseIfRetired();
       await deps.vault.adapter.write(donePath(deps), raw);
       await deps.vault.adapter.remove(legacyDonePath(deps));
       deps.logger?.info("gitignore migration: marker renamed to the dot form");

@@ -32,6 +32,7 @@
 // read as "no statistics yet".
 
 import { normalizePath, type Vault } from "obsidian";
+import { refuseIfRetired } from "./live-drains";
 
 export type TimedAction = "read" | "hash" | "write";
 
@@ -288,6 +289,7 @@ export default class CommitStats {
   // Written only when a record changed. Best effort: a failed write
   // keeps the numbers in memory and tries again on the next flush.
   async flush(): Promise<void> {
+    refuseIfRetired();
     if (!this.dirty) return;
     const p = this.path();
     const dir = p.slice(0, p.lastIndexOf("/"));

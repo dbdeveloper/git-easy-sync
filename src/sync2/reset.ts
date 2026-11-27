@@ -27,6 +27,7 @@
 // lazily on first write.
 
 import { normalizePath, type Vault } from "obsidian";
+import { refuseIfRetired } from "./live-drains";
 
 export const RESET_MARKER_NAME = ".reset-in-progress";
 // The "repository settings changed" window's Reset — everything EXCEPT the
@@ -67,6 +68,7 @@ export async function removeKeepSettingsResetMarker(
   vault: Vault,
   selfPluginId: string,
 ): Promise<void> {
+  refuseIfRetired();
   const marker = keepSettingsMarkerPath(vault, selfPluginId);
   if (await vault.adapter.exists(marker)) await vault.adapter.remove(marker);
 }
@@ -83,6 +85,7 @@ async function writeResetMarker(
   selfPluginId: string,
   keepSettings = false,
 ): Promise<void> {
+  refuseIfRetired();
   // The plugin dir always exists in production (our own code runs
   // from it); the segment walk covers tests.
   const dir = pluginDir(vault, selfPluginId);
@@ -102,6 +105,7 @@ export async function wipeRuntimeDir(
   vault: Vault,
   selfPluginId: string,
 ): Promise<void> {
+  refuseIfRetired();
   const dir = runtimeDir(vault, selfPluginId);
   if (!(await vault.adapter.exists(dir))) return;
   await vault.adapter.rmdir(dir, true);
@@ -113,6 +117,7 @@ export async function removeResetMarker(
   vault: Vault,
   selfPluginId: string,
 ): Promise<void> {
+  refuseIfRetired();
   const marker = markerPath(vault, selfPluginId);
   if (await vault.adapter.exists(marker)) {
     await vault.adapter.remove(marker);

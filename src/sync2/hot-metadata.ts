@@ -33,6 +33,7 @@
 
 import { normalizePath, type Vault } from "obsidian";
 import type { HeldPluginUpdate, HeldPluginUpdates } from "./held-plugins";
+import { refuseIfRetired } from "./live-drains";
 
 // (owner, repo, branch) the metadata was built against. The manager
 // compares this to current settings at the start of every syncAll; a
@@ -237,6 +238,7 @@ export default class HotMetadataStore {
   }
 
   private async updateNow(partial: Partial<HotFields>): Promise<void> {
+    refuseIfRetired();
     const merged: HotFields = { ...this.state, ...partial };
 
     // Target + next seq from DISK, never from memory (§2.1).
