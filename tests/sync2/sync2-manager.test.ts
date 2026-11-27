@@ -23,7 +23,7 @@ import GI from "../../src/gi";
 import { FileChange } from "../../src/sync2/types";
 import { calculateGitBlobSHA } from "../../src/utils";
 import { mergeText } from "../../src/sync2/three-way-merge";
-import { AuthError, BranchMissingError, CancelledError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, PluginDataDamagedError, RepositoryMismatchError, UnknownRepoError } from "../../src/errors";
+import { AuthError, BranchMissingError, CancelledError, RetiredCopyError, IdentityUnverifiedError, NetworkError, PushesRacingError, RateLimitError, PluginDataDamagedError, RepositoryMismatchError, UnknownRepoError } from "../../src/errors";
 import BatchClaimer from "../../src/sync2/get-batch";
 import { resetRuntimeState } from "../../src/sync2/reset";
 import { ATTEMPTED_COMMIT_MARKER } from "../../src/sync2/batch-metafile";
@@ -1420,6 +1420,24 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     await manager.resumeQueue().catch(() => {});
     expect(seen).toBe(1);
     expect(drainsInFlight()).toBe(0);
+  });
+
+  // Chapter 6, two plugin copies (owner, 2026-11-27): a retired copy's write
+  // is refused with RetiredCopyError (a CancelledError) wherever the drain
+  // happens to be — often a step that returns no status, so it leaves the
+  // drain as an exception. That is a stop, like "Cancel sync": the commit
+  // pass already treats it so; the drain recorded it as a FAILED sync.
+  it.each([
+    ["Cancel reaching a step without a status", () => new CancelledError()],
+    ["a retired plugin copy's refused write", () => new RetiredCopyError()],
+  ] as const)("🔑 a stop thrown out of the drain (%s) ends it as cancelled, not failed", async (_n, make) => {
+    deps.drainFn = async () => {
+      throw make();
+    };
+    manager = new Sync2Manager(deps);
+    await expect(manager.resumeQueue()).resolves.not.toThrow();
+    expect(manager.wasLastDrainCancelled()).toBe(true);
+    expect(manager.wasLastDrainFailed()).toBe(false);
   });
 
   it("the SAME identity is a no-op — no wipe on an ordinary sync", async () => {

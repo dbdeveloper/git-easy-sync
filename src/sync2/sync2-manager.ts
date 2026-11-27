@@ -1486,6 +1486,19 @@ export class Sync2Manager {
       try {
         r = await (this.deps.drainFn ?? drainOnce)(this.buildDeps());
       } catch (err) {
+        // A STOP that left the drain as an exception rather than a status —
+        // "Cancel sync" reaching a step that returns none, or this plugin
+        // copy retired (chapter 6, two copies; owner 2026-11-27: its writes
+        // are refused with RetiredCopyError wherever the drain is) — is the
+        // ordinary cancelled end, not a failed sync: the same rule the
+        // commit pass already keeps (runCommitPass). Nothing after the
+        // drain runs for it, as for any exception.
+        if (err instanceof CancelledError) {
+          this.deps.logger.info("Sync2 drain stopped", { reason: err.message });
+          this.lastDrainWasCancelled = true;
+          this.lastDrainFailed = false;
+          return;
+        }
         // A network failure that left the drain as an exception rather
         // than a status is still a sync that ended without a network.
         if (err instanceof NetworkError) await this.markNetworkFailure("network", err.message);
