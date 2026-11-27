@@ -96,9 +96,20 @@ export function leaveAtomicWrite(): void {
 // No time limit (owner, 2026-11-27): the old copy's awaits fail as soon as
 // its onunload has run (the drain is cancelled, requests are aborted, the
 // worker client refuses), so the wait is the length of one write. Something
-// that keeps it waiting is a defect to fix, not a case to wait out.
-export async function untilPreviousCopyStopped(pollMs = 50): Promise<void> {
+// that keeps it waiting is a defect to fix, not a case to wait out — and so
+// that it is SEEN: onload has no logger yet, so a wait that lasts says what
+// it waits for once, in the console. Never a Notice.
+export async function untilPreviousCopyStopped(pollMs = 50, sayAfterMs = 3000): Promise<void> {
+  const startedAt = Date.now();
+  let said = false;
   while (drainsInFlight() > 0 || atomicWritesInFlight() > 0) {
+    if (!said && Date.now() - startedAt >= sayAfterMs) {
+      said = true;
+      console.warn("[git-easy-sync] start waits: the previous copy of the plugin is still stopping", {
+        drains: drainsInFlight(),
+        crashSafeWrites: atomicWritesInFlight(),
+      });
+    }
     await new Promise((r) => setTimeout(r, pollMs));
   }
 }

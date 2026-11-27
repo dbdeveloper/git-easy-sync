@@ -694,18 +694,7 @@ export default class GitHubSyncPlugin extends Plugin {
           // an update is actually waiting (measured elsewhere in this
           // project: 2 MB → ~6 ms).
           computeSha: calculateGitBlobSHA,
-          reloadPlugin: () => {
-            void reloadPluginById(this.app, manifest.id).catch((err) => {
-              try {
-                console.error(
-                  "[git-easy-sync] self-reload failed",
-                  err,
-                );
-              } catch {
-                // ignore
-              }
-            });
-          },
+          reloadPlugin: () => this.reloadAfterBootloaderApplied(),
           notice: (msg, durationMs) => new Notice(msg, durationMs),
         });
         if (bootloaderResult.action === "applied") {
@@ -2642,6 +2631,23 @@ export default class GitHubSyncPlugin extends Plugin {
     queueForAfterReload(req);
     this.logger?.info("Asked while the plugin restarts after an update — runs right after", req);
     return true;
+  }
+
+  // The bootloader applied a staged build at the top of onload: this copy is
+  // still the OLD code (Obsidian loaded main.js again, the new build was only
+  // staged) and reloads into the new one. Our own reload too: what was asked
+  // while the first reload was pending crosses this one as well — the real
+  // self-update path has THREE copies (advisor, 2026-11-27; the test with
+  // three module graphs pins it).
+  private reloadAfterBootloaderApplied(): void {
+    this.selfReloadInProgress = true;
+    void reloadPluginById(this.app, manifest.id).catch((err) => {
+      try {
+        console.error("[git-easy-sync] self-reload failed", err);
+      } catch {
+        // ignore
+      }
+    });
   }
 
   // Runs what was queued: in the NEW copy once it is ready (onLayoutReady),

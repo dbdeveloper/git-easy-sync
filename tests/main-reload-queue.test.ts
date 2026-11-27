@@ -40,9 +40,9 @@ type P = {
   [k: string]: unknown;
 };
 
-function plugin(opts: { pending: boolean; syncStartsWithCommit?: boolean }) {
+function plugin(opts: { pending: boolean; syncStartsWithCommit?: boolean }, proto: object = GitHubSyncPlugin.prototype) {
   const started: string[] = [];
-  const p = Object.create(GitHubSyncPlugin.prototype) as P;
+  const p = Object.create(proto) as P;
   p.logger = { info() {}, warn() {}, error() {} };
   p.settings = { syncStartsWithCommit: opts.syncStartsWithCommit ?? true };
   p.selfReloadPending = opts.pending;
@@ -322,5 +322,79 @@ describe("🔑 a switched-off copy's reload timer does nothing", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+// The REAL self-update path has three copies, not two (advisor, 2026-11-27):
+// the old copy reloads; Obsidian loads main.js again — still the OLD build,
+// the new one is only staged — and that copy's onload stops at the
+// bootloader, which applies the stage and reloads once more; only then does
+// the new build start. The queue must cross BOTH reloads. Each copy here is
+// its own module graph, so the lock is real too.
+describe("🔑 our self-update: old copy → the old main.js again (stopped at the bootloader) → the new build", () => {
+  afterEach(() => {
+    for (const k of KEYS) delete (globalThis as Record<symbol, unknown>)[Symbol.for(k)];
+    claimCurrentCopy();
+  });
+
+  async function mainCopy() {
+    vi.resetModules();
+    const main = await import("../src/main");
+    const live = await import("../src/sync2/live-drains");
+    return { proto: main.default.prototype as object, live };
+  }
+  const unloadable = (p: P, pm: Record<string, unknown>) => {
+    p.app = {
+      plugins: { enabledPlugins: new Set([manifest.id]), plugins: { [manifest.id]: {} }, ...pm },
+      workspace: { getLeavesOfType: () => [] },
+      vault: { configDir: ".obsidian", adapter: {} },
+    };
+    p.clearSyncNotice = () => {};
+    p.saveDiff2Layout = async () => {};
+    p.readPluginManifest = async () => "{}";
+  };
+
+  it("a Commit pressed while the reload was pending runs in the new build — once; both old copies are retired", async () => {
+    const c1 = await mainCopy();
+    const c2 = await mainCopy();
+    const c3 = await mainCopy();
+    c1.live.claimCurrentCopy();
+    const one = plugin({ pending: true }, c1.proto);
+    await one.p.commit(); // asked in the window → queued
+    let newBuildStarted = false;
+    unloadable(one.p, {
+      // Obsidian's disable runs this copy's onunload…
+      disablePlugin: async () => void (await one.p.onunload().catch(() => {})),
+      // …and enable loads main.js again: still the OLD build. Its onload
+      // claims, the bootloader applies the stage and reloads once more.
+      enablePlugin: async () => {
+        c2.live.claimCurrentCopy();
+        const two = plugin({ pending: false }, c2.proto);
+        unloadable(two.p, {
+          disablePlugin: async () => void (await two.p.onunload().catch(() => {})),
+          enablePlugin: async () => {
+            c3.live.claimCurrentCopy(); // the new build's onload
+            newBuildStarted = true;
+            return true;
+          },
+        });
+        (two.p as unknown as { reloadAfterBootloaderApplied(): void }).reloadAfterBootloaderApplied();
+        return true;
+      },
+    });
+    await one.p.reloadAffectedPlugins([manifest.id], 0);
+    const until = Date.now() + 5000;
+    while (!newBuildStarted && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+    expect(newBuildStarted).toBe(true);
+    await new Promise((r) => setTimeout(r, 50)); // the middle copy's onunload settles
+
+    expect(c1.live.isRetiredCopy()).toBe(true);
+    expect(c2.live.isRetiredCopy()).toBe(true);
+    expect(c3.live.isRetiredCopy()).toBe(false);
+    expect(one.started).toEqual([]);
+
+    const three = plugin({ pending: false }, c3.proto);
+    await three.p.runQueuedAfterReload();
+    expect(three.started).toEqual(["commit"]);
   });
 });

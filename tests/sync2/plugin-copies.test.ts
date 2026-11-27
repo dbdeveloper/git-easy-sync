@@ -229,6 +229,34 @@ describe.each(["desktop", "mobile"] as const)("two plugin copies (%s)", (platfor
       expect(done).toBe(true);
     });
 
+    // No time limit (owner, 2026-11-27) — and onload has no logger yet, so a
+    // wait that lasts would be invisible. One console line after a few
+    // seconds says what the start is waiting for; never a Notice.
+    it("a wait that lasts says so once in the console, and still goes when the old drain leaves", async () => {
+      const a = await newCopy(platform);
+      a.live.claimCurrentCopy();
+      a.live.enterDrain();
+      const b = await newCopy(platform);
+      b.live.claimCurrentCopy();
+      const warned: unknown[][] = [];
+      const orig = console.warn;
+      console.warn = (...args: unknown[]) => void warned.push(args);
+      try {
+        let done = false;
+        const gate = b.live.untilPreviousCopyStopped(20, 200).then(() => (done = true));
+        await new Promise((r) => setTimeout(r, 600));
+        expect(done).toBe(false);
+        expect(warned).toHaveLength(1);
+        expect(String(warned[0][0])).toMatch(/previous copy of the plugin is still stopping/);
+        a.live.leaveDrain();
+        await Promise.race([gate, new Promise((r) => setTimeout(r, 1000))]);
+        expect(done).toBe(true);
+        expect(warned).toHaveLength(1);
+      } finally {
+        console.warn = orig;
+      }
+    });
+
     it("an old copy's crash-safe write in flight → it waits, and goes when the write is whole", async () => {
       const t = vaultFor();
       const a = await newCopy(platform);
