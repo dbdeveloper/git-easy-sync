@@ -796,15 +796,16 @@ before the bootloader runs, so half a build is never installed; our pending relo
 skips itself. The plugin stays on the old build; the next Sync with a repository that
 holds a newer one updates it by the version rule (chapter 4, read not run).
 
-**The conflict editor's write on [Continue], over 256 KiB — decided, not yet built.** After an
+**The conflict editor's write on [Continue], over 256 KiB — accepted, left as it is.** After an
 interrupted session, [Continue] writes the restored side back the rename way when the
 file is over 256 KiB. A kill between moving the new file in and removing the backup
-makes the next start put the old file back (§6.3). Nothing is lost: the editor's
+makes the next start put the old file back (§6.3). A reload of the plugin does not cut
+this write: a write in flight finishes whole (§6.7). Nothing is lost: the editor's
 session, with the person's edits, is removed only after the write returns, so the next
-opening offers [Continue] again (read in the code, not run). The `.gitignore` editor's
-save, where nothing would have asked again, is finished instead (§6.3; owner,
-2026-11-27). Decided (owner, 2026-11-27: both saves): [Continue] is finished the same
-way, so the next opening finds the restored file instead of asking again.
+opening offers [Continue] again (read in the code, not run). The cost is one more
+press of [Continue] after such a kill. The `.gitignore` editor's save, where nothing
+would have asked again, is finished instead (§6.3). Accepted (owner, 2026-11-28): only
+the `.gitignore` editor's save is finished after a stop.
 
 **A lost conflict ledger next to a surviving journal.** After a power loss, the
 journal can keep a conflict's flag while the ledger reads empty. The conflict then
