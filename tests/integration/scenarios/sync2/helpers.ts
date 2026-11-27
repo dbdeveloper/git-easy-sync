@@ -25,7 +25,7 @@ import { AtomicWriteRecovery, restoreMissingFromBackup } from "../../../../src/s
 import { BASELINES_DIRNAME } from "../../../../src/sync2/file-baselines";
 import { CONFLICTS_FILE } from "../../../../src/sync2/conflict-store-v2";
 import BatchClaimer from "../../../../src/sync2/get-batch";
-import { claimCurrentCopy, untilPreviousCopyStopped } from "../../../../src/sync2/live-drains";
+import { claimCurrentCopy, retireThisCopy, untilPreviousCopyStopped } from "../../../../src/sync2/live-drains";
 import GithubClient from "../../../../src/github/client";
 import Logger from "../../../../src/logger";
 import GI, { whitelistedGitignoreDirs } from "../../../../src/gi";
@@ -136,6 +136,9 @@ export interface Sync2TestClient {
   // through. I-series tests mutate fields here (e.g. syncConfigDir,
   // deviceLabel) between syncs and the next syncAll picks them up.
   settings: GitHubSyncSettings;
+  // The production HTTP path's client (present with `cancelSignal`):
+  // onunload terminates it (unloadAsObsidianWould).
+  worker?: WorkerClient;
   cleanup(): void;
 }
 
@@ -412,6 +415,7 @@ export async function createSync2Client(
     deletedStore,
     branch: opts.branch,
     settings,
+    worker,
     cleanup() {
       conflictWatcher.stop();
       if (!ownsVaultPath) return;
@@ -497,6 +501,19 @@ export function stagingLeftovers(vaultPath: string): string[] {
   };
   walk("");
   return out;
+}
+
+// Obsidian switching the plugin off, as main.ts onunload stops the engine —
+// in its order (pinned by tests/integration-fixture-order.test.ts): the
+// place given up first, the drain cancelled, the worker client terminated.
+// NOT awaited by Obsidian: the old copy's code runs on until its next await
+// fails. Call it on the client of the copy being switched off; a test that
+// then starts the next copy builds it from a fresh module graph.
+export function unloadAsObsidianWould(c: Sync2TestClient): void {
+  retireThisCopy();
+  c.manager.cancelDrain();
+  c.worker?.terminate();
+  c.conflictWatcher.stop();
 }
 
 // A process KILL between two clients over one vault: a drain or a write left

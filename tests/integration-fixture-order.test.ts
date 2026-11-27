@@ -65,6 +65,19 @@ describe("🔑 the integration fixture starts the plugin as main.ts does", () =>
     expect(onload.slice(0, claim)).not.toMatch(/await /);
   });
 
+  it("the fixture's unload stops the engine in main.ts onunload's order: place, drain, worker", () => {
+    const at = fixture.indexOf("export function unloadAsObsidianWould(");
+    const body = fixture.slice(at, fixture.indexOf("\n}\n", at));
+    const retire = body.indexOf("retireThisCopy();");
+    const cancel = body.indexOf("c.manager.cancelDrain();");
+    const terminate = body.indexOf("c.worker?.terminate();");
+    expect(retire).toBeGreaterThan(0);
+    expect(cancel).toBeGreaterThan(retire);
+    expect(terminate).toBeGreaterThan(cancel);
+    const onunload = main.slice(main.indexOf("async onunload(): Promise<void> {"));
+    expect(onunload.indexOf("this.sync2Manager?.cancelDrain();")).toBeLessThan(onunload.indexOf("this.workerClient?.terminate();"));
+  });
+
   it("main.ts onunload gives the place up first and stops everything before its one await", () => {
     const start = main.indexOf("async onunload(): Promise<void> {");
     const body = code(main.slice(start, main.indexOf("\n  }\n", start)));
