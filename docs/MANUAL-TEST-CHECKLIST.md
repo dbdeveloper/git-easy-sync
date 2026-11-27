@@ -868,11 +868,31 @@ keeps a copy when History deletes a file; these items wait for the UI.
       *(Field 2026-10-30, A: three commits straight through the GitHub API — `zz-crash/back.md` edited,
       `drift-new.md` added, `after-crash.md` deleted; Sync pulled all three (`pulled: 2, removed: 1`), no conflict
       copy, nothing pushed back.)*
+- [ ] **A start with the note open in a tab** (🖥️📱; accepted untested 2026-11-27, chapter 6 §6.9): with the plugin
+      disabled, lay out an interrupted in-place write by hand for a note that is open in a tab — the new bytes in `zz/note.ges-tmp.md`,
+      and the marker `zz/.note.md.ges-tmp.` holding their fingerprint (`git hash-object zz/note.ges-tmp.md`).
+      Then enable the plugin in the running session (or let it reload after an update). The start-up sweep puts
+      the new bytes in place. Note what the open tab shows: the new text, or the old text that the next keystroke
+      would save over the repair; and whether the cursor stays.
 - [x] Disabling then re-enabling the plugin mid-sync causes no double-run or corruption.
       *(Field 2026-10-30: A committed 402 files (5 batches) and was disabled twice mid-push — once while GitHub
       was creating a commit; the third Sync finished, exactly 5 commits on GitHub, A == repo file by file (405).
       B was disabled mid-pull after ~390 files; on re-enable `progress log replayed into the baselines {"lines":
       397}` and the next Sync pulled only the last 8; A == B file by file.)*
+- [ ] **Two plugin copies, on a device** (🖥️📱; owner, 2026-11-27, chapter 6 — the lock, the start-up wait, the
+      reload queue are proven by unit tests and on real GitHub with two copies of the engine, but `main.ts`'s own
+      `onload` / `onunload` wiring has never run in Obsidian):
+      - [ ] **Disable + enable mid-Sync** (desktop and phone): start a Sync with ~50 files to pull or push, switch the
+            plugin off and on at once. Expect: no "Sync failed"; the log of the new start has no wait line, or one
+            "start waits: the previous copy of the plugin is still stopping" that ends within seconds; the next Sync
+            finishes; GitHub has each change exactly once; the vault equals GitHub.
+      - [ ] **Self-update with Commit pressed in the window**: let a Sync bring a new build of this plugin; in the
+            ~3 s before it reloads itself press [Commit] (with a changed note). Expect: nothing shown at the press; after
+            the reload the new build runs ONE Commit by itself; the note's change reaches GitHub on the next Sync, once.
+      - [ ] **Switched off inside that window**: as above, but switch the plugin OFF within the ~3 s. Expect: it stays
+            off (it used to switch itself back on), and nothing runs when you enable it later.
+      - [ ] **A plain restart still loads**: quit and start Obsidian; the plugin loads at once, no wait line in the
+            console, the startup sync (if on) runs as before.
 
 ## 9. Performance (📱)
 

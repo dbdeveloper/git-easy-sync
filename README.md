@@ -88,10 +88,10 @@ mid-range Android devices without OOM crashes.
   the result. A sync that finishes quickly shows no progress bar, only
   the outcome.
 - **Resume after anything.** A sync stopped mid-way — by Cancel, a
-  dropped network, Obsidian being killed, a phone going flat — picks
-  up on the next sync where it stopped: no duplicated commits, no
-  false conflicts, and files whose upload already finished are not
-  sent again. The plugin records its progress on disk as each file
+  dropped network, Obsidian being killed, a phone going flat — is
+  repaired as soon as the plugin starts, and the next sync picks up
+  where it stopped: no duplicated commits, no false conflicts, and
+  files whose upload already finished are not sent again. The plugin records its progress on disk as each file
   lands, so nothing depends on getting a chance to clean up.
   Field-tested by killing Obsidian mid-sync on desktop and on
   Android.
@@ -733,7 +733,8 @@ Three buttons live in Settings under **.gitignore**:
   plugin using Settings** wipes the same except Settings; the next
   sync rebuilds the data from GitHub. If the plugin says **Plugin data
   damaged** (its own records under `.runtime/` were removed or broken
-  from outside), Commit and Sync stay stopped until one of these two
+  from outside, or by a power loss during the first sync or a reset),
+  Commit and Sync stay stopped until one of these two
   resets. Your vault is **not**
   touched — notes stay, and `<note>.conflict-from-*` copies stay in
   place, to be picked up as local conflicts if you set the plugin up

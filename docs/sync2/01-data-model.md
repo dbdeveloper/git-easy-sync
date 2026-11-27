@@ -358,9 +358,16 @@ while the rest stays — baselines, a drain journal, a queued batch, the progres
 taking the fields
 would run the old Repo's state against whatever they name now: with another branch,
 every file that branch lacks reads as "deleted on GitHub" and leaves the vault (probed
-against real GitHub, 2026-11-22). The plugin cannot get there by itself — every writer
-of that state checks the record first, and a Reset removes everything at once — only
-something outside it can: a hand deletion, a partial backup restore, another sync tool.
+against real GitHub, 2026-11-22). In normal operation, and after a kill, the plugin
+should not get there by itself: the writers of that state check the record first, and
+an interrupted Reset is finished at the next start. One writer does not — the start
+that records a self-update's baselines, which a Reset in the seconds before the
+plugin's own reload can reach (chapter 6, §6.9; open). After a power loss it can, because
+neither platform forces writes onto storage (chapter 6, §6.1): the write that recorded
+the Repo on the first sync may be lost while later state survives, or a Reset cut off in the middle may
+lose its marker but keep part of the wipe (inferred from the write order, not
+reproduced). Otherwise only something outside the plugin gets there: a hand deletion, a
+partial backup restore, another sync tool.
 Then nothing in `.runtime/` can be trusted, the settings neither: every Commit and Sync
 is refused before GitHub is asked, whatever the fields say (`isDataDamaged`,
 `PluginDataDamagedError`), and the person reads "Plugin data damaged. Please open
@@ -478,8 +485,8 @@ This split has three consequences later chapters rely on:
   recorded without a fingerprint). The drain then takes the content from the vault
   — or, if the file has changed since, drops that one entry for the next Commit to
   record afresh (chapter 3).
-- **A file name is a claim, not a proof.** After a power loss a phone can leave a
-  file with the right name and size but wrong bytes. The first time a drain reads a
+- **A file name is a claim, not a proof.** A power loss can leave a file with the
+  right name and size but wrong bytes. The first time a drain reads a
   version from the store, it recomputes the fingerprint; a mismatch is treated as if
   the version were missing.
 
@@ -555,7 +562,8 @@ version that will be on GitHub once this drain has sent what it decided".
 The journal also holds the drain's working copy of the conflict ledger (§1.5.6) and
 the name of the conflict branch, if this drain is using one. The ledger file is the
 durable record; after each batch the drain saves the ledger first and then the
-journal, so a conflict the journal knows about is always in the ledger too. A
+journal, so a conflict the journal knows about is always in the ledger too — after a
+kill; a power loss can break this (chapter 6, §6.9). A
 resumed drain does not take its conflicts from the journal: it reloads the ledger
 and looks at the vault.
 
@@ -600,7 +608,7 @@ own files, whose new version is installed only at the next start (chapter 7).
 into the baselines and only then looks for changes, and by the next drain, which
 does the same when it starts. A line the disk has undone is not replayed (owner,
 2026-11-23, chapter 6): when the file holds the OLD version again (its baseline) or is
-gone — for a deletion, when the file is still there. On a phone a power loss can keep a
+gone — for a deletion, when the file is still there. A power loss can keep a
 line while losing the write it describes; the start-up recovery then puts the old note
 back, and a blind replay would call it new, so the next Commit would send the old note
 over the Repo's newer one (found on a seeded test disk; never seen on a device). Any
@@ -617,7 +625,10 @@ baselines itself.
 **If lost.** A damaged line — typically the last one, being written when the power
 failed — is skipped. If the whole log is lost, the files it listed can come back as apparent
 local changes, which the next drain then finds already equal to the Repo: extra
-work, no wrong result.
+work, no wrong result. One case costs more: in a drain that only received (no batch
+finished, so no journal on disk), if GitHub has moved on again before the next drain,
+the received version meets the newer one as a local edit — usually a clean merge, at
+worst a conflict copy that was not needed. Nothing is lost (chapter 6, §6.6).
 
 ### 1.5.6 The conflict ledger
 
@@ -643,7 +654,9 @@ entry — for example to update the list of copies — must keep the conflict-br
 half exactly as it was.
 
 **Written by** the drain. The only other writers are the recovery that sends the whole vault again when a deleted branch cannot be put
-back (§4.7), which empties it, and both Resets (§1.5.1), which delete it.
+back (§4.7), which empties it, the plugin's start, which finishes or undoes a
+copy replacement the drain left unfinished (§5.5), and both Resets (§1.5.1), which
+delete it.
 Everything else — the plugin's conflict views, the Commit — only reads it, together
 with the files on disk, to answer one question: *is this conflict still in force?*
 Every part of the plugin answers it by the same rule: a copy that is gone, or
@@ -694,7 +707,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `data.json` | A copy of the plugin's settings file as it was when a drain last ended ok while owner / repository / branch still matched the recorded identity and nobody was editing them in Settings — the settings of the last **working** connection, token included (§1.5.1). Written only when missing or different in content. Its presence says the device has reached its Repo at least once; it goes only with `.runtime/` (a Reset).  What **Put back old settings** restores the token from (§1.5.1). Never logged, never synced. |
 | `commit-stats.json` | Timings from which the Commit estimates how long it will take, to decide whether to show a progress notice (chapter 9). It can never affect data. |
 | `push-queue/<batch>/uploaded-blobs.json` | Contents of a batch already uploaded to GitHub, so a retried send continues instead of uploading again (chapter 4). |
-| `push-queue-staging/` | Where a new batch is assembled before it is moved into the queue in one step (chapter 3). |
+| `push-queue-staging/` | Where a new batch folder is born, holding only its `.attempted-commit` marker, before it is moved into the queue in one step; its metafile and contents are written there while the marker is up (chapter 6, §6.3). |
 | `history/<tab>.json` | One per open History tab (not part of the engine), named by a fingerprint of the file's path: the file's whole list of GitHub versions, and for each version opened in it, its fingerprint in the sync store or "the file is absent there". The sweep keeps the versions it names. A restored tab shows the list at once. Deleted when the tab closes, and at start for a tab that did not come back; the sweep then removes the versions nothing else names. |
 | `deleted.json`, `diff2-autosave/` | The state of the plugin's conflict editor and of its **Deleted bin**, which keeps recently deleted files for a while so they can be restored. Not part of the engine; the sweep keeps the versions the bin still needs. |
 | `../.reset-in-progress`, `../.gitignore-migration-in-progress` | Markers that must survive **Reset** — a command in the settings that returns the plugin to a clean state and deletes `.runtime/` entirely — so they live one folder up. |
@@ -710,10 +723,10 @@ later chapters. The records' share is this:
 | I1 — no local change lost | A change exists in the queue and the sync store from the moment of the Commit until GitHub confirms it. A stored version is pinned until a list names it, and a missing version falls back to the vault. |
 | I2 — no remote change overwritten | The baseline is the base of every decision, so "both changed" is always recognized. When baselines are lost, a note gets a conflict copy, not an overwrite. |
 | I3 — synchronization settles | The anchor moves forward only after a complete drain; `.recheck-paths` keeps every skipped file on the list until it is settled. |
-| I4 — a batch is all-or-nothing | A batch is assembled in `push-queue-staging/` and enters the queue in one move; the marker files decide which batches a drain may take. |
+| I4 — a batch is all-or-nothing | A new batch folder enters the queue in one move with its marker up and is completed there; the marker files decide which batches a drain may take. |
 | I5 — consistent bookkeeping | Baselines change only on an agreement with the Repo. The progress log is replayed before the next Commit looks for changes. Another Repo is reached only through a Reset (§1.5.1). |
 | I6 — nothing retries forever | Every record can be left as it is at any point, so the drain can stop and let the next run continue. |
-| I7 — a crash after any batch is harmless | The journal is written after each batch, the progress log after each confirmed write, and the anchor only at the end. Every record's write is safe to interrupt (§1.7). |
+| I7 — a crash after any batch is harmless | The journal is written after each batch, the progress log after each confirmed write, and the anchor only at the end. Every record's write is safe to interrupt (§1.7); what a power loss can still break is in chapter 6, §6.9. |
 
 ## 1.7 Implementation notes
 
@@ -746,8 +759,10 @@ Reset that deleted `.runtime/`, a restored backup.
 - **A counter, not a clock.** A clock can go backwards or give two writes the same
   value. The copies carry no timestamp at all, so nothing can mistake one for the
   counter.
-- **Slot choice in detail.** On equal `seq` the copy `a` is read and `b` written; an
-  invalid copy counts as `seq` −1; with both invalid, the next write gets `seq` 0.
+- **Slot choice in detail.** An invalid copy counts as `seq` −1. On equal `seq` the
+  copy `a` is read, and `a` is also the next one written; in normal operation the
+  counters are never equal (every write goes one above both), so this happens only
+  with both copies invalid — the next write then goes to `a` with `seq` 0.
   A damaged copy is never deleted — it is simply the next one overwritten. The two
   copies are separate files, so a torn write cannot reach the other one, and parsing
   plus a shape check is enough; no checksum is needed.

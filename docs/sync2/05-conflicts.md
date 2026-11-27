@@ -340,8 +340,8 @@ error inside the replacement, before the next Sync, is overwritten. Accepted (ow
 2026-11-25): it takes a disk error and an edit of the conflict copy itself; after a
 kill the recovery runs at start, before the person can open anything.
 
-No phone platform offers a way to force a file onto storage (no `fsync` in Obsidian
-Mobile's file layer), so the transaction does not rely on write order surviving a
+Neither platform lets the plugin force a file onto storage (no `fsync` in Obsidian
+Mobile's file layer, none called by Obsidian on the desktop), so the transaction does not rely on write order surviving a
 power loss. It relies on checking: every step can be detected afterwards by reading
 the files, as long as the mark survives, and every step can be repeated. A power loss
 can keep a later step and lose an earlier one — the mark's removal, say, but not the

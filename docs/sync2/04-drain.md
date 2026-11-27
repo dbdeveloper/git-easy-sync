@@ -113,7 +113,7 @@ batches are decided from what the Commit recorded, and each file is read fresh i
 phase 5. And an interrupted drain has not left half-merged files behind: the vault
 has the old version or the final one — or, after a kill in the middle of a write, a
 note cut off whose complete new version the plugin puts in place at its next start
-(chapter 6, §6.3; a power loss on a phone has limits, §6.9).
+(chapter 6, §6.3; a power loss has limits, §6.9).
 
 Before phase 5 the drain writes to the vault only to finish or install something
 that is already decided: a conflict-copy replacement an earlier drain started

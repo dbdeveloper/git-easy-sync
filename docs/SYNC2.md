@@ -175,9 +175,11 @@ Synchronization is split into two separate steps with a queue between them.
 **Commit** looks at the vault, finds what changed since the last sync, and records
 those changes as **batches** — up to 100 files each, one future GitHub commit per
 batch — in a queue on the device. It reads only local files and makes no network
-calls, so it is fast. (One exception: on a device's first sync, and after the person
+calls, so it is fast. (Two exceptions: on a device's first sync, and after the person
 changes the repository or branch in the settings, the Commit first asks GitHub
-whether that repository exists, and waits until it can — chapter 4, §4.14.1.) It is the only part the person waits for. In step 1 of the
+whether that repository exists, and waits until it can — chapter 4, §4.14.1; and it
+downloads the last synced version of a note that suddenly became empty — chapter 6,
+§6.8.) It is the only part the person waits for. In step 1 of the
 example, the moment Ann can keep typing is the moment the Commit has recorded her
 change. The Commit finds changes by walking the vault each time rather than by
 listening for edit events, so an edit made while the plugin was switched off, or by
@@ -235,18 +237,22 @@ A phone sync can be interrupted at any moment: the person presses Cancel, the tr
 enters a tunnel, the system kills Obsidian, the battery dies. The engine is built on
 the assumption that this *will* happen, in the middle of any step.
 
-- Every important file is written so that a crash leaves either the old content or
-  the new, never a mixture. Small state that must never be lost is kept in **two
+- Every important file is written so that a stop leaves the old content or the new;
+  a note cut off by a kill in the middle of a write is made whole at the plugin's
+  next start. Small state that must never be lost is kept in **two
   alternating copies**, each stamped with a counter that grows by one on every
   write. A write always replaces the copy with the smaller counter, so the copy with
   the larger one — the last good state — survives whatever happens to the write in
   progress.
 - The drain records its progress on disk as it goes — which files it has already
-  settled, which uploads have already finished. The next sync continues from where
-  the last one stopped: no duplicated commits, no files sent twice, and no finished
-  work mistaken for new edits.
+  settled, which uploads have already finished. The plugin makes the person's files
+  whole as soon as it starts, and the next sync continues from where the last one
+  stopped: no duplicated commits, no files sent twice, and no finished work mistaken
+  for new edits — a file finished just before the stop may be recorded once more,
+  and is then found equal to GitHub.
 - Nothing depends on getting a chance to clean up before stopping. A power loss is
-  the test case, not Cancel.
+  the test case, not Cancel. A power loss — the power or the system gone without a
+  shutdown, on any device — still has a few narrow limits (chapter 6, §6.9).
 
 ## 0.7 What the engine promises
 
@@ -270,6 +276,8 @@ by number.
   finish now, it stops cleanly and leaves its state for the next attempt.
 - **I7 — A crash after any batch is harmless.** After every batch the state on disk
   is consistent, and a restart continues from there.
+
+Chapter 6 (§6.9) names the narrow cases where a power loss can break I1, I2 and I7.
 
 ## 0.8 What the engine deliberately does not do
 
@@ -325,7 +333,7 @@ two terms in the table above that this overview does not use — *blob SHA* and
 | 3 | [The Commit Pass](./sync2/03-commit-pass.md) | How changes are found and recorded quickly | not yet written |
 | 4 | [The Drain](./sync2/04-drain.md) | Receiving, merging and sending | written, owner review |
 | 5 | [Conflicts](./sync2/05-conflicts.md) | Conflict copies, the conflict branch, resolution | written, owner review |
-| 6 | [Crash Safety and Recovery](./sync2/06-crash-safety.md) | Why an interruption at any point is harmless | not yet written |
+| 6 | [Crash Safety and Recovery](./sync2/06-crash-safety.md) | Why an interruption at any point is harmless | written, owner review |
 | 7 | [Plugins and Obsidian Versions](./sync2/07-plugins.md) | Syncing plugins between devices with different Obsidian versions | not yet written |
 | 8 | [Platform Contracts and Performance](./sync2/08-platform-performance.md) | Mobile constraints, threads, limits, scale | not yet written |
 | 9 | [What the User Sees](./sync2/09-user-facing.md) | Notices, progress, the log, errors | not yet written |
