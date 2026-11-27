@@ -16,7 +16,8 @@ import { safeRename } from "./cross-platform";
 //
 // A crash between 3 and 4 leaves both files; the recovery sweep on the
 // next start compares the file with its baseline to decide which one
-// stays. See AtomicWriteRecovery below. (Step 4 was once a caller's
+// stays — or, for a person's save (`finishAfterStop`), with the sha its
+// marker carries, so the save is finished rather than undone. See AtomicWriteRecovery below. (Step 4 was once a caller's
 // afterCommit hook — recordSync — between 3 and 5; no caller has passed
 // one since THE SWITCH, and it was removed 2026-11-25.)
 //
@@ -122,10 +123,11 @@ export function modifyMarkerPathFor(targetPath: string): string {
 // shape — basename starts with `.`, ends with `.ges-tmp.` (literal
 // trailing dot), middle slice non-empty.
 //
-// Note: the atomic-rename strategy does NOT use a marker — the
-// presence of `.ges-bak` itself signals "rename in progress",
-// and the existing SHA-based recovery handles it correctly.
-// Adding a parallel `.ges-bak.` marker would be redundant.
+// The rename strategy writes this same marker only for a person's save
+// (`finishAfterStop`, owner 2026-11-27): there it proves the new bytes, so
+// the sweep keeps a target that hashes to it instead of putting the backup
+// back. For the engine's own rename-way writes the `.ges-bak` alone signals
+// "rename in progress", and the baseline decides.
 export function parseModifyMarkerPath(markerPath: string): string | null {
   if (!markerPath.endsWith(SYNC_MOD_MARKER_SUFFIX)) return null;
   const slashIdx = markerPath.lastIndexOf("/");
@@ -288,10 +290,17 @@ export function withViewPreserve(path: string, write: () => Promise<void>): Prom
   return viewPreserveHook ? viewPreserveHook(path, write) : write();
 }
 
+// `finishAfterStop` — for a save the PERSON made (owner, 2026-11-27, chapter
+// 6): the rename way then carries the in-place way's marker, so a stop after
+// the new file is in place is finished at the next start, not undone. Without
+// it, the sweep keeps a rename-way file only when it matches its baseline —
+// right for what the engine writes from an agreed version (the drain redoes
+// an undone write), wrong for a person's save, which nothing would redo.
 export async function atomicWriteFile(
   vault: Vault,
   path: string,
   bytes: ArrayBuffer,
+  opts: { finishAfterStop?: boolean } = {},
 ): Promise<void> {
   // Editor-friendly fast path: when the target file already exists
   // in the vault (TFile present) and the runtime exposes the
@@ -439,7 +448,7 @@ export async function atomicWriteFile(
   // a tab, the hook closes it BEFORE the rename (the rename's "file vanished" would otherwise
   // leave a dead tab) and reopens it fresh + cursor after; no-op for new files / nothing open
   // / no hook. This is what makes a background sync-pull into an open file safe too.
-  await withViewPreserve(path, () => renameStrategyWrite(vault, path, bytes));
+  await withViewPreserve(path, () => renameStrategyWrite(vault, path, bytes, opts.finishAfterStop === true));
 }
 
 // H18: after a failed in-place write, write the new bytes once more and
@@ -474,6 +483,7 @@ async function renameStrategyWrite(
   vault: Vault,
   path: string,
   bytes: ArrayBuffer,
+  finishAfterStop: boolean,
 ): Promise<void> {
   // Pre-suffix staging paths so Obsidian's file explorer still
   // recognizes the staging file by extension (a `.md.ges-tmp`
@@ -482,6 +492,9 @@ async function renameStrategyWrite(
   // and docs/PSEUDO-MERGE-MODE.md §9.2.
   const tmpPath = stagingPathFor(path, "tmp");
   const bakPath = stagingPathFor(path, "bak");
+  // A person's save: the marker proves the new bytes, so the sweep finishes
+  // the save after a stop instead of putting the old file back.
+  const markerPath = finishAfterStop ? modifyMarkerPathFor(path) : null;
 
   // TODO(perf) — time the rename strategy too, so if a large file is STILL slow here (raw
   // adapter.writeBinary / rename) we see it. Expected fast: writes to a tmp, not the open file.
@@ -493,6 +506,14 @@ async function renameStrategyWrite(
   const tRenPromote0 = performance.now();
 
   try {
+    // Step 1b (finishAfterStop only): the marker, carrying the sha the new
+    // bytes must hash to — written after the staged copy, so it never
+    // vouches for bytes not yet written (a power loss can still reorder
+    // the two; the sweep then checks the sha and finds the copy torn).
+    if (markerPath !== null) {
+      await vault.adapter.write(markerPath, await calculateGitBlobSHA(bytes));
+    }
+
     // Step 2: move the live path aside under .ges-bak. Skipped when
     // the file doesn't exist (brand-new file case). safeRename
     // handles the "drop stale .ges-bak from a previous crash"
@@ -511,6 +532,10 @@ async function renameStrategyWrite(
     // before (no rename happened in step 2).
     if (await vault.adapter.exists(bakPath)) {
       await vault.adapter.remove(bakPath);
+    }
+    // Step 6 (finishAfterStop only): the marker goes LAST.
+    if (markerPath !== null) {
+      await vault.adapter.remove(markerPath);
     }
     if (awPerfSink) {
       const now = performance.now();
@@ -543,6 +568,14 @@ async function renameStrategyWrite(
       }
     } catch {
       // Ignore.
+    }
+    // The old file is back: nothing is left for the marker to vouch for.
+    try {
+      if (markerPath !== null && (await vault.adapter.exists(markerPath))) {
+        await vault.adapter.remove(markerPath);
+      }
+    } catch {
+      // Ignore — a marker without a staged copy is dropped by the sweep.
     }
     throw err;
   }
@@ -666,7 +699,22 @@ export class AtomicWriteRecovery {
           restored++;
           continue;
         }
-        // Both files exist. Disambiguate via snapshot SHA.
+        // Both files exist. A person's save (finishAfterStop) left its
+        // marker: when the target hashes to it, the save was in place and
+        // only the cleanup was cut off — keep it (owner, 2026-11-27, chapter
+        // 6). The marker itself is dropped by step 3 below (no staged copy
+        // is left). A torn target falls through to the baseline rule.
+        const markerPath = modifyMarkerPathFor(originalPath);
+        if (await this.vault.adapter.exists(markerPath)) {
+          const want = (await this.vault.adapter.read(markerPath)).trim();
+          const have = await calculateGitBlobSHA(await this.vault.adapter.readBinary(originalPath));
+          if (want !== "" && have === want) {
+            await this.vault.adapter.remove(bakPath);
+            cleaned++;
+            continue;
+          }
+        }
+        // Otherwise disambiguate via the baseline SHA.
         const expectedSha = (await this.baselines.get(originalPath))
           ?.baselineSha;
         if (expectedSha === undefined) {

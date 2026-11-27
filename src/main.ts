@@ -2878,10 +2878,13 @@ export default class GitHubSyncPlugin extends Plugin {
       },
       readCurrent: read,
       save: async (content) => {
+        // The person's save: a stop after the new file is in place is
+        // finished at the next start, never undone (chapter 6, 2026-11-27).
         await atomicWriteFile(
           this.app.vault,
           path,
           new TextEncoder().encode(content).buffer as ArrayBuffer,
+          { finishAfterStop: true },
         );
         // enforce() both re-canonicalises anything the user disturbed
         // inside the managed blocks AND invalidates the matcher's cached

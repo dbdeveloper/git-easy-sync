@@ -9,7 +9,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as crypto from "crypto";
-import { Vault } from "../../mock-obsidian";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
 import FileBaselinesStore from "../../src/sync2/file-baselines";
 import {
   atomicWriteFile,
@@ -625,3 +625,116 @@ describe("AtomicWriteRecovery — modify-in-place markers (forward-recovery)", (
     },
   );
 });
+
+// Chapter 6 (owner, 2026-11-27): a person's save is never undone by the
+// start-up sweep. The sweep keeps a rename-way file only when it matches its
+// baseline — right for what the engine writes from an agreed version, wrong
+// for the root .gitignore the person saves from the plugin's .gitignore editor
+// (a dot path: always the rename way). A process killed between "the new file
+// is in place" and "the backup is removed" made the next start put the OLD
+// file back, without a word. A save made with `finishAfterStop` now carries
+// the in-place way's marker (the sha of the new bytes): the sweep keeps a
+// target that hashes to it, and installs a staged copy that does.
+describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+  "🔑 a person's save is finished, not undone, after a stop ($platform)",
+  ({ platform }) => {
+    const MUTATING = new Set(["write", "writeBinary", "rename", "remove", "mkdir", "rmdir", "append"]);
+    const OLD = "# mine\nold-rule\n";
+    const NEW = "# mine\nold-rule\nnew-rule\n";
+    let f: ReturnType<typeof fixture>;
+    beforeEach(async () => {
+      setMockPlatform(platform);
+      f = fixture();
+      fs.writeFileSync(path.join(f.root, ".gitignore"), OLD);
+      await f.store.setMany([{ path: ".gitignore", baselineSha: await shaOf(OLD), mtime: 0, size: OLD.length }]);
+    });
+    afterEach(() => {
+      setMockPlatform("desktop");
+      f.cleanup();
+    });
+
+    // The k-th mutating call stops the process; a write is TORN first.
+    const killedAt = (k: number) => {
+      let n = 0;
+      let dead = false;
+      let promoted = false;
+      const real = f.vault.adapter as unknown as Record<string, (...x: unknown[]) => unknown>;
+      const adapter = new Proxy({}, {
+        get: (_t, m: string) => async (...a: unknown[]) => {
+          if (MUTATING.has(m)) {
+            if (dead) throw new Error("process gone");
+            n++;
+            if (n === k) {
+              dead = true;
+              if (m === "write" && typeof a[1] === "string") await real.write(a[0], (a[1] as string).slice(0, Math.floor((a[1] as string).length / 2)));
+              if (m === "writeBinary" && a[1] instanceof ArrayBuffer) await real.writeBinary(a[0], (a[1] as ArrayBuffer).slice(0, Math.floor((a[1] as ArrayBuffer).byteLength / 2)));
+              throw new Error(`killed at ${m} #${n}`);
+            }
+            const r = await real[m](...a);
+            if (m === "rename" && a[1] === ".gitignore") promoted = true;
+            return r;
+          }
+          return real[m](...a);
+        },
+      });
+      return { v: { configDir: ".obsidian", adapter }, ops: () => n, promoted: () => promoted };
+    };
+    const save = (v: unknown) =>
+      atomicWriteFile(v as never, ".gitignore", bytesOf(NEW), { finishAfterStop: true });
+    const leftovers = () => fs.readdirSync(f.root).filter((n) => n.includes(".ges-"));
+
+    // Without a baseline (a fresh vault, or right after a Reset) the sweep
+    // would keep the backup unconditionally — the marker check comes first.
+    it.each([
+      { baseline: "synced" as const },
+      { baseline: "none (a fresh vault, or right after a Reset)" as const },
+    ])("the root .gitignore, baseline $baseline, killed at every disk operation → the next start keeps the old file or finishes the save, never undoes it", async ({ baseline }) => {
+      if (baseline !== "synced") await f.store.removeMany([".gitignore"]);
+      expect((await f.store.get(".gitignore")) !== undefined && (await f.store.get(".gitignore")) !== null).toBe(baseline === "synced");
+      const ref = killedAt(-1);
+      await save(ref.v);
+      const total = ref.ops();
+      expect(readText(f.root, ".gitignore")).toBe(NEW);
+      expect(leftovers()).toEqual([]);
+      expect(total).toBeGreaterThan(3);
+      for (let k = 1; k <= total; k++) {
+        fs.writeFileSync(path.join(f.root, ".gitignore"), OLD);
+        for (const n of leftovers()) fs.rmSync(path.join(f.root, n));
+        const run = killedAt(k);
+        await save(run.v).catch(() => {});
+        await new AtomicWriteRecovery(f.vault as unknown as import("obsidian").Vault, f.store).sweep();
+        const now = readText(f.root, ".gitignore");
+        if (run.promoted()) expect(now, `k=${k}: the save was in place before the stop`).toBe(NEW);
+        else expect([OLD, NEW], `k=${k}`).toContain(now);
+        expect(leftovers(), `k=${k}: nothing left behind`).toEqual([]);
+      }
+    });
+
+    it("a power loss kept the marker but tore the new file → the old file comes back", async () => {
+      fs.writeFileSync(path.join(f.root, ".gitignore"), NEW.slice(0, 7));
+      fs.writeFileSync(path.join(f.root, stagingPathFor(".gitignore", "bak")), OLD);
+      fs.writeFileSync(path.join(f.root, modifyMarkerPathFor(".gitignore")), await shaOf(NEW));
+      await new AtomicWriteRecovery(f.vault as unknown as import("obsidian").Vault, f.store).sweep();
+      expect(readText(f.root, ".gitignore")).toBe(OLD);
+      expect(leftovers()).toEqual([]);
+    });
+
+    it("a write that fails while the process lives on rolls back and leaves no marker", async () => {
+      const real = f.vault.adapter as unknown as Record<string, (...x: unknown[]) => unknown>;
+      let failed = false;
+      const adapter = new Proxy({}, {
+        get: (_t, m: string) => async (...a: unknown[]) => {
+          // The promote fails once; the rollback's own rename then works.
+          if (m === "rename" && a[1] === ".gitignore" && !failed) {
+            failed = true;
+            throw new Error("disk full");
+          }
+          return real[m](...a);
+        },
+      });
+      await expect(save({ configDir: ".obsidian", adapter })).rejects.toThrow("disk full");
+      expect(readText(f.root, ".gitignore")).toBe(OLD);
+      expect(leftovers()).toEqual([]);
+    });
+  },
+);
