@@ -102,3 +102,47 @@ export async function untilPreviousCopyStopped(pollMs = 50): Promise<void> {
     await new Promise((r) => setTimeout(r, pollMs));
   }
 }
+
+// ── What was asked while OUR OWN reload was pending (owner, 2026-11-27,
+// option б) ──────────────────────────────────────────────────────────────
+//
+// After a Sync brings a new build of this plugin, the plugin reloads itself
+// a few seconds later. A Commit or Sync started in that window would be torn
+// down mid-run, so it is not started: it is remembered here, in the window,
+// and the NEW copy runs it. However many were asked, it runs as ONE Commit,
+// then ONE drain (owner: "10 commits and 10 syncs = one commit, then one
+// drain"). A Commit of single files is kept only while no full Commit is
+// asked — the full one covers them. `user`: at least one of them came from
+// the person (the new copy then runs it with the usual windows and notices;
+// only automatic runs → quietly). A killed window forgets it, as it should:
+// the next Commit finds the changes anyway.
+
+export interface AfterReload {
+  commit: boolean;
+  drain: boolean;
+  files: string[];
+  user: boolean;
+}
+
+const AFTER_RELOAD = Symbol.for("git-easy-sync.after-reload");
+const queued = globalThis as { [AFTER_RELOAD]?: AfterReload };
+
+export function queueForAfterReload(req: { commit?: boolean; drain?: boolean; file?: string; user: boolean }): void {
+  const q = queued[AFTER_RELOAD] ?? { commit: false, drain: false, files: [], user: false };
+  if (req.commit === true) q.commit = true;
+  if (req.drain === true) q.drain = true;
+  if (req.file !== undefined && !q.files.includes(req.file)) q.files.push(req.file);
+  if (req.user) q.user = true;
+  queued[AFTER_RELOAD] = q;
+}
+
+// Takes it: a second call finds nothing, so it runs once.
+export function takeQueuedForAfterReload(): AfterReload | null {
+  const q = queued[AFTER_RELOAD] ?? null;
+  delete queued[AFTER_RELOAD];
+  return q;
+}
+
+export function dropQueuedForAfterReload(): void {
+  delete queued[AFTER_RELOAD];
+}

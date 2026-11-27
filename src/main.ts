@@ -75,7 +75,15 @@ import { PluginDataDamagedModal } from "./ui/plugin-data-damaged-modal";
 import { probeGitHubConnection, type ProbeHttpGet } from "./settings/connection-probe";
 import FileBaselinesStore, { BASELINES_DIRNAME } from "./sync2/file-baselines";
 import { AtomicWriteRecovery, atomicWriteFile, restoreMissingFromBackup } from "./sync2/atomic-write";
-import { claimCurrentCopy, retireThisCopy, untilPreviousCopyStopped } from "./sync2/live-drains";
+import {
+  claimCurrentCopy,
+  dropQueuedForAfterReload,
+  isRetiredCopy,
+  queueForAfterReload,
+  retireThisCopy,
+  takeQueuedForAfterReload,
+  untilPreviousCopyStopped,
+} from "./sync2/live-drains";
 import ChangeDetector, { MAX_SYNC_FILE_BYTES, type ScanPlan } from "./sync2/change-detector";
 import { CancelSignal } from "./cancel-signal";
 import GitignoreInvariants from "./sync2/gitignore-invariants";
@@ -477,6 +485,14 @@ export default class GitHubSyncPlugin extends Plugin {
   // just updated by a sync). Work that needs the network must not start
   // after this: the reload kills the worker underneath it.
   private selfReloadPending = false;
+  // Our own disable + enable is under way (set right before it): the
+  // onunload it runs carries the queue across (live-drains.ts); any other
+  // onunload drops it.
+  private selfReloadInProgress = false;
+  // The scheduled reload (handlePluginsAffectedReload). Cleared in onunload:
+  // a switched-off copy's timer used to fire anyway — disable + enable of
+  // our own id switched the plugin back ON (owner, 2026-11-27).
+  private reloadTimer: number | null = null;
   logger!: Logger;
   // E1 (TODO §5) — persistent `.runtime/token_expired` marker; in-memory authoritative,
   // file best-effort. Set/cleared per-drain (note()) + on the settings probe;
@@ -825,6 +841,12 @@ export default class GitHubSyncPlugin extends Plugin {
         this.conflictAnalyzer?.invalidate();
         void this.conflictAnalyzer?.refresh();
 
+        // A Commit or Sync asked while the PREVIOUS copy waited for our own
+        // reload (owner, 2026-11-27, option б): run it now — one Commit,
+        // then one drain. No startup delay: a reload is not Obsidian's
+        // launch, so there is no config-write storm to wait out.
+        void this.runQueuedAfterReload();
+
         // Delay BOTH the interval scheduler AND the startup sync past the
         // STARTUP_SYNC_DELAY_MS window — so NO timer (periodic tick or the
         // one-shot startup pulse) can race Obsidian's startup
@@ -887,7 +909,7 @@ export default class GitHubSyncPlugin extends Plugin {
         id: "commit-file",
         name: "Commit active file",
         icon: "file-plus",
-        callback: this.commitFile.bind(this),
+        callback: () => this.commitFile(),
       });
       this.addCommand({
         id: "pull-push",
@@ -1074,6 +1096,14 @@ export default class GitHubSyncPlugin extends Plugin {
     retireThisCopy();
     this.connectionModal?.close();
     this.dataDamagedModal?.close();
+    // What was asked during OUR OWN pending reload crosses to the new copy —
+    // only when this onunload IS that reload; switched off for any other
+    // reason (the person, another tool), nothing is carried.
+    if (!this.selfReloadInProgress) dropQueuedForAfterReload();
+    if (this.reloadTimer !== null) {
+      window.clearTimeout(this.reloadTimer);
+      this.reloadTimer = null;
+    }
     // §II.16 — the sync notice has duration 0. If the plugin goes away
     // mid-sync (disable, or the self-update reload) nothing else will
     // ever hide it, and it would outlive the plugin that made it.
@@ -2208,6 +2238,16 @@ export default class GitHubSyncPlugin extends Plugin {
     opts: { background?: boolean; quietTooLarge?: boolean } = {},
   ): Promise<void> {
     const background = opts.background ?? false;
+    // Before everything: our own reload is pending (owner, 2026-11-27).
+    if (
+      this.queuedForReload({
+        commit: forceCommit || (this.settings.syncStartsWithCommit ?? true),
+        drain: true,
+        user: !background,
+      })
+    ) {
+      return;
+    }
     // FIRST (owner, 2026-11-21): changed connection settings are decided in
     // the window before anything else answers — "not configured" for an
     // emptied field, or Cancel/Keep for a sync still running.
@@ -2349,6 +2389,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // Settings and shown as "Sync failed: …" (owner, 2026-11-14 — it used to
   // be swallowed).
   async backgroundDrain(): Promise<void> {
+    if (this.queuedForReload({ drain: true, user: false })) return;
     if (!(await this.connectionGate("auto"))) return;
     if (!this.isConfigured()) return;
     // §35 — automatic path: a latched token short-circuits silently (a brief
@@ -2592,6 +2633,44 @@ export default class GitHubSyncPlugin extends Plugin {
   // §8.1.6 — see deleteMigratedFromRemote for why this cannot be part of
   // the migration itself (no credentials at startup, and the migration
   // raises the very gate that forbids syncing).
+  // A Commit or Sync asked while OUR OWN reload is pending (owner,
+  // 2026-11-27, option б): not started — the reload would tear it down
+  // mid-run — but remembered in the window (live-drains.ts) for the new
+  // copy. Nothing is shown (owner). True = queued, the caller stops.
+  private queuedForReload(req: { commit?: boolean; drain?: boolean; file?: string; user: boolean }): boolean {
+    if (!this.selfReloadPending) return false;
+    queueForAfterReload(req);
+    this.logger?.info("Asked while the plugin restarts after an update — runs right after", req);
+    return true;
+  }
+
+  // Runs what was queued: in the NEW copy once it is ready (onLayoutReady),
+  // or in this copy when our own reload did not happen (releaseSelfReload).
+  // One Commit, then one drain. A retired copy runs nothing and leaves the
+  // queue to the copy that comes next.
+  private async runQueuedAfterReload(): Promise<void> {
+    if (isRetiredCopy()) return;
+    const q = takeQueuedForAfterReload();
+    if (q === null) return;
+    this.logger?.info("Running what was asked while the plugin restarted", q);
+    if (q.commit && q.drain) {
+      await this.sync(true, { background: !q.user });
+      return;
+    }
+    if (q.commit) await this.commit();
+    else for (const f of q.files) await this.commitFile(f);
+    if (q.drain) await (q.user ? this.uploadOnly() : this.backgroundDrain());
+  }
+
+  // Our own reload is not going to happen (the new build is kept back, or
+  // the reload failed): without this the "pending" flag stayed for good and,
+  // with the queue, every Commit and Sync would have waited for ever.
+  private async releaseSelfReload(): Promise<void> {
+    this.selfReloadPending = false;
+    this.selfReloadInProgress = false;
+    await this.runQueuedAfterReload();
+  }
+
   private async cleanupMigratedGitignoresOnRemote(): Promise<void> {
     const client = this.githubClient;
     if (!client) return;
@@ -4444,6 +4523,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // without triggering drain. Uses Sync2Manager.commitOnly() which
   // runs the change-detection + enqueue path and stops there.
   async commit(): Promise<void> {
+    if (this.queuedForReload({ commit: true, user: true })) return;
     // ⚠️ The .gitignore gate, as before a sync (owner, 2026-09-28): a
     // commit builds its batch FROM the .gitignore rules, so committing
     // while those rules are in dispute — or while the one-time analysis is
@@ -4475,6 +4555,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // backgroundDrain() but as a user-facing command so the toast +
   // log path goes through the same error-handling shape as sync().
   async uploadOnly(): Promise<void> {
+    if (this.queuedForReload({ drain: true, user: true })) return;
     if (!(await this.connectionGate("user"))) return;
     if (!this.isConfigured()) {
       this.logger?.warn("Sync plugin not configured — command ignored");
@@ -4522,14 +4603,22 @@ export default class GitHubSyncPlugin extends Plugin {
   // active tab). Surfaces an explicit Notice when the path is in
   // .gitignore so the user understands why their explicit commit
   // was a no-op.
-  async commitFile(): Promise<void> {
+  // `pathArg`: a file queued while our own reload was pending; otherwise the
+  // active file.
+  async commitFile(pathArg?: string): Promise<void> {
+    // Only while our own reload is pending is the file read before the
+    // connection window (which otherwise goes first — owner, 2026-11-21).
+    if (this.selfReloadPending) {
+      const asked = pathArg ?? this.activeFilePath();
+      if (asked !== null && this.queuedForReload({ file: asked, user: true })) return;
+    }
     if (!(await this.connectionGate("user"))) return;
     if (!this.isConfigured()) {
       this.logger?.warn("Sync plugin not configured — command ignored");
       new Notice("Sync plugin not configured");
       return;
     }
-    const path = this.activeFilePath();
+    const path = pathArg ?? this.activeFilePath();
     if (path === null) {
       new Notice("No active file to commit", 5000);
       return;
@@ -4606,7 +4695,9 @@ export default class GitHubSyncPlugin extends Plugin {
     // Our OWN reload is held back further, past the summary's linger:
     // it tears this instance down, and the summary notice with it.
     const selfNotBefore = Date.now() + SELF_RELOAD_DELAY_MS;
-    setTimeout(() => {
+    if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
+    this.reloadTimer = window.setTimeout(() => {
+      this.reloadTimer = null;
       void this.reloadAffectedPlugins(willReload, selfNotBefore);
     }, 500);
   }
@@ -4676,6 +4767,13 @@ export default class GitHubSyncPlugin extends Plugin {
         const wait = selfNotBefore - Date.now();
         if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       }
+      // A copy switched off meanwhile touches no plugin (chapter 6, two
+      // copies): it would re-enable ours, or reload others for a copy that
+      // no longer exists.
+      if (isRetiredCopy()) {
+        this.logger?.info("Plugin reload skipped: this plugin copy was switched off", { id });
+        return;
+      }
       // §4.1 — the gate, and it has to be HERE: before `disablePlugin`,
       // which is the act that does the damage. Read at reload time, from
       // disk, because the disk holds the version Obsidian will actually
@@ -4685,11 +4783,13 @@ export default class GitHubSyncPlugin extends Plugin {
       const skip = reloadSkipReason(manifestText, Platform.isDesktopApp);
       if (skip !== null) {
         this.logger?.warn("BRAT-style reload skipped", { id, reason: skip });
+        if (id === manifest.id) await this.releaseSelfReload();
         continue;
       }
       // The RUNNING version, read before the reload replaces it.
       const oldVersion = runningPluginVersion(pm, id);
       let outcome: ReloadOutcome;
+      if (id === manifest.id) this.selfReloadInProgress = true;
       try {
         outcome = await reloadPluginById(this.app, id);
       } catch (err) {
@@ -4726,6 +4826,9 @@ export default class GitHubSyncPlugin extends Plugin {
         id,
         reason: outcome.reason,
       });
+      // Still running (the disable failed) → what was asked runs here; a
+      // copy the failed reload switched off runs nothing (retired).
+      if (id === manifest.id) await this.releaseSelfReload();
       new Notice(
         `"${id}" could not be reloaded after an update. Restart ` +
           `Obsidian to finish updating it.`,
