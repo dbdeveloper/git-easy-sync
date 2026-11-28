@@ -6,8 +6,9 @@
 // One store serves ALL THREE merge sides: `ours` (batch content),
 // `base` and `theirs` (downloaded from GitHub). The file name IS the
 // git blob SHA of its content — but the name proves the content only
-// AFTER hash-on-load (§II.9): on mobile, a power-loss without fsync
-// can leave a file with the right size and garbage inside, so every
+// AFTER hash-on-load (§II.9): a power loss can leave a file with the
+// right size and garbage inside (no platform forces a write onto
+// storage — Obsidian calls no fsync, desktop or phone), so every
 // first read of a SHA hashes the actual bytes.
 //
 // ⚠️ TWO BREEDS live here (§12.3) and the difference is why this is
@@ -121,7 +122,7 @@ export default class SyncStore {
     const actual = await calculateGitBlobSHA(bytes);
     if (actual !== sha) {
       // Catches BOTH corruption kinds: a truncated file AND the
-      // no-fsync power-loss shape (right length, garbage inside).
+      // power-loss shape (right length, garbage inside).
       this.logger?.warn(
         "sync_store: SHA mismatch after read — corrupt copy",
         { sha, actual },

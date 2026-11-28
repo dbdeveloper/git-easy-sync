@@ -284,8 +284,7 @@ const TOO_LARGE_NOTICE_MS = 8000;
 const SYNC_SKIPPED_NOTICE_MS = 2000;
 
 // Delay before the startup sync fires after layout-ready. Long enough for
-// (a) an outgoing instance's drain teardown to settle across a disable+enable
-// plugin reload, AND (b) Obsidian's own startup config-write storm to FINISH —
+// Obsidian's own startup config-write storm to FINISH —
 // at launch Obsidian rewrites .obsidian/app.json / appearance.json /
 // core-plugins.json (loading core plugins, applying appearance), and a sync that
 // races it reads transient versions → spurious "modified" detections + the
@@ -293,6 +292,8 @@ const SYNC_SKIPPED_NOTICE_MS = 2000;
 // still active ~1.9 s after onload, so 1500 ms wasn't enough; 5 s clears it with
 // margin while staying imperceptible-enough for a startup sync. Manual [Sync]
 // is unaffected (fires immediately). See the onLayoutReady startup-sync block.
+// (It once also let an outgoing copy's drain stop across a reload; the
+// start-up wait in onload does that now — live-drains.ts, chapter 6.)
 const STARTUP_SYNC_DELAY_MS = 5000;
 
 // Internal Obsidian plugin-manager surface we touch for the
@@ -588,8 +589,8 @@ export default class GitHubSyncPlugin extends Plugin {
   private syncIntervalId: number | null = null;
   private intervalScheduler!: IntervalScheduler;
   // Pending startup-sync timer (set in onLayoutReady, cleared on fire
-  // or in onunload). Delaying the startup sync avoids racing a prior
-  // instance's drain teardown across a plugin reload.
+  // or in onunload). Delaying the startup sync avoids racing Obsidian's
+  // start-up config writes (STARTUP_SYNC_DELAY_MS).
   private startupSyncTimer: number | null = null;
   // TODO 63 — set at the START of a disable, before Obsidian closes our
   // tabs (see the register() call after the History view's registerView).
@@ -848,8 +849,8 @@ export default class GitHubSyncPlugin extends Plugin {
         // Delay BOTH the interval scheduler AND the startup sync past the
         // STARTUP_SYNC_DELAY_MS window — so NO timer (periodic tick or the
         // one-shot startup pulse) can race Obsidian's startup
-        // config-write storm (SYNC2 §7.7) or a prior instance's drain teardown
-        // (disable+enable reload). The scheduler arms a timer only for the
+        // config-write storm (SYNC2 §7.7); a prior copy's drain is waited
+        // for at the top of onload (live-drains.ts). The scheduler arms a timer only for the
         // "On Interval" strategy (manual mode has none — owner, 2026-11-14);
         // the startup pulse only fires when opted in + configured. Tracked so
         // onunload can cancel the whole thing if we unload before it fires.
@@ -1121,7 +1122,9 @@ export default class GitHubSyncPlugin extends Plugin {
     // the disable+enable reload path could leave two drains running —
     // the old instance's and the new one's — racing to push the same
     // deterministic commit, which is what produced the ref-update 422
-    // hang on desktop. cancelDrain is a no-op when nothing is running;
+    // hang on desktop. (Since 2026-11-27 the copy is retired first, so
+    // it starts no new write, and the new copy waits for its drain to
+    // leave — chapter 6, two copies.) cancelDrain is a no-op when nothing is running;
     // the drain loop checks abortRequested between batches/files and
     // bails cleanly. stopSyncInterval() below clears the timer so no
     // fresh tick starts a drain during teardown.
@@ -1492,7 +1495,7 @@ export default class GitHubSyncPlugin extends Plugin {
 
   private async initSync2(): Promise<void> {
     // Keep the diff-editor autosave WITH the plugin's other data
-    // (`<configDir>/plugins/<id>/.diff2-autosave/`) instead of cluttering the
+    // (`<configDir>/plugins/<id>/.runtime/diff2-autosave/`) instead of cluttering the
     // vault root — and inside the plugin's gitignored area so it never syncs.
     // MUST run before recoverAutosaveDirs (and any startSession) below.
     setAutosaveRoot(`${this.app.vault.configDir}/plugins/${manifest.id}`);

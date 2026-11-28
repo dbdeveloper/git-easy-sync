@@ -18,19 +18,18 @@ import { enterAtomicWrite, leaveAtomicWrite, refuseIfRetired } from "./live-drai
 // A crash between 3 and 4 leaves both files; the recovery sweep on the
 // next start compares the file with its baseline to decide which one
 // stays — or, for a person's save (`finishAfterStop`), with the sha its
-// marker carries, so the save is finished rather than undone. See AtomicWriteRecovery below. (Step 4 was once a caller's
-// afterCommit hook — recordSync — between 3 and 5; no caller has passed
-// one since THE SWITCH, and it was removed 2026-11-25.)
+// marker carries, so the save is finished rather than undone. See
+// AtomicWriteRecovery below.
 //
 // Files involved are always within the same vault directory, so the
-// renames are POSIX-atomic on the underlying filesystem. ConflictStore
-// uses the same primitive at `conflict-store.ts:persistRecord`.
+// renames are POSIX-atomic on the underlying filesystem. Conflict copies
+// are written through it too (conflict-siblings.ts, sibling-tx.ts).
 
 export const SYNC_TMP_SUFFIX = ".ges-tmp";
 export const SYNC_BAK_SUFFIX = ".ges-bak";
 
-// Stage 7 modify-in-place marker. Zero-byte file in the same
-// folder as the target. Format:
+// Stage 7 modify-in-place marker. A small file in the same folder as
+// the target. Format:
 //
 //   `.<filename-with-ext>.ges-tmp.`
 //
@@ -49,14 +48,20 @@ export const SYNC_BAK_SUFFIX = ".ges-bak";
 //     and `<file>.ges-tmp`) require NO trailing dot after
 //     `.ges-tmp`.
 //
-// Semantics: the marker's PRESENCE is the signal. Empty bytes
-// intentionally; the actual rollback bytes live in the matching
-// `.ges-bak` sibling (existing convention). Recovery:
-//   - marker present, bak present → restore in-place via
-//     modifyBinary (rollback to pre-modify state).
-//   - marker present, bak missing → defensive cleanup of marker.
-//   - marker missing, bak present → existing
-//     snapshot-SHA-based recovery handles the orphan bak.
+// Content: the git-blob sha the staged new bytes (`<stem>.ges-tmp<ext>`
+// beside it) must hash to (owner, 2026-11-23, chapter 6 H5). Its presence
+// alone would only prove that the staging write RETURNED. Recovery
+// (AtomicWriteRecovery.sweep, branch 3):
+//   - marker + staged copy hashing to the sha → the copy is renamed over
+//     the target (forward-complete);
+//   - marker + a staged copy that does not → the copy is dropped, the
+//     target stays;
+//   - marker alone → it is dropped (the write finished, only the cleanup
+//     was cut off).
+// The self-update staging of our own plugin uses the same shape
+// (plugin-update-bootloader.ts), and so does a person's save on the
+// rename way (`finishAfterStop`), where the marker sits beside a
+// `.ges-bak` and keeps a target that hashes to it (sweep branch 2).
 //
 // Cross-platform note: trailing dot in filenames is supported by
 // POSIX (Linux, macOS, iOS APFS, Android ext4). Windows strips
@@ -355,8 +360,8 @@ async function writeAtomically(
       //      bytes (the FUTURE state). Marker is NOT yet present,
       //      so a crash here looks like a Path A transient ges-tmp
       //      and the existing orphan sweep drops it on next onload.
-      //   2. write(marker, "") — the marker's presence signals to
-      //      recovery: "the ges-tmp next to me is the authoritative
+      //   2. write(marker, sha of newBytes) — tells recovery: "the
+      //      ges-tmp next to me, if it hashes to this sha, is the
       //      target state — forward-complete by renaming it."
       //   3. modifyBinary(target, newBytes) — in-place write that
       //      preserves any open editor's cursor + scroll.
@@ -392,9 +397,10 @@ async function writeAtomically(
       // Step 2: drop the marker, carrying the sha the staged bytes MUST
       // hash to (owner, 2026-11-23, chapter 6 H5) — as the self-update
       // marker always did (vault-file-reader.ts). Its presence alone would
-      // prove only that step 1 RETURNED; on a phone (no fsync) the marker
-      // can be durable while the staged bytes are not, and the sweep then
-      // installed a torn file over a good note. Small files only (≤ the
+      // prove only that step 1 RETURNED; after a power loss (neither
+      // platform forces a write onto storage) the marker can be on disk
+      // while the staged bytes are not, and the sweep then installed a
+      // torn file over a good note. Small files only (≤ the
       // size gate), so the hash is cheap.
       const wantSha = await calculateGitBlobSHA(bytes);
       await vault.adapter.write(markerPath, wantSha);
@@ -601,9 +607,6 @@ async function renameStrategyWrite(
   }
 }
 
-// Structural view of the ConflictStore dependency used by sweep.
-// Sidesteps the conflict-store.ts ↔ atomic-write.ts circular import
-// (conflict-store imports `stagingPathFor` from this file).
 // Crash-recovery sweep for `atomicWriteFile` staging artifacts. Runs
 // on plugin onload BEFORE the engine starts touching the vault —
 // walks the tree for any `.ges-tmp` / `.ges-bak` leftovers and
@@ -618,36 +621,16 @@ async function renameStrategyWrite(
 // this sweep's. Every unmarked `.ges-tmp` is therefore a Path A
 // transient: always safe to drop — the next sync repeats the write.
 //
-// Each suffix has ONE consistent meaning (see
-// docs/PSEUDO-MERGE-MODE.md §9 for the full rationale):
+// Each suffix has ONE meaning (docs/sync2/06-crash-safety.md §6.3):
 //
-//   `.ges-tmp` = NEW bytes staged for a target (existing or new).
-//      Ambiguous between two callsites; dispatch by ownership via
-//      conflictStore.getBySibling(finalPath):
-//        record exists, finalPath exists                    → drop tmp
-//                                                            [Step 3 done,
-//                                                             orphan cleanup]
-//        record exists, finalPath missing, SHA matches      → rename(tmp →
-//                                                             finalPath)
-//                                                            [resume Step 3]
-//        record exists, finalPath missing, SHA mismatches   → drop tmp
-//                                                            [data integrity
-//                                                             > resolution;
-//                                                             record dropped
-//                                                             on next drain
-//                                                             Phase B]
-//        no record (Path A transient new bytes)              → drop tmp
-//
-//   `.ges-bak` = OLD bytes backed up before an overwrite.
-//      Only produced by atomicWriteFile (Path A); ConflictStore never
-//      writes `.ges-bak`. Recovery is snapshot-based, no ownership
-//      dispatch needed:
-//        finalPath missing                                  → rename(bak
-//                                                             → finalPath)
-//                                                            [restore]
-//        finalPath exists, baselineSha === SHA(file)       → delete bak
-//                                                            [cleanup race]
-//        mismatch / no snapshot                             → restore bak
+//   `.ges-tmp` without a marker = NEW bytes of a rename-way write cut off
+//      before its rename → dropped; the next sync repeats the write.
+//   `.ges-tmp` with a marker = branch 3 below.
+//   `.ges-bak` = OLD bytes moved aside by the rename way:
+//        target missing                                → the backup goes back
+//        a person's save's marker, target hashes to it → backup dropped
+//        target matches its baseline                   → backup dropped
+//        otherwise, or no baseline                     → the backup goes back
 //
 // Returns counts so main.ts can log / surface what was recovered.
 export class AtomicWriteRecovery {
@@ -661,10 +644,9 @@ export class AtomicWriteRecovery {
     restored: number;
     // 2.0.2-beta2: paths where NEW BYTES appeared during recovery
     // (forward-apply cases), so the caller can trigger
-    // `app.plugins.reloadPlugin(id)` for affected plugins. Only
-    // includes:
-    //   - Path B Step 3 (ConflictStore sibling promotion)
-    //   - Modify-in-place marker forward-complete
+    // `app.plugins.reloadPlugin(id)` for affected plugins. Only the
+    // marker forward-complete (branch 3) — a staged plugin file
+    // included, our own among them.
     // Excludes ROLLBACK cases (ges-bak restored over original)
     // because those bring the path BACK to its pre-write state —
     // any running plugin already matches that state.
@@ -676,14 +658,11 @@ export class AtomicWriteRecovery {
 
     const { syncTmps, syncBaks, syncModifyMarkers } = await this.findCandidates();
 
-    // 1. .ges-tmp: forward-direction staging. Dispatch by ownership.
-    // Path B (ConflictStore.create) → resume Step 3 by renaming to the
-    // final sibling path if SHA matches the record's theirsBlobSha.
-    // Path A (atomicWriteFile transient — rename strategy) → drop
-    // (next sync repeats).
-    // Path C (atomicWriteFile modify-in-place strategy — Stage 7):
-    // marker is also present, recovery branch 3 below owns the rename.
-    // Skip these here to avoid double-handling.
+    // 1. .ges-tmp: forward-direction staging.
+    // Without a marker (a rename-way write cut off before its rename) →
+    // drop; the next sync repeats the write.
+    // With a marker (in-place write, self-update staging) → branch 3
+    // below owns it; skipped here to avoid double-handling.
     const markedTmpPaths = new Set<string>(
       syncModifyMarkers.map(({ finalPath }) =>
         stagingPathFor(finalPath, "tmp"),
@@ -704,9 +683,8 @@ export class AtomicWriteRecovery {
       }
     }
 
-    // 2. .ges-bak: rollback backups, snapshot-based recovery.
-    // Produced only by atomicWriteFile's rename strategy (Path A);
-    // ConflictStore never writes .ges-bak. The modify-in-place
+    // 2. .ges-bak: rollback backups, decided by the baseline.
+    // Produced only by atomicWriteFile's rename strategy. The modify-in-place
     // strategy (Stage 7) doesn't touch .ges-bak — it uses
     // forward-recovery via the paired .ges-tmp.
     for (const { stagingPath: bakPath, finalPath: originalPath } of syncBaks) {
@@ -738,7 +716,7 @@ export class AtomicWriteRecovery {
         const expectedSha = (await this.baselines.get(originalPath))
           ?.baselineSha;
         if (expectedSha === undefined) {
-          // No snapshot entry → can't verify the install. Conservative:
+          // No baseline → can't verify the install. Conservative:
           // keep the previous version (we own a known-good backup,
           // worth more than an unverified file).
           await this.vault.adapter.remove(originalPath);
@@ -749,14 +727,15 @@ export class AtomicWriteRecovery {
         const bytes = await this.vault.adapter.readBinary(originalPath);
         const actualSha = await calculateGitBlobSHA(bytes);
         if (actualSha === expectedSha) {
-          // Install was committed (snapshot matches) — only the
+          // Install was recorded (the baseline matches) — only the
           // cleanup didn't run. Drop the backup.
           await this.vault.adapter.remove(bakPath);
           cleaned++;
         } else {
-          // File at original path doesn't match the snapshot. Either
-          // the write was partial OR recordSync never fired. Either
-          // way, the backup is the trustable copy; restore.
+          // The file doesn't match its baseline: the write may be torn,
+          // and a whole one is not in the baseline yet either (it is
+          // recorded later, if at all) — the two cannot be told apart.
+          // The backup is the trustable copy; restore.
           await this.vault.adapter.remove(originalPath);
           await this.vault.adapter.rename(bakPath, originalPath);
           restored++;

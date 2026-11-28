@@ -917,8 +917,9 @@ export default class GitignoreInvariants {
   //
   // Recovery ordering is already right and must stay that way:
   // AtomicWriteRecovery.sweep (main.ts) runs before any sync operation,
-  // hence before the first enforce(), so an interrupted write is
-  // forward-completed rather than read as "the user damaged the block".
+  // hence before the first enforce(), so an interrupted write is settled
+  // first (the backup goes back unless the new file matches its baseline;
+  // chapter 6, §6.3) rather than read as "the user damaged the block".
   //
   // ⚠️ NOT the state file in .runtime/ — that one stays a plain write
   // on purpose (§3.1.2): an unreadable state file already reads as

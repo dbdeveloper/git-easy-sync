@@ -209,8 +209,11 @@ export class IdentityUnverifiedError extends SyncError {
 // Sync state on disk (baselines, a drain journal, a queued batch, the
 // progress log) but no
 // repository recorded: both hot metadata slots were lost (owner, 2026-11-23).
-// The plugin cannot get there by itself — only something outside it can
-// (a hand deletion, a partial backup restore, another sync tool). Nothing in
+// In normal operation and after a kill the plugin does not get there by
+// itself; a power loss can (a Reset cut off, or the first sync's record of
+// the repository lost while later state survives — chapter 1, §1.5.1; chapter
+// 6, §6.8), and so can something outside it (a hand deletion, a partial
+// backup restore, another sync tool). Nothing in
 // .runtime/ can be trusted then, the settings neither: refused, nothing
 // changed; the way out is a Reset in Settings. The message is the owner's
 // and is what the person reads.

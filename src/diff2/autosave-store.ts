@@ -3,13 +3,13 @@
 // (Stage 2.1, §5.0 — done.json lives in this dir, TOCTOU reads meta, recovery
 // scans it) AND persistent autosave (Stage 3, §2.6–§4) both build on.
 //
-// Location: `<configDir>/plugins/<pluginId>/.diff2-autosave/` in production
+// Location: `<configDir>/plugins/<pluginId>/.runtime/diff2-autosave/` in production
 // (set at onload via setAutosaveRoot, so the autosave lives WITH the plugin's
 // other data — the Deleted bin, token_expired — not cluttering the vault root, and
 // inside the plugin's gitignored area so it never syncs). The default below is
 // a vault-root path used by the unit tests (and as back-compat).
 //
-// What lives here, per `<root>/.diff2-autosave/<conflictId>/`:
+// What lives here, per `<root>/.runtime/diff2-autosave/<conflictId>/`:
 //   meta.json        — written LAST at session start (§2.5.a commit point)
 //   base.snapshot    — byte-exact copy of basePath at session start
 //   sibling.snapshot — byte-exact copy of siblingPath
@@ -46,7 +46,7 @@ export let AUTOSAVE_ROOT = ".runtime/diff2-autosave";
 // a top-level runtime file in the plugin dir made BRAT reload-loop (see main.ts).
 export const AUTOSAVE_DIRNAME = ".runtime/diff2-autosave";
 
-// Point the autosave root at `<parentDir>/.diff2-autosave`. Called ONCE at
+// Point the autosave root at `<parentDir>/.runtime/diff2-autosave`. Called ONCE at
 // plugin onload (before recoverAutosaveDirs). Idempotent.
 export function setAutosaveRoot(parentDir: string): void {
   AUTOSAVE_ROOT = normalizePath(`${parentDir}/${AUTOSAVE_DIRNAME}`);

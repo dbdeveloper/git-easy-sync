@@ -33,7 +33,8 @@ import { PluginDataDamagedError } from "../../../../../src/errors";
 // tree — every file the new branch lacks read as "deleted on GitHub" and
 // left the vault (probed 2026-11-22 with the guard disabled).
 //
-// The plugin cannot get there by itself; nothing in .runtime/ can be
+// In normal operation and after a kill the plugin does not get there by
+// itself (a power loss or something outside it can); nothing in .runtime/ can be
 // trusted then, the settings neither. Every Commit and Sync is refused
 // before anything is touched ("Plugin data damaged"), whatever the fields
 // say; the way out is a Reset in Settings — here the one that keeps them.

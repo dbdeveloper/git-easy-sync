@@ -2,9 +2,10 @@
 //
 // Why this exists: the replace branch of STEP3 is the ONLY place that
 // DESTROYS evidence (deletes the previous sibling file) before the
-// durable conflict record knows about it. On a platform with no fsync
-// (verified against @capacitor/filesystem's real code — a plugin
-// cannot reach below that API), reliability is DETECTION on the next
+// durable conflict record knows about it. With no way to force a write
+// onto storage (verified against @capacitor/filesystem's real code, and
+// Obsidian 1.14.5's desktop adapter calls no fsync either — a plugin
+// cannot reach below these APIs), reliability is DETECTION on the next
 // read + deterministic redo, never prevention. The append and
 // first-sibling branches deliberately have NO transaction — they
 // destroy nothing and self-heal by redo (deterministic file names).
@@ -164,7 +165,7 @@ export default class SiblingTx {
         newSibling: fileInfoFromJson(raw.newSibling),
       };
     } catch {
-      return null; // torn mark — atomicWrite makes this near-impossible
+      return null; // torn mark — atomicWriteFile leaves one only after a power loss
     }
   }
 

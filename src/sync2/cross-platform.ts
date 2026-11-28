@@ -161,11 +161,11 @@ export function encodePathForGithub(path: string): string {
 // (all already follow the pattern; this just gives them a single
 // canonical implementation to share):
 //
-//   - atomic-write.ts — promotes `.ges-tmp` staging file to its
-//     final name during Pull-Replace (SYNC2 §2.3, Step 3).
-//   - conflict-store.ts — persistRecord renames `meta.json.tmp` to
-//     `meta.json` after every store mutation.
-//   - pending-deletions-store.ts — same persistRecord pattern.
+//   - atomic-write.ts — moves the live file aside to `.ges-bak` and
+//     puts it back on a failed promote;
+//   - gitignore-migration.ts — moves sources aside and promotes the
+//     staged proposal;
+//   - diff2/exit-commit.ts — promotes the editor's staged result.
 //
 // Idempotent: calling safeRename(adapter, src, src) is undefined
 // behaviour (you've asked the adapter to rename a file to itself);

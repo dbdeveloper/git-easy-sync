@@ -1312,7 +1312,8 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
   // Owner, 2026-11-23 (chapter 6): nothing recorded but the vault holds sync
   // state (baselines, a journal, a queued batch) — both hot slots were lost.
-  // The plugin cannot get there by itself; nothing in .runtime/ can be
+  // In normal operation and after a kill the plugin does not get there by
+  // itself (a power loss or something outside it can); nothing in .runtime/ can be
   // trusted then, the settings neither: refused before GitHub is asked,
   // whatever the fields say, and the way out is a Reset. Taking the fields
   // ran the old repository's state against whatever they named (probed

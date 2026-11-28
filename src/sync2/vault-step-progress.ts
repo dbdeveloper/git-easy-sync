@@ -149,7 +149,8 @@ export async function replayProgress(
     applied++;
   }
   // ⚠️ NEVER A LINE THE DISK HAS UNDONE (owner, 2026-11-23, chapter 6 H4).
-  // Without fsync (Obsidian Mobile) a power loss can keep this line while
+  // No platform forces a write onto storage (Obsidian calls no fsync,
+  // desktop or phone), so a power loss can keep this line while
   // losing the write it describes: the onload sweep then puts the OLD file
   // back from its .ges-bak, and a blind replay called it NEW — the next
   // Commit sent the old content over GitHub's newer one (seeded on a test

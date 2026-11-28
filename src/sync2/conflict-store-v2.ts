@@ -29,7 +29,8 @@
 // from the FS scan (process_conflicts), but conflictBase does not,
 // so this is a real degradation the log must witness, not hide.
 // atomicWriteFile's temp+rename makes the window rare (no torn JSON),
-// not impossible (§II.11 — no fsync exists on this platform).
+// not impossible after a power loss (§II.11 — no platform forces a
+// write onto storage; Obsidian calls no fsync, desktop or phone).
 
 import { normalizePath, type Vault } from "obsidian";
 import { atomicWriteFile } from "./atomic-write";

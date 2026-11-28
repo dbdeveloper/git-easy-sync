@@ -2414,7 +2414,11 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     //   both                     → RECONCILE is correct.
     // Saving the store first makes the only reachable in-between state
     // the benign one. The invariant every consumer can now rely on:
-    // a flag readable from the journal implies a durable record.
+    // a flag readable from the journal implies a durable record — for a
+    // stop or a kill; after a power loss the two writes may land in
+    // either order (no platform forces a write onto storage), the
+    // accepted "lost ledger next to a surviving journal" limit of
+    // chapter 6, §6.9.
     //
     // This is the ONLY paired site, deliberately: the branch-name mint
     // (ensureConflictBranch) persists the journal AS IT IS ON DISK plus the
@@ -3491,9 +3495,10 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
 // §12.5 rearangeSyncStore — both drain boundaries call this. A sweep
 // failure never aborts a drain (it is hygiene, not correctness): warn
 // and continue.
-// Exported ONLY for the sweep-race tests (tests/sync2/sweep-reuse-races):
-// the order of the sources below is a correctness property, and it can
-// only be pinned against the real list.
+// Exported for the manager's own sweep (sync2-manager.ts) and for the
+// sweep-race tests (tests/sync2/sweep-reuse-races): the order of the
+// sources below is a correctness property, and it can only be pinned
+// against the real list.
 export async function sweepSyncStore(deps: DrainDeps): Promise<void> {
   if (!deps.queueReferencedShas) return;
   try {
