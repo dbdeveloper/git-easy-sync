@@ -800,11 +800,16 @@ written and no repository is recorded. Fixed (owner, 2026-11-27): a Reset throws
 staged build away — "if we restore everything, we do it totally". Both Resets remove
 it after writing their marker (§6.7), and the start that finishes a Reset cut off
 removes it before the bootloader runs (§6.4, step 1), so no part of it is installed;
-our pending reload skips itself. The removal tries every file even after a failure, so
-a pair stays whole only if the disk refuses to remove both of its halves. The plugin
-stays on the old build; the next Sync with a repository that holds a newer one updates
-it by the version rule (chapter 4) — the newer build is staged, the older one never
-reaches the repository (tested: `drain.test.ts`, "SELF after a Reset").
+our pending reload skips itself — only the reload a drain asked for, after staging: a
+build the start-up sweep installed itself leaves nothing staged and is still reloaded.
+The removal tries every file even after a failure, so a pair stays whole only if the
+disk refuses to remove both of its halves; that start then installs that pair — and,
+if other files' pairs are gone, only part of the build (open: a guard would keep the
+bootloader from running while a Reset's marker stands). The plugin stays on the old
+build; the next Sync with a repository that holds another one decides by the version
+rule (chapter 4): a newer version in the repository is staged and the older build never
+reaches the repository; with the same version the clock decides, as for any plugin
+(tested: `drain.test.ts`, "SELF after a Reset").
 
 **The conflict editor's write on [Continue], over 256 KiB — accepted, left as it is.** After an
 interrupted session, [Continue] writes the restored side back the rename way when the
@@ -950,7 +955,7 @@ more Reset.
 - **Two copies of the plugin** (§6.7). `tests/sync2/plugin-copies.test.ts` builds two
   copies from two module graphs over one shared global object (as Obsidian evaluates
   `main.js` afresh per copy): the lock, the write that finishes whole, the start-up
-  wait and its console line. `tests/sync2/plugin-copies-engine-lock.test.ts` calls 26
+  wait and its console line. `tests/sync2/plugin-copies-engine-lock.test.ts` calls 27
   of the engine's write operations from a retired copy (refused, disk unchanged) and
   pins that every write function it lists starts with the check.
   `tests/main-reload-queue.test.ts` runs `main.ts`'s real entry points: each of the
@@ -969,7 +974,8 @@ more Reset.
   and a removal that fails midway are pinned. `tests/main-interrupted-reset.test.ts`
   runs `main.ts`'s real start over a Reset cut off with the whole build staged and with
   half of it. `tests/main-reload-queue.test.ts` pins that our planned reload skips
-  itself when nothing is staged any more.
+  itself when nothing is staged any more, and that the reload after the start-up sweep
+  installed the build itself still happens.
 - **Not tested.** Rows marked "none (inferred)" in §6.5 and §6.6; the power-loss
   limits of §6.9 beyond the progress-log variant; the start with editors open (§6.4),
   which needs a device; a stop between the two steps of the phone's own-update

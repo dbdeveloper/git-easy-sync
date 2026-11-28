@@ -834,7 +834,8 @@ keeps a copy when History deletes a file; these items wait for the UI.
       start, no `main.ges-tmp.js` / `.main.js.ges-tmp.` left in the plugin folder, `main.js` still
       the old build; the log has `Plugin reload skipped: no new build of this plugin is waiting any
       more`. After setting the plugin up again, a Sync brings the new build and the plugin updates
-      itself as usual. ⚠️ Needs a real new build on A and this build (2026-11-28 or later) on B.
+      itself as usual (a rebuild with the SAME version is decided by the clock: the build committed
+      later wins). ⚠️ Needs a real new build on A and this build (2026-11-28 or later) on B.
 - [x] 🌐 **Other plugins: one toast each, with the version.** An ENABLED plugin updated by a
       sync is reloaded and gets its own 3 s toast, `Plugin "cmdr" updated to 0.5.5` (no
       "to …" for a rebuild of the same version). No aggregated "N plugins updated" toast.

@@ -1861,7 +1861,9 @@ export default class GitHubSyncPlugin extends Plugin {
           if (id !== null) pluginIds.add(id);
         }
         if (pluginIds.size > 0) {
-          this.handlePluginsAffectedReload(Array.from(pluginIds));
+          // The sweep put the new bytes in place itself: for our own id
+          // nothing is staged any more, and the reload must still happen.
+          this.handlePluginsAffectedReload(Array.from(pluginIds), "installed");
         }
       }
     } catch (err) {
@@ -4666,7 +4668,10 @@ export default class GitHubSyncPlugin extends Plugin {
   // Mobile, where reloadPlugin does NOT exist — the field-reported
   // 2026-05-31 bug). Scheduled on a 500ms timeout so the drain stack
   // frame unwinds before a self-reload tears this instance down.
-  private handlePluginsAffectedReload(ids: string[]): void {
+  // `ownBuild`: how a new build of THIS plugin stands — "staged" by the
+  // drain (the bootloader of the reload's start installs it; the only way a
+  // drain brings it), or "installed" already by the start-up sweep.
+  private handlePluginsAffectedReload(ids: string[], ownBuild: "staged" | "installed" = "staged"): void {
     const plugins = pluginManagerOf(this.app);
     if (!canReloadPlugins(plugins)) {
       this.logger?.warn(
@@ -4713,7 +4718,7 @@ export default class GitHubSyncPlugin extends Plugin {
     if (this.reloadTimer !== null) window.clearTimeout(this.reloadTimer);
     this.reloadTimer = window.setTimeout(() => {
       this.reloadTimer = null;
-      void this.reloadAffectedPlugins(willReload, selfNotBefore);
+      void this.reloadAffectedPlugins(willReload, selfNotBefore, ownBuild);
     }, 500);
   }
 
@@ -4765,6 +4770,7 @@ export default class GitHubSyncPlugin extends Plugin {
   private async reloadAffectedPlugins(
     ids: string[],
     selfNotBefore = 0,
+    ownBuild: "staged" | "installed" = "staged",
   ): Promise<void> {
     const ordered = [
       ...ids.filter((id) => id !== manifest.id),
@@ -4805,8 +4811,10 @@ export default class GitHubSyncPlugin extends Plugin {
       // A Reset since the Sync threw our staged build away (owner,
       // 2026-11-27, chapter 6): nothing new to load. Reloading would only
       // close Settings under the person's hands — skip, and release what was
-      // asked meanwhile.
-      if (id === manifest.id && !(await this.ownBuildStaged())) {
+      // asked meanwhile. Only for a build the drain STAGED: one the start-up
+      // sweep installed itself leaves nothing staged and still needs the
+      // reload (the running code is older than main.js on disk).
+      if (id === manifest.id && ownBuild === "staged" && !(await this.ownBuildStaged())) {
         this.logger?.info("Plugin reload skipped: no new build of this plugin is waiting any more", { id });
         await this.releaseSelfReload();
         continue;

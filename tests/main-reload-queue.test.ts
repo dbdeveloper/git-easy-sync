@@ -20,6 +20,8 @@
 // Sync are stubbed to "go"; the manager records what is started.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fs from "fs";
+import * as path from "path";
 import GitHubSyncPlugin from "../src/main";
 import { clearRecordedNotices, recordedNotices } from "../mock-obsidian";
 import { claimCurrentCopy, retireThisCopy } from "../src/sync2/live-drains";
@@ -463,6 +465,37 @@ describe("🔑 our planned reload skips itself when a Reset removed the staged b
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // The other way our own reload is asked for: the start-up sweep finished an
+  // install the bootloader could not (it renamed the staged main.js into
+  // place itself), so nothing is staged any more — and the running code is
+  // OLDER than main.js on disk. That reload must happen (advisor, 2026-11-28:
+  // the skip keyed on the disk alone cancelled it).
+  it("🔑 the start-up sweep installed our build itself → nothing staged, and the reload still happens", async () => {
+    vi.useFakeTimers();
+    try {
+      claimCurrentCopy();
+      const calls: string[] = [];
+      const { p } = withDisk(false, calls);
+      (p as unknown as { handlePluginsAffectedReload(ids: string[], ownBuild: string): void }).handlePluginsAffectedReload(
+        [manifest.id],
+        "installed",
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(calls).toEqual([`disable ${manifest.id}`, `enable ${manifest.id}`]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("🔑 pin: the start-up sweep's reload says the build is already installed; the drain's does not", () => {
+    const src = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
+    const sweep = src.indexOf("const result = await recovery.sweep();");
+    const sweepCall = src.indexOf("this.handlePluginsAffectedReload(", sweep);
+    expect(sweep).toBeGreaterThan(0);
+    expect(src.slice(sweepCall, src.indexOf(";", sweepCall))).toMatch(/,\s*"installed"\s*\)$/);
+    expect(src).toMatch(/onPluginsAffected: \(ids: string\[\]\) => \{\s*this\.handlePluginsAffectedReload\(ids\);/);
   });
 
   it("another plugin's reload is not affected", async () => {
