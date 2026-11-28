@@ -804,8 +804,13 @@ our pending reload skips itself — only the reload a drain asked for, after sta
 build the start-up sweep installed itself leaves nothing staged and is still reloaded.
 The removal tries every file even after a failure, so a pair stays whole only if the
 disk refuses to remove both of its halves; that start then installs that pair — and,
-if other files' pairs are gone, only part of the build (open: a guard would keep the
-bootloader from running while a Reset's marker stands). The plugin stays on the old
+if other files' pairs are gone, only part of the build. Accepted without a guard
+(owner, 2026-11-28): whatever makes a removal fail — a read-only disk, no write right
+in the plugin's folder, a disk error, a file another program holds open on Windows —
+stops the bootloader's rename of the same file in the same folder too, so the build
+stays staged and harms nothing. Only a refusal that holds both halves of one pair at
+once and is gone a few milliseconds later, at the rename, would install it (reasoned
+from how the file systems work, not tested). The plugin stays on the old
 build; the next Sync with a repository that holds another one decides by the version
 rule (chapter 4): a newer version in the repository is staged and the older build never
 reaches the repository; with the same version the clock decides, as for any plugin
