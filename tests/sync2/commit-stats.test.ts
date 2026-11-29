@@ -156,11 +156,11 @@ describe("CommitStats", () => {
     expect(t.snapshot().read.largest).toEqual({ bytes: 1, ms: 1 });
   });
 
-  it("forecast(): null without records, the line's value with them", () => {
+  it("line(): null without records; with them, forecastMs on it gives the line's value", () => {
     const s = make();
-    expect(s.forecast("write", 10, 10 * MB)).toBeNull();
+    expect(s.line("write")).toBeNull();
     s.record("write", MB, 10);
-    expect(s.forecast("write", 10, 10 * MB)).toBeCloseTo(100, 6);
+    expect(forecastMs(s.line("write")!, 10, 10 * MB)).toBeCloseTo(100, 6);
   });
 });
 

@@ -240,11 +240,6 @@ export default class CommitStats {
     return costLine(this.data[action]);
   }
 
-  forecast(action: TimedAction, files: number, bytes: number): number | null {
-    const l = this.line(action);
-    return l === null ? null : forecastMs(l, files, bytes);
-  }
-
   // The forecast for stages 2 + 3 (see forecastCheckMs).
   forecastCheck(files: number, bytes: number): number | null {
     return forecastCheckMs(
