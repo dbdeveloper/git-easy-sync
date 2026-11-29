@@ -500,6 +500,11 @@ export default class BatchWriter {
   // ── plumbing ────────────────────────────────────────────────────
 
   private async tailBatchDir(): Promise<string | null> {
+    const id = await this.tailBatchId();
+    return id === null ? null : `${this.queueRoot}/${id}`;
+  }
+
+  private async tailBatchId(): Promise<string | null> {
     if (!(await this.vault.adapter.exists(this.queueRoot))) return null;
     const listing = await this.vault.adapter.list(this.queueRoot);
     const ids = listing.folders
@@ -509,14 +514,22 @@ export default class BatchWriter {
       })
       .filter((name) => /^\d{17}$/.test(name))
       .sort();
-    if (ids.length === 0) return null;
-    return `${this.queueRoot}/${ids[ids.length - 1]}`;
+    return ids.length === 0 ? null : ids[ids.length - 1];
   }
 
   private async allocateUniqueId(): Promise<string> {
+    let id = newBatchId(this.now());
+    // The id IS the queue's order: the drain sends oldest first, and the
+    // Commit's "newest entry" and the fold's tail are the last id. A clock
+    // moved back while batches wait must not put the new batch before
+    // them (owner, 2026-11-29, chapter 3) — so never below the last id.
+    // createdAt (the commit's date) stays the device's clock.
+    const tail = await this.tailBatchId();
+    if (tail !== null && id <= tail) {
+      id = newBatchId(new Date(parseTimestampId(tail) + 1));
+    }
     // Same collision rule as the old queue: bump the millisecond
     // until the dir doesn't exist (mock clocks can repeat).
-    let id = newBatchId(this.now());
     while (await this.vault.adapter.exists(`${this.queueRoot}/${id}`)) {
       id = newBatchId(new Date(parseTimestampId(id) + 1));
     }

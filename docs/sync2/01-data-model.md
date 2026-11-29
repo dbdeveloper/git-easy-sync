@@ -834,7 +834,8 @@ Code: `src/sync2/batch-metafile.ts`, `batch-writer.ts`, `get-batch.ts`,
 ```ts
 interface BatchMetafile {        // push-queue/<id>/meta.json
   v: 1;
-  id: string;
+  id: string;                    // = the folder name: the Commit's time (UTC, 17 digits),
+                                 //   never below the queue's last id — the queue's order
   createdAt: number;             // the moment of the Commit
   entries: BatchEntry[];         // at most 100 (MAX_BATCH_ENTRIES)
 }

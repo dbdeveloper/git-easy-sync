@@ -16,7 +16,7 @@ import {
   parseBatchMetafile,
 } from "../../src/sync2/batch-metafile";
 import { calculateGitBlobSHA } from "../../src/utils";
-import { collectQueueReferencedShas } from "../../src/sync2/queue-sha-index";
+import { buildQueueShaIndex, collectQueueReferencedShas } from "../../src/sync2/queue-sha-index";
 import { FileChange } from "../../src/sync2/types";
 
 // Phase 2 group B — the COMMIT side of the new batch format
@@ -634,6 +634,49 @@ describe("BatchWriter (Phase 2 group B)", () => {
       null,
     );
     expect(fs.existsSync(queueAbs())).toBe(false);
+  });
+
+  // Owner, 2026-11-29 (chapter 3): a batch id IS the queue's order — the
+  // drain sends batches oldest first, and the Commit's "newest entry" and
+  // the fold's tail are the last id. Ids came from the wall clock alone, so
+  // a clock moved back while batches waited gave the new batch a SMALLER id:
+  // sent before the older one, which then put the older version back on
+  // GitHub. A new id is never below the queue's last one.
+  describe("the queue's order when the device clock moves back", () => {
+    const HOUR = 3_600_000;
+
+    it("🔑 a batch written after the clock moved back still sorts last; its createdAt stays the device's clock", async () => {
+      const w = makeWriter();
+      putVaultFile("a.md", "v1\n");
+      const first = await w.writeBatch([modified("a.md")]);
+      clock -= HOUR;
+      putVaultFile("a.md", "v2\n");
+      const second = await w.writeBatch([modified("a.md")]);
+      expect(fs.readdirSync(queueAbs()).sort()).toEqual([first, second]);
+      expect(readMeta(second!).createdAt).toBeLessThan(readMeta(first!).createdAt);
+    });
+
+    it("🔑 the Commit's 'newest entry' for a path is the one written last", async () => {
+      const w = makeWriter();
+      putVaultFile("a.md", "v1\n");
+      await w.writeBatch([modified("a.md")]);
+      clock -= HOUR;
+      putVaultFile("a.md", "v2\n");
+      await w.writeBatch([modified("a.md")]);
+      const index = await buildQueueShaIndex(vault as never, PLUGIN_ID);
+      expect(await index.peekLatestPathSha("a.md")).toBe(await calculateGitBlobSHA(enc("v2\n")));
+    });
+
+    it("🔑 'Consolidate commits': the fold goes into the batch written last", async () => {
+      const w = makeWriter();
+      putVaultFile("a.md", "a\n");
+      await w.writeBatch([modified("a.md")]);
+      clock -= HOUR;
+      putVaultFile("b.md", "b\n");
+      const second = await w.writeBatch([modified("b.md")]);
+      putVaultFile("c.md", "c\n");
+      expect(await w.consolidateIntoTail([modified("c.md")])).toBe(second);
+    });
   });
 
   it("R3b: tail claimed by the drain (.attempted) → back off, release own marker, tail untouched", async () => {
