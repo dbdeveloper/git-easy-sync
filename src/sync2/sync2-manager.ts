@@ -58,7 +58,6 @@ import SiblingTx from "./sibling-tx";
 import HotMetadataStore from "./hot-metadata";
 import FileBaselinesStore from "./file-baselines";
 import { freeNameFor, needsSanitization, sanitizeFilename } from "./cross-platform";
-import { newBatchId } from "./timestamp-id";
 import { GITKEEP_TRUNCATED, isGitkeep } from "./text-normalize";
 import FolderJournal from "./folder-journal";
 import { scanFolders } from "./folder-scan";
