@@ -2,7 +2,7 @@
 // Vladyslav Kozlovskyy <dbdevelop@gmail.com>, 2026.
 // AGPL-3.0 — see LICENSE.
 
-import { TFile, Vault } from "obsidian";
+import { Vault } from "obsidian";
 import { isHeldPath } from "./held-plugins";
 import GI, { isWhitelistedGitignoreDir } from "../gi";
 import {
@@ -1189,7 +1189,3 @@ export default class ChangeDetector {
     return { content, mtime: stat.mtime };
   };
 }
-
-// Re-export so Sync2Manager can type its TFile-shaped helpers without
-// pulling obsidian directly when it just needs a generic shape.
-export type { TFile };
