@@ -313,8 +313,10 @@ The one exception is a batch that leaves the queue while the drain waits on it (
 ended with nothing in it, because every file in it was edited again between the
 Commit's two reads of it (below), and the repair after a failed Commit, which discards a
 batch whose metafile never finished (§6.5). The drain then takes the next batch. It
-never writes its own marker into a folder that is gone: Obsidian refuses that write,
-on the computer and on the phone alike, so before this the Sync failed there. A batch
+never writes its own marker into a folder that is gone: on the computer Obsidian
+refuses that write (read from its code, 1.14.5), and on the phone it almost certainly
+does too — its write asks for no missing folder to be made (inferred, not tried on a
+device) — so before this the Sync failed there. A batch
 leaves the queue in one step — renamed into `push-queue-staging/` with its marker
 still up, and removed there — and is never taken apart file by file in place, where a
 waiting drain could see the marker gone while the folder still stands and claim what
@@ -326,7 +328,10 @@ destroy every Commit already folded into the batch. The other rewrite is crash-s
 too (2026-11-27): when a file changes between the Commit's hashing and its storing of
 contents, its entry is dropped and the metafile rewritten — new batch or fold alike.
 The next Commit records that file. When the dropped entries were all the batch held,
-the batch leaves the queue at once, as above, and the Commit counts none of them.
+the batch leaves the queue at once, as above, and the Commit counts none of them. In a
+fold the dropped entry may have replaced a file an earlier Commit counted: that file
+then leaves the queue too, the Commit says "Nothing to commit", and the next Commit
+records the file as it then is.
 
 ### Plain writes
 
@@ -969,7 +974,8 @@ more Reset.
   build back. `tests/integration-fixture-order.test.ts` checks that the integration
   fixture starts the plugin in the same order as `main.ts`.
 - **Every write point.** The Commit's batch write and fold are stopped at each write
-  in turn (`batch-writer.test.ts`); the drain's batch with a clean edit and the first
+  in turn, also when the batch ends empty and leaves the queue (`batch-writer.test.ts`);
+  the drain's batch with a clean edit and the first
   conflict at each request to GitHub (`drain-conflicts.test.ts`, the H1 cells).
 - **A batch that leaves the queue while a drain waits** (§6.3). `get-batch.test.ts`
   takes the batch away at each point where the drain resumes — after its first wait,

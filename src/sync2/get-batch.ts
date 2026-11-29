@@ -156,9 +156,10 @@ export default class BatchClaimer {
     }
 
     // Our claim BEFORE the decisive check (Peterson). Never into a folder
-    // that is gone: Obsidian's write throws there, on the computer and on
-    // the phone (its write makes no missing folder) — taken out in the gap
-    // since the look above → the next batch.
+    // that is gone: Obsidian's write throws there on the computer (fs
+    // writeFile, read from its 1.14.5 code) and — inferred, not tried on a
+    // device — on the phone (Capacitor writeFile without `recursive`).
+    // Taken out in the gap since the look above → the next batch.
     try {
       await this.vault.adapter.write(`${dir}/${ATTEMPTED_MARKER}`, "");
     } catch (err) {

@@ -1184,6 +1184,46 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(await manager.queueDepth()).toBe(0);
     });
 
+    // 'Consolidate commits' on: the fold replaces the batch's only file and
+    // drops it, so the batch an EARLIER Commit made leaves the queue — the
+    // badge is told 0 at once (it reads what the Commit reports), and the
+    // file is recorded by the next Commit.
+    it("'Consolidate commits' on: a fold that empties the last batch → the badge is told 0", async () => {
+      deps.accumulateOfflineSyncs = () => true;
+      const depths: number[] = [];
+      deps.onQueueDepthChanged = (d) => depths.push(d);
+      deps.batchWriter = realWriterFor();
+      manager = new Sync2Manager(deps);
+      fs.writeFileSync(path.join(dir, "hot.md"), "v1\n");
+      findChangesResult = [modified("hot.md")];
+      await manager.commitOnly();
+      expect(depths).toEqual([1]);
+
+      fs.writeFileSync(path.join(dir, "hot.md"), "v2\n");
+      let reads = 0;
+      const real = vault.adapter as unknown as { readBinary: (p: string) => Promise<ArrayBuffer> };
+      deps.batchWriter = new BatchWriter({
+        workerClient: new WorkerClient(),
+        vault: {
+          configDir: vault.configDir,
+          adapter: {
+            ...real,
+            readBinary: async (p: string) =>
+              p === "hot.md" && ++reads === 2 ? (new TextEncoder().encode("edited again\n").buffer as ArrayBuffer) : real.readBinary(p),
+          },
+        } as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore: deps.syncStore,
+        autoCanonicalize: () => false,
+        logger: { info: () => {}, warn: () => {} },
+      });
+      manager = new Sync2Manager(deps);
+      await manager.commitOnly();
+      expect(notices.committed).toEqual([1]);
+      expect(notices.noChanges).toBe(1);
+      expect(depths).toEqual([1, 0]);
+    });
+
     it("'Consolidate commits' on: the fold counts only its own files that made it in", async () => {
       deps.accumulateOfflineSyncs = () => true;
       deps.batchWriter = realWriterFor();

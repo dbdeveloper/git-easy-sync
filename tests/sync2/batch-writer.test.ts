@@ -1046,11 +1046,17 @@ describe("🔑 a batch write stopped at ANY disk operation is repaired to a clai
     return { root, vault, store };
   };
   // A stable adapter whose k-th MUTATING call fails; "dead" fails all after.
-  const faulty = (vault: Vault, k: number, mode: "once" | "dead") => {
+  // `hot`: that file reads differently the second time — edited again
+  // between the writer's two reads.
+  const faulty = (vault: Vault, k: number, mode: "once" | "dead", hot?: string) => {
     let n = 0;
     let dead = false;
+    let hotReads = 0;
     const adapter = new Proxy({}, {
       get: (_t, m: string) => (...a: unknown[]) => {
+        if (m === "readBinary" && a[0] === hot && ++hotReads === 2) {
+          return Promise.resolve(new TextEncoder().encode("edited again\n").buffer as ArrayBuffer);
+        }
         if (MUTATING.has(m)) {
           n++;
           if (dead || n === k) {
@@ -1137,6 +1143,58 @@ describe("🔑 a batch write stopped at ANY disk operation is repaired to a clai
         const w = faulty(f.vault, k, mode);
         await writerOn(w.v, f.store).consolidateIntoTail([added("big.bin", files["big.bin"].length)]).catch(() => {});
         await check(f.root, f.vault, f.store, `consolidate k=${k}`, files);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+
+    // The emptied batch (owner, 2026-11-29): its only file is edited again
+    // between the writer's two reads, so the batch leaves the queue — the
+    // staging folder made, the rename out and the removal there are write
+    // points too. A failed removal there is not repaired at once: the
+    // folder is already out of the queue, and the next start clears it
+    // (check() runs that repair before it looks).
+    it(`writeBatch emptied by an edit between the reads, every disk operation, mode "${mode}"`, async () => {
+      const files = { "hot.md": "pass1\n" };
+      const ref = fixture();
+      fs.writeFileSync(path.join(ref.root, "hot.md"), files["hot.md"]);
+      const r = faulty(ref.vault, -1, mode, "hot.md");
+      expect(await writerOn(r.v, ref.store).writeBatch([added("hot.md", 6)])).toBeNull();
+      const total = r.ops();
+      expect(total).toBeGreaterThan(5);
+      rmSync(ref.root, { recursive: true, force: true });
+      for (let k = 1; k <= total; k++) {
+        const f = fixture();
+        fs.writeFileSync(path.join(f.root, "hot.md"), files["hot.md"]);
+        const w = faulty(f.vault, k, mode, "hot.md");
+        await writerOn(w.v, f.store).writeBatch([added("hot.md", 6)]).catch(() => {});
+        await check(f.root, f.vault, f.store, `emptied writeBatch k=${k}`, files);
+        rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+
+    it(`a fold that empties the tail, every disk operation, mode "${mode}"`, async () => {
+      const files = { "hot.md": "v2\n" };
+      const seedTail = async (f: ReturnType<typeof fixture>) => {
+        fs.writeFileSync(path.join(f.root, "hot.md"), "v1\n");
+        await writerOn(f.vault, f.store).writeBatch([added("hot.md", 3)]);
+        // The start-up repair removed the staging folder since.
+        rmSync(path.join(f.root, ".obsidian/plugins", PLUGIN, ".runtime/push-queue-staging"), { recursive: true, force: true });
+        fs.writeFileSync(path.join(f.root, "hot.md"), files["hot.md"]);
+      };
+      const ref = fixture();
+      await seedTail(ref);
+      const r = faulty(ref.vault, -1, mode, "hot.md");
+      expect(await writerOn(r.v, ref.store).consolidateIntoTail([added("hot.md", 3)])).not.toBeNull();
+      expect(fs.readdirSync(path.join(ref.root, ".obsidian/plugins", PLUGIN, ".runtime/push-queue"))).toEqual([]);
+      const total = r.ops();
+      expect(total).toBeGreaterThan(5);
+      rmSync(ref.root, { recursive: true, force: true });
+      for (let k = 1; k <= total; k++) {
+        const f = fixture();
+        await seedTail(f);
+        const w = faulty(f.vault, k, mode, "hot.md");
+        await writerOn(w.v, f.store).consolidateIntoTail([added("hot.md", 3)]).catch(() => {});
+        await check(f.root, f.vault, f.store, `emptying fold k=${k}`, files);
         rmSync(f.root, { recursive: true, force: true });
       }
     });
