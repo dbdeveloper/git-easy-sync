@@ -1766,7 +1766,11 @@ export class Sync2Manager {
 
   // Local filename sanitize (pre-findChanges): names with chars some
   // platform can't materialise never reach the remote, regardless of
-  // which device created them. Unchanged from the old engine.
+  // which device created them. Only a file the Commit records is renamed
+  // (owner, 2026-11-29, chapter 3): a file .gitignore keeps out of sync
+  // never travels, and renaming it made Obsidian rewrite the links to it
+  // for nothing. The cheap name test goes first, so the sync rules are
+  // asked only for the rare forbidden name.
   private async sanitizeForbiddenFilenames(): Promise<void> {
     if (!this.deps.renameFile) return;
     type FileLike = { path: string };
@@ -1774,9 +1778,17 @@ export class Sync2Manager {
       (
         this.deps.vault as unknown as { getFiles?: () => FileLike[] }
       ).getFiles?.() ?? [];
-    for (const f of files) {
-      if (!needsSanitization(f.path)) continue;
-      await this.sanitizeOne(f.path);
+    const forbidden = files.filter((f) => needsSanitization(f.path));
+    if (forbidden.length === 0) return;
+    // checkSyncable fails loud without an operation's scope (DOT-FILES §5).
+    await this.deps.detector.beginScan();
+    try {
+      for (const f of forbidden) {
+        if (!(await this.deps.detector.checkSyncable(f.path))) continue;
+        await this.sanitizeOne(f.path);
+      }
+    } finally {
+      this.deps.detector.endScan();
     }
   }
 

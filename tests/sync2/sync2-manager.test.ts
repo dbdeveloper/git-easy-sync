@@ -1811,6 +1811,23 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       await manager.commitOnly();
       expect(renames).toEqual([["c:d.md", "c꞉d (2).md"]]);
     });
+
+    // Owner, 2026-11-29 (chapter 3): only a file the Commit records is
+    // renamed. The full pass walked every file Obsidian lists — a file
+    // .gitignore keeps out of sync was renamed too (and Obsidian rewrote the
+    // links to it), though it never travels.
+    it("🔑 the full pass leaves a file .gitignore keeps out of sync under its own name", async () => {
+      wire();
+      put(".gitignore", "private/\n");
+      put("private/a:b.md", "x");
+      put("c:d.md", "x");
+      (vault as unknown as { getFiles: () => Array<{ path: string }> }).getFiles = () => [
+        { path: "private/a:b.md" },
+        { path: "c:d.md" },
+      ];
+      await manager.commitOnly();
+      expect(renames).toEqual([["c:d.md", "c꞉d.md"]]);
+    });
   });
 
   // COMMIT-PASS-PERF (2026-10-05): one timing line per commit pass, so a
