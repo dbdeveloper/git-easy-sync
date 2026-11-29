@@ -28,6 +28,7 @@ import BatchClaimer from "../../src/sync2/get-batch";
 import { resetRuntimeState } from "../../src/sync2/reset";
 import { ATTEMPTED_COMMIT_MARKER } from "../../src/sync2/batch-metafile";
 import { readNetworkErrorMark } from "../../src/sync2/network-boundary";
+import { claimCurrentCopy, retireThisCopy } from "../../src/sync2/live-drains";
 import manifest from "../../manifest.json";
 
 // THE SWITCH shell (Phase 5.5 step 4): the manager is a thin
@@ -423,6 +424,40 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(reads).toBe(1); // the scan stopped at the next file
       expect(drainCalls).toBe(0);
       expect(completed.at(-1)?.cancelled).toBe(true);
+    });
+
+    // Owner, 2026-11-29 (chapter 3): switching the plugin off (or a reload)
+    // stops a standalone Commit's scan too. onunload's cancelDrain() reaches
+    // only a Sync's commit part, so a [Commit] click's scan in the retired
+    // copy went on reading and hashing until its first write was refused.
+    // The scan now asks the copy lock itself; the stop is silent, as for
+    // Cancel (RetiredCopyError is a CancelledError).
+    it("🔑 the copy retired (plugin switched off) during a standalone Commit's scan → it stops at the next file, quietly", async () => {
+      for (const n of ["a", "b", "c"]) {
+        fs.writeFileSync(path.join(dir, `${n}.md`), `${n}-changed\n`);
+        await baselinesRef.setMany([{ path: `${n}.md`, baselineSha: await calculateGitBlobSHA(enc(`${n}\n`)), mtime: 1, size: 2 }]);
+      }
+      deps.detector = realScanner();
+      manager = new Sync2Manager(deps);
+      const adapter = vault.adapter as unknown as Record<string, unknown>;
+      const realRead = (adapter.readBinary as (p: string) => Promise<ArrayBuffer>).bind(adapter);
+      let reads = 0;
+      adapter.readBinary = async (p: string) => {
+        if (/^[abc]\.md$/.test(p)) {
+          reads++;
+          if (reads === 1) retireThisCopy(); // what onunload does first
+        }
+        return realRead(p);
+      };
+      Object.defineProperty(vault, "adapter", { get: () => adapter, configurable: true });
+      claimCurrentCopy();
+      try {
+        await expect(manager.commitOnly()).resolves.toBeUndefined();
+      } finally {
+        claimCurrentCopy(); // this test file's later tests run as the current copy
+      }
+      expect(reads).toBe(1); // the scan stopped at the next file
+      expect(writtenBatches).toEqual([]);
     });
   });
 

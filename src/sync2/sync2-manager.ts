@@ -70,7 +70,7 @@ import { writeNetworkErrorMark, type SyncFailureKind } from "./network-boundary"
 import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, progressFilePath, replayProgress } from "./vault-step-progress";
-import { enterDrain, leaveDrain, refuseIfRetired } from "./live-drains";
+import { enterDrain, isRetiredCopy, leaveDrain, refuseIfRetired } from "./live-drains";
 
 // ── DrainStatus (unchanged shape — the Settings tab renders it) ─────
 
@@ -537,6 +537,15 @@ export class Sync2Manager {
   // Asked by the commit scan before each file (ScanHooks.cancelled) and
   // between batch writes: Cancel in a Sync's commit part, or a Reset.
   private commitCancelRequested = false;
+
+  // The commit's stop question (owner, 2026-11-29, chapter 3): a cancel or
+  // a Reset — or this plugin copy retired (switched off, reloaded). The
+  // copy lock is asked directly, because onunload's cancelDrain() reaches
+  // only a Sync's commit part, and a standalone Commit's scan in a retired
+  // copy went on reading and hashing until its first write was refused.
+  private commitShouldStop(): boolean {
+    return this.commitCancelRequested || isRetiredCopy();
+  }
 
   holdForReset(): void {
     this.resetHold = true;
@@ -1090,7 +1099,7 @@ export class Sync2Manager {
     let checksDone = 0;
     if (target === null) {
       changes = await this.deps.detector.findChanges({
-        cancelled: () => this.commitCancelRequested,
+        cancelled: () => this.commitShouldStop(),
         onPlan: (p) => {
           plan = p;
           total = p.checks + p.unhashedAdds + p.deletions;
@@ -1182,7 +1191,7 @@ export class Sync2Manager {
       let stage3 = 0;
       let unhashedLeft = (plan as ScanPlan | null)?.unhashedAdds ?? 0;
       for (let i = 0; i < rest.length; i += MAX_BATCH_ENTRIES) {
-        if (this.commitCancelRequested) throw new CancelledError();
+        if (this.commitShouldStop()) throw new CancelledError();
         const slice = rest.slice(i, i + MAX_BATCH_ENTRIES);
         const id = await this.deps.batchWriter.writeBatch(slice);
         if (id !== null) enqueued += slice.length;
