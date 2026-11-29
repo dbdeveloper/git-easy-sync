@@ -925,6 +925,71 @@ describe("ChangeDetector", () => {
       expect(out.find((c) => c.path === "a.md")?.kind).toBe("deleted");
     });
 
+    // Owner, 2026-11-29 (chapter 3): a file with no baseline was never on
+    // GitHub, so pass 2 (which walks the baselines) never saw it go — a new
+    // file committed and then deleted before the drain went up anyway, and
+    // its deletion only one Sync later. Its addition waiting in the queue is
+    // what makes its going a change.
+    it("🔑 a new file committed (its addition queued), then deleted → reported as deleted", async () => {
+      const det = new ChangeDetector({
+        vault: f.vault as unknown as import("obsidian").Vault,
+        hotMeta: f.hot,
+        baselines: f.store,
+        gi: f.gi,
+        configDir: CONFIG_DIR,
+        selfPluginId: SELF_PLUGIN_ID,
+        vaultRoot: f.root,
+        syncConfigDir: () => true,
+        queue: {
+          peekLatestPathSha: async (p) => (p === "new.md" ? "QUEUED-SHA" : null),
+          paths: async () => ["new.md"],
+        },
+      });
+      const out = await det.findChanges();
+      expect(out.find((c) => c.path === "new.md")).toEqual({
+        kind: "deleted",
+        path: "new.md",
+        previousRemoteSha: "QUEUED-SHA",
+      });
+    });
+
+    it("a new file whose newest queued entry is already its deletion → nothing", async () => {
+      const det = new ChangeDetector({
+        vault: f.vault as unknown as import("obsidian").Vault,
+        hotMeta: f.hot,
+        baselines: f.store,
+        gi: f.gi,
+        configDir: CONFIG_DIR,
+        selfPluginId: SELF_PLUGIN_ID,
+        vaultRoot: f.root,
+        syncConfigDir: () => true,
+        queue: {
+          peekLatestPathSha: async (p) => (p === "new.md" ? DELETED_SHA_HASH : null),
+          paths: async () => ["new.md"],
+        },
+      });
+      expect(await det.findChanges()).toEqual([]);
+    });
+
+    it("a new file still on disk, its addition queued → not a deletion", async () => {
+      writeFile(f.root, "new.md", "n");
+      const det = new ChangeDetector({
+        vault: f.vault as unknown as import("obsidian").Vault,
+        hotMeta: f.hot,
+        baselines: f.store,
+        gi: f.gi,
+        configDir: CONFIG_DIR,
+        selfPluginId: SELF_PLUGIN_ID,
+        vaultRoot: f.root,
+        syncConfigDir: () => true,
+        queue: {
+          peekLatestPathSha: async (p) => (p === "new.md" ? await shaOf("n") : null),
+          paths: async () => ["new.md"],
+        },
+      });
+      expect(await det.findChanges()).toEqual([]);
+    });
+
     it("in conflict, the branch holds a version and the queue holds the deletion → NOT reported again", async () => {
       await f.store.set("a.md", { baselineSha: "MAIN-SHA", mtime: 1, size: 1 });
       const det = detectorWith({
@@ -1001,6 +1066,12 @@ describe("Commit current file decides like the full Commit", () => {
       expected: null,
     },
     {
+      name: "🔑 a new file committed, then deleted before it was sent → deleted",
+      setup: async () => {},
+      peek: sha("n"),
+      expected: "deleted",
+    },
+    {
       name: "🔑 put back with its old date after a queued deletion → modified",
       setup: async (g) => {
         writeFile(g.root, "a.md", "v1");
@@ -1029,7 +1100,7 @@ describe("Commit current file decides like the full Commit", () => {
         selfPluginId: SELF_PLUGIN_ID,
         vaultRoot: g.root,
         syncConfigDir: () => true,
-        queue: { peekLatestPathSha: s.peek ?? (async () => null) },
+        queue: { peekLatestPathSha: s.peek ?? (async () => null), paths: async () => ["a.md"] },
         ...(s.conflict
           ? { conflictBaseSha: (p: string) => (s.conflict!(p) === "PLACEHOLDER" ? v1 : s.conflict!(p)) }
           : {}),
@@ -1223,6 +1294,21 @@ describe("a deletion already in the queue — two Commits over the real queue", 
     const second = await detect();
     expect(second).toEqual([]);
     expect(batchIds()).toHaveLength(1);
+  });
+
+  // A new file committed, then deleted before the drain (owner, 2026-11-29).
+  it("🔑 a new file committed then deleted: the next Commit records its deletion; consolidate ON folds it over the addition", async () => {
+    writeFile(f.root, "new.md", "n\n");
+    const first = await detect();
+    expect(first.map((c) => [c.kind, c.path]).sort()).toEqual([["added", "new.md"], ["deleted", "gone.md"]]);
+    const id = await writer.writeBatch(first);
+    fs.rmSync(path.join(f.root, "new.md"));
+    const second = await detect();
+    expect(second.map((c) => [c.kind, c.path])).toEqual([["deleted", "new.md"]]);
+    expect(await writer.consolidateIntoTail(second)).toBe(id);
+    expect(entriesOf(id!).find((e) => e.path === "new.md")?.sha).toBeNull();
+    // ...and the Commit after that has nothing more to say about it.
+    expect(await detect()).toEqual([]);
   });
 });
 

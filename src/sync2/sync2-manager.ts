@@ -748,6 +748,19 @@ export class Sync2Manager {
     return (await this.listQueueIds()).length;
   }
 
+  // Detector seam (PeekableQueue): every path the queue holds, from the
+  // per-pass index — pass 2 finds a new file deleted before its addition
+  // was sent (owner, 2026-11-29, chapter 3).
+  async queuedPaths(): Promise<string[]> {
+    if (this.queueIndex === null) {
+      this.queueIndex = await buildQueueShaIndex(
+        this.deps.vault,
+        this.deps.selfPluginId,
+      );
+    }
+    return [...this.queueIndex.paths()];
+  }
+
   // Detector seam (PeekableQueue): "what does the queue already hold
   // for this path?" — served from the per-pass index. DELETED
   // sentinel semantics live in queue-sha-index.ts.

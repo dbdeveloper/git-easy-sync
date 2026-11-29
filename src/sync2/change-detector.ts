@@ -434,6 +434,11 @@ export interface PeekableQueue {
   // (its "last commit"). Newest-first is load-bearing — see
   // PushQueue.peekLatestPathSha (TODO §40).
   peekLatestPathSha(path: string): Promise<string | null>;
+  // Every path some queued batch holds. Pass 2 needs it for a file that
+  // has no baseline (never on GitHub) but whose addition waits in the
+  // queue: its going is a change too (owner, 2026-11-29, chapter 3).
+  // Optional for unit fixtures that build no list.
+  paths?(): Iterable<string> | Promise<Iterable<string>>;
 }
 
 // Path + stat tuple findChanges' main loop consumes. Identical shape
@@ -737,15 +742,26 @@ export default class ChangeDetector {
           removals.push(path);
           continue;
         }
-        if (await this.deletionAlreadyRecorded(path)) continue;
-        deletions.push({
-          kind: "deleted",
-          path,
-          previousRemoteSha: snap.baselineSha,
-        });
+        const gone = await this.changeForGone(path, snap);
+        if (gone !== null) deletions.push(gone);
       }
     });
     if (removals.length > 0) await this.baselines.removeMany(removals);
+    // The queue's paths with NO baseline — new files never on GitHub,
+    // whose addition waits in the queue. The walk above never meets
+    // them, so a new file committed and then deleted before the drain
+    // went up anyway and its deletion only one Sync later (owner,
+    // 2026-11-29, chapter 3). Same exclusions as above.
+    const queuedPaths = this.queue?.paths ? [...(await this.queue.paths())] : [];
+    for (const path of queuedPaths) {
+      if (seenSyncable.has(path) || seenIgnored.has(path)) continue;
+      if (isOrdinaryFolderGitkeep(path)) continue;
+      if (underWalkTarget(path, incompleteTargets)) continue;
+      if ((await this.baselines.get(path)) !== undefined) continue; // the walk above
+      if (!(await this.checkSyncable(path))) continue;
+      const gone = await this.changeForGone(path, undefined);
+      if (gone !== null) deletions.push(gone);
+    }
     t.pass2Ms = now() - tPass2;
 
     hooks?.onPlan?.({
@@ -813,6 +829,24 @@ export default class ChangeDetector {
   // pass built in memory — no disk read.
   private async queuedSomething(path: string): Promise<boolean> {
     return this.queue !== undefined && (await this.queue.peekLatestPathSha(path)) !== null;
+  }
+
+  // A syncable file that is gone: its deletion, or null when there is
+  // nothing to record. With a baseline (it is on GitHub): unless already
+  // recorded (below). Without one (never on GitHub): only while its
+  // addition waits in the queue — then the deletion withdraws it; the
+  // queued version stands in for the remote sha nobody has.
+  private async changeForGone(
+    path: string,
+    snap: FileBaseline | undefined,
+  ): Promise<FileChange | null> {
+    if (snap !== undefined) {
+      if (await this.deletionAlreadyRecorded(path)) return null;
+      return { kind: "deleted", path, previousRemoteSha: snap.baselineSha };
+    }
+    const queued = this.queue ? await this.queue.peekLatestPathSha(path) : null;
+    if (queued === null || queued === DELETED_SHA_HASH) return null;
+    return { kind: "deleted", path, previousRemoteSha: queued };
   }
 
   // A file that is gone is a new change only when its last recorded state
@@ -971,15 +1005,7 @@ export default class ChangeDetector {
     const stat = await this.vault.adapter.stat(path);
     const snap = await this.baselines.get(path);
 
-    if (!stat) {
-      if (!snap) return null;
-      if (await this.deletionAlreadyRecorded(path)) return null;
-      return {
-        kind: "deleted",
-        path,
-        previousRemoteSha: snap.baselineSha,
-      };
-    }
+    if (!stat) return this.changeForGone(path, snap);
 
     if (stat.size > MAX_SYNC_FILE_BYTES) {
       this.onTooLarge?.(path, stat.size);

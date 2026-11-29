@@ -246,6 +246,7 @@ export async function createSync2Client(
     queue: {
       peekLatestPathSha: async (p: string) =>
         (await managerRef?.peekLatestPathSha(p)) ?? null,
+      paths: async () => (await managerRef?.queuedPaths()) ?? [],
     },
     // COMMIT-PASS-PERF Крок 2 — production composition: the detector
     // stores proven blobs, with the SAME toggle getter as the writer.

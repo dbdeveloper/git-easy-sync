@@ -1704,6 +1704,7 @@ export default class GitHubSyncPlugin extends Plugin {
       queue: {
         peekLatestPathSha: async (p: string) =>
           (await this.sync2Manager?.peekLatestPathSha(p)) ?? null,
+        paths: async () => (await this.sync2Manager?.queuedPaths()) ?? [],
       },
       // A conflicted base is "unchanged" when it equals its CONFLICT
       // BRANCH version, not main's (owner, 2026-10-11; the old engine's
