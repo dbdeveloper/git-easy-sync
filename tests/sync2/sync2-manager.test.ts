@@ -1010,7 +1010,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     put("a.md", "a");
     put("b.md", "b");
     deps.detector.findChanges = async (hooks) => {
-      hooks?.onPlan?.({ checks: 2, checkBytes: 2, unhashedAdds: 0, deletions: 1 });
+      hooks?.onPlan?.({ checks: 2, checkBytes: 2, deletions: 1 });
       hooks?.onChecked?.(1, 2);
       hooks?.onChecked?.(2, 2);
       return changes;

@@ -2166,8 +2166,10 @@ describe("ScanTiming — where a commit scan's time goes", () => {
 
   it("a stat short-circuit costs no candidate; a single-path check leaves the last scan's numbers alone", async () => {
     writeFile(f.root, "a.md", "same\n");
-    await f.detector.findChanges(); // first sync: a.md is a candidate
-    expect(f.detector.lastScanTiming!.candidates).toBe(0); // no queue → added without hashing
+    const st = fs.statSync(path.join(f.root, "a.md"));
+    await f.store.set("a.md", { baselineSha: await shaOf("same\n"), mtime: st.mtimeMs, size: st.size });
+    await f.detector.findChanges(); // size and date equal the baseline's: not read
+    expect(f.detector.lastScanTiming!.candidates).toBe(0);
     const before = f.detector.lastScanTiming;
     await f.detector.findChangeForPath("a.md");
     expect(f.detector.lastScanTiming).toBe(before);
@@ -2283,7 +2285,7 @@ describe("3b — classify first, then check", () => {
       },
     });
     expect(readsAtPlan).toBe(0);
-    expect(plan).toEqual({ checks: 2, checkBytes: 12, unhashedAdds: 0, deletions: 1 });
+    expect(plan).toEqual({ checks: 2, checkBytes: 12, deletions: 1 });
     expect(reads()).toBe(2);
   });
 

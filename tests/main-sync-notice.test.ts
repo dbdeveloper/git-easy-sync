@@ -50,7 +50,7 @@ interface NoticeHandle {
   reportCommitStarted(fullScan: boolean): void;
   handleCommitStarted(fullScan: boolean): void;
   reportCommitPlan(
-    plan: { checks: number; checkBytes: number; unhashedAdds: number; deletions: number },
+    plan: { checks: number; checkBytes: number; deletions: number },
     total: number,
   ): void;
   reportCommitChecked(done: number, total: number): void;
@@ -175,7 +175,7 @@ describe("sync notice lifecycle (§II.16)", () => {
   const plan = (checks: number, deletions = 0) => ({
     checks,
     checkBytes: checks * 1000,
-    unhashedAdds: 0,
+   
     deletions,
   });
 
@@ -304,7 +304,7 @@ describe("sync notice lifecycle (§II.16)", () => {
     p.commitStats = statsWith({ any: false, forecast: null });
     p.reportCommitStarted(true);
     p.reportCommitPlan(
-      { checks: 10, checkBytes: 100 * 1024 * 1024 + 1, unhashedAdds: 0, deletions: 0 },
+      { checks: 10, checkBytes: 100 * 1024 * 1024 + 1, deletions: 0 },
       10,
     );
     expect(lastMessage()).toBe("Checking 0 of 10 files");
@@ -315,7 +315,7 @@ describe("sync notice lifecycle (§II.16)", () => {
     p.commitStats = statsWith({ any: false, forecast: null });
     p.reportCommitStarted(true);
     p.reportCommitPlan(
-      { checks: 500, checkBytes: 100 * 1024 * 1024, unhashedAdds: 0, deletions: 0 },
+      { checks: 500, checkBytes: 100 * 1024 * 1024, deletions: 0 },
       500,
     );
     expect(lastMessage()).toBe("Checking all files…");

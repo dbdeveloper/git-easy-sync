@@ -219,7 +219,7 @@ export interface Sync2ManagerDeps {
   // of a full-scan commit. onCommitPlan: stage 1 is done, nothing has
   // been read; `total` = M = candidates + deletions. onCommitChecked:
   // `done` of `total` — every stage-2 check counts whatever its outcome,
-  // then stage 3's deletions (and unhashed adds) as their batches land.
+  // then stage 3's deletions as their batches land.
   onCommitPlan?(plan: ScanPlan, total: number): void;
   onCommitChecked?(done: number, total: number): void;
   onLocalCommitted?(filesCount: number): void;
@@ -1098,7 +1098,7 @@ export class Sync2Manager {
         cancelled: () => this.commitShouldStop(),
         onPlan: (p) => {
           plan = p;
-          total = p.checks + p.unhashedAdds + p.deletions;
+          total = p.checks + p.deletions;
           this.deps.onCommitPlan?.(p, total);
         },
         onChecked: (done) => {
@@ -1183,9 +1183,8 @@ export class Sync2Manager {
       // batch reports. One update per ≤100 files means a vault under that
       // size sees exactly one text, as before.
       // Stage 3 of the counter: what stage 2 did not already count —
-      // deletions, and new files emitted unhashed (no queue; tests).
+      // the deletions.
       let stage3 = 0;
-      let unhashedLeft = (plan as ScanPlan | null)?.unhashedAdds ?? 0;
       for (let i = 0; i < rest.length; i += MAX_BATCH_ENTRIES) {
         if (this.commitShouldStop()) throw new CancelledError();
         const slice = rest.slice(i, i + MAX_BATCH_ENTRIES);
@@ -1194,10 +1193,6 @@ export class Sync2Manager {
         if (total > 0) {
           for (const c of slice) {
             if (c.kind === "deleted") stage3 += 1;
-            else if (c.kind === "added" && c.sha === undefined && unhashedLeft > 0) {
-              unhashedLeft -= 1;
-              stage3 += 1;
-            }
           }
           this.deps.onCommitChecked?.(Math.min(total, checksDone + stage3), total);
         }

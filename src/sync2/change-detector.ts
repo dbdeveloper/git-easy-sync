@@ -269,8 +269,8 @@ export interface ChangeDetectorDeps {
   // the live push-queue. A file whose local bytes match what some
   // pending batch already holds is treated as "committed locally"
   // (= waiting for its batch to push) and skipped from re-emission.
-  // Without this dep, the detector falls back to snapshot-only
-  // behaviour — fine for unit tests that don't build a queue.
+  // Without this dep nothing counts as queued (unit tests that build no
+  // queue); a new file is still read and hashed, as with one.
   queue?: PeekableQueue;
   // TODO §26 — resolves a path's tracked-conflict base reference: the
   // base's last value on the CONFLICT BRANCH (its "home" while in
@@ -394,7 +394,6 @@ type PlanItem =
       file: FileLike;
       addConflictRef: string | null | undefined;
     }
-  | { kind: "added-direct"; file: FileLike }
   | { kind: "modified-check"; file: FileLike; snap: FileBaseline };
 
 // What stage 1 knows before a single file is read — the forecast and
@@ -404,8 +403,6 @@ export interface ScanPlan {
   // Files stage 2 will read + hash, and their bytes (from the stat).
   checks: number;
   checkBytes: number;
-  // New files emitted without a hash (only without a queue).
-  unhashedAdds: number;
   deletions: number;
 }
 
@@ -751,11 +748,9 @@ export default class ChangeDetector {
     if (removals.length > 0) await this.baselines.removeMany(removals);
     t.pass2Ms = now() - tPass2;
 
-    const checks = plan.filter((p) => p.kind !== "added-direct");
     hooks?.onPlan?.({
-      checks: checks.length,
-      checkBytes: checks.reduce((n, p) => n + p.file.stat.size, 0),
-      unhashedAdds: plan.length - checks.length,
+      checks: plan.length,
+      checkBytes: plan.reduce((n, p) => n + p.file.stat.size, 0),
       deletions: deletions.length,
     });
 
@@ -764,19 +759,9 @@ export default class ChangeDetector {
     let checked = 0;
     for (const item of plan) {
       if (hooks?.cancelled?.()) throw new CancelledError();
-      const file = item.file;
-      if (item.kind === "added-direct") {
-        out.push({
-          kind: "added",
-          path: file.path,
-          size: file.stat.size,
-          mtime: file.stat.mtime,
-        });
-        continue;
-      }
       const emitted = await this.checkOne(item, statRefreshes);
       checked += 1;
-      hooks?.onChecked?.(checked, checks.length);
+      hooks?.onChecked?.(checked, plan.length);
       if (emitted !== null) out.push(emitted);
     }
     t.checkMs = now() - tCheck;
@@ -802,11 +787,7 @@ export default class ChangeDetector {
       const addConflictRef = this.conflictBaseSha
         ? await this.conflictBaseSha(file.path)
         : undefined;
-      return this.queue || addConflictRef !== undefined
-        ? { kind: "added-check", file, addConflictRef }
-        : // No reference to compare against: emitted unhashed, the
-          // writer reads it (only without a queue — unit tests).
-          { kind: "added-direct", file };
+      return { kind: "added-check", file, addConflictRef };
     }
 
     if (
@@ -853,7 +834,7 @@ export default class ChangeDetector {
   // change to emit, or null (unchanged, or vanished mid-walk). The
   // logic is exactly the old in-loop body.
   private async checkOne(
-    item: Exclude<PlanItem, { kind: "added-direct" }>,
+    item: PlanItem,
     statRefreshes: Array<{ path: string } & FileBaseline>,
   ): Promise<FileChange | null> {
     const file = item.file;
@@ -1008,9 +989,6 @@ export default class ChangeDetector {
     const file: FileLike = { path, stat: { mtime: stat.mtime, size: stat.size } };
     const item = await this.planFor(file, snap);
     if (item === null) return null; // cache hit
-    if (item.kind === "added-direct") {
-      return { kind: "added", path, size: stat.size, mtime: stat.mtime };
-    }
     // Conditional (H7), as after the scan: a drain may have recorded a
     // newer baseline while this file was being hashed.
     const statRefreshes: Array<{ path: string } & FileBaseline> = [];

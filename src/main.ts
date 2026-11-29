@@ -4152,10 +4152,7 @@ export default class GitHubSyncPlugin extends Plugin {
       }
       return;
     }
-    const forecast = this.commitStats?.forecastCheck(
-      plan.checks + plan.unhashedAdds,
-      plan.checkBytes,
-    );
+    const forecast = this.commitStats?.forecastCheck(plan.checks, plan.checkBytes);
     // "Unknown" is not "fast": no statistics, or an action never yet
     // measured, shows the counter.
     if (
