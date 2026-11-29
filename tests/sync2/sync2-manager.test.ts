@@ -620,8 +620,10 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
 
     // Owner, 2026-10-09: Cancel SYNC while the Sync is in its commit part —
-    // the commit finishes, the drain does NOT start, the Sync ends cancelled.
-    it("🔑 Cancel during the Sync's commit part: the commit finishes, NO drain, the Sync ends cancelled", async () => {
+    // the drain does NOT start, the Sync ends cancelled. (The faked scan
+    // here has no files to stop between; that the real scan stops at its
+    // next file is pinned in the H15 block above.)
+    it("🔑 Cancel during the Sync's commit part: NO drain, the Sync ends cancelled", async () => {
       const release = gateCommit();
       const p1 = manager.syncAll();
       await until(() => detectorCalls === 1);

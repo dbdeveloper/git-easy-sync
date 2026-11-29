@@ -4,11 +4,8 @@
 // QueueVersionSource contract (history-versions.ts: list/read) plus
 // the byte fetch for opening a local version.
 //
-// NOT WIRED YET: main.ts still serves History from the old PushQueue
-// (the live queue stays on the old format until THE SWITCH). Wiring
-// this in earlier would kill local history for the interim for no
-// gain; the swap happens in the same commit that flips commitOnly to
-// BatchWriter.
+// Wired in main.ts (`batchHistorySource`) since THE SWITCH replaced the
+// old PushQueue.
 //
 // Read-only by design — it never claims, repairs, or removes batch
 // dirs (that is BatchClaimer's job under R3b). A torn/incomplete

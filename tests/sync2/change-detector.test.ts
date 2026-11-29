@@ -156,8 +156,9 @@ describe("ChangeDetector", () => {
       const out = await f.detector.findChanges();
       // .gitignore itself is syncable — it propagates rules between
       // devices, so it's expected to show up as added too.
-      // (Picked up via walkRootDotfiles since production Obsidian's
-      // vault.getFiles() omits root-level dotfiles.)
+      // (Picked up as a named dot-file of the opt-in set — always
+      // `.gitignore` — since production Obsidian's vault.getFiles()
+      // omits root-level dotfiles.)
       const paths = out.map((c) => c.path).sort();
       expect(paths).toEqual([".gitignore", "x.md"]);
     });
@@ -232,23 +233,24 @@ describe("ChangeDetector", () => {
       ).toEqual([".blabla", ".gitignore", ".gitkeep"]);
     });
 
-    it("walkRootDotfiles only walks the vault ROOT (no recursion into dotfile-named subdirs)", async () => {
+    it("an opted-in root dotfile is found; a dotfile inside a subfolder is not walked for", async () => {
       // Dotfiles inside subdirs (`<vault>/Notes/.todo.md`) are NOT a
       // concern here — vault.getFiles() in production may or may
       // not pick them up, but they aren't the user's "vault config"
-      // shape. walkRootDotfiles stays one level deep on purpose.
+      // shape. The root `.gitignore` is always a named file of the
+      // opt-in set (statOptInDotFiles, which replaced the old root walk).
       writeFile(f.root, ".gitignore", "rule\n");
       writeFile(f.root, "Notes/.hidden.md", "hidden note");
       const out = await f.detector.findChanges();
       const paths = out.map((c) => c.path).sort();
-      // .gitignore picked up by walkRootDotfiles. Notes/.hidden.md
+      // .gitignore picked up by its opt-in. Notes/.hidden.md
       // would only be picked up if Obsidian's index returns it via
       // getFiles(); the mock mirrors production by also omitting
       // dotfiles inside subdirectories. Test asserts root dotfile
       // only — keeps the contract narrow.
       expect(paths).toContain(".gitignore");
       // Whether subdir-dotfile shows up is unspecified at this
-      // layer; we assert only what walkRootDotfiles guarantees.
+      // layer; we assert only what the opt-in set guarantees.
     });
   });
 

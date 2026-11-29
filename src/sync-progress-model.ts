@@ -80,11 +80,13 @@ export function syncStartedNoticeText(): string {
 }
 
 // The commit's texts (COMMIT-PASS-PERF §3.1, owner 2026-10-05). Each is
-// shown only when its phase is FORECAST to take more than ~2 s — never
-// on a timer:
+// shown only when its phase is FORECAST to take more than 1.5 s
+// (COMMIT_FORECAST_MS in main.ts) — never on a timer:
 //   "Committing…"            listing the files (dot-space) runs long;
 //   "Checking all files…"    no statistics yet (the first commit after a
-//                            RESET) — shown at once, unconditionally;
+//                            RESET) — shown at once when the vault lists
+//                            at least 50 files (an almost empty vault
+//                            gets no line);
 //   "Checking N of M files"  reading, hashing and storing — ONE counter
 //                            for stages 2 and 3, M = candidates +
 //                            deletions. "Checking", not "Committing": in

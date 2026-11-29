@@ -180,6 +180,17 @@ export interface Sync2ManagerDeps {
   afterSuccessfulDrain?: () => Promise<void>;
   // Obsidian-aware rename for the local filename sanitize pass.
   renameFile?: (oldPath: string, newPath: string) => Promise<void>;
+  // (owner, repo, branch) the engine works against: the recorded
+  // identity while one exists, else the Settings fields (main.ts,
+  // engine-connection.ts; owner, 2026-11-21). Compared at the start of
+  // every commit pass and Sync against what the metadata was built
+  // against — see `reconcileRemoteIdentity`.
+  remoteIdentity?(): { owner: string; repo: string; branch: string };
+  // Does the repository in Settings exist? (owner, 2026-11-17, variant
+  // "в"): asked before the device records or changes which repository
+  // it syncs with — never otherwise. `retry: false` for a Commit (one
+  // attempt), true for a Sync. Absent (unit tests) = not asked.
+  repoExists?(opts: { retry: boolean }): Promise<boolean>;
   // ⚠️ Fires the INSTANT a commit begins — before `enforce()`, before
   // the scan, before anything can be known (owner, 2026-10-03). There
   // is no number yet and inventing one would be a lie; the point is
@@ -191,15 +202,7 @@ export interface Sync2ManagerDeps {
   // on desktop the scan is 0.12 s at 2k files and 0.71 s at 20k, but
   // `p6` records a full walk at 10-22 s on Android — so "after the
   // count" is early enough on a laptop and nowhere near it on a phone.
-  // (owner, repo, branch) as the user has them RIGHT NOW. Compared at
-  // the start of every user-driven sync against what the metadata was
-  // built against — see `reconcileRemoteIdentity`.
-  remoteIdentity?(): { owner: string; repo: string; branch: string };
-  // Does the repository in Settings exist? (owner, 2026-11-17, variant
-  // "в"): asked before the device records or changes which repository
-  // it syncs with — never otherwise. `retry: false` for a Commit (one
-  // attempt), true for a Sync. Absent (unit tests) = not asked.
-  repoExists?(opts: { retry: boolean }): Promise<boolean>;
+  //
   // `fullScan`: false for a single-file commit — quick by nature, so
   // the notice layer opens nothing for it.
   onCommitStarted?(fullScan: boolean): void;
@@ -501,7 +504,8 @@ export class Sync2Manager {
   // Sync spends its first part in the commit pass.
   private syncBusy = false;
   // Cancel SYNC while it is still in its commit part (owner, 2026-10-09):
-  // the commit finishes, the drain is not started, the Sync ends cancelled.
+  // the drain is not started and the Sync ends cancelled; the commit's scan
+  // stops at its next file (owner, 2026-11-20, H15 b — commitCancelRequested).
   private cancelBeforeDrain = false;
 
   isSyncBusy(): boolean {
@@ -690,8 +694,6 @@ export class Sync2Manager {
     return count > 0 ? { kind: "committed", count } : { kind: "no-change" };
   }
 
-  // Drain any pending batches without re-running findChanges — the
-  // onload pulse, the commit-off interval tick, and split-mode's sync surface.
   private clearSyncCounts(): void {
     this.sentThisSync.clear();
     this.receivedThisSync.clear();
@@ -704,6 +706,8 @@ export class Sync2Manager {
     return n;
   }
 
+  // Drain any pending batches without re-running findChanges — the
+  // onload pulse, the commit-off interval tick, and split-mode's sync surface.
   // `summary`: a USER's drain (Sync with "Sync starts with commit" off,
   // "Pull from repo and push stored commits") ends in the same summary as a
   // full sync — sent / received / plugins / conflicts are the drain's own

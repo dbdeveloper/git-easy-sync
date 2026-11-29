@@ -6,15 +6,14 @@
 // plus two substitutions: the LOCAL commit timestamp and the trailing
 // `(deviceLabel)`.
 //
-// Why the timestamp lives in the message body (not just git
-// metadata): sync2 commits LOCALLY (the batch is frozen to
-// `.push-queue/` with a `createdAt`) but PUSHES later — sometimes
-// much later, when the device next has network. The commit object is
-// created at push time, so git's committer/author date reflects the
-// PUSH moment, not when the user actually committed. Embedding the
-// batch's `createdAt` (rendered in local time with UTC offset) makes
-// the true local-commit moment visible and greppable in `git log`,
-// and — as a side benefit — every message becomes unique, so a
+// Why the timestamp lives in the message body: sync2 commits LOCALLY
+// (the batch is frozen to `.runtime/push-queue/` with a `createdAt`)
+// but PUSHES later — sometimes much later, when the device next has
+// network. Since THE SWITCH (owner, 2026-08-31) the drain also stamps
+// `createdAt` as git's author AND committer date on main pushes, so
+// git's own dates show the local-commit moment too; the message keeps
+// it as well, in local time with the UTC offset, readable and
+// greppable in `git log` — and every message becomes unique, so a
 // specific commit (or a group from one date) is trivial to find.
 // The trailing `(deviceLabel)` still carries provenance + multi-
 // device disambiguation.

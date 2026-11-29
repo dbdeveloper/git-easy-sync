@@ -2050,7 +2050,6 @@ export default class GitHubSyncPlugin extends Plugin {
         if (!file) return;
         await this.app.fileManager.renameFile(file, newPath);
       },
-      // 1 — the click registered. No number exists yet.
       // The identity the engine works against (engine-connection.ts): the
       // record itself while one exists, so a retyped field never switches
       // anything here — it is decided in the window (owner, 2026-11-21).
@@ -2062,6 +2061,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // which repository it syncs with only after GitHub confirmed it.
       repoExists: (opts: { retry: boolean }) =>
         this.githubClient ? this.githubClient.repoExists(opts) : Promise.resolve(true),
+      // 1 — the click registered. No number exists yet.
       onCommitStarted: (fullScan: boolean) => this.handleCommitStarted(fullScan),
       // 2 — the stage 2+3 counter, by forecast; see reportCommitPlan.
       onCommitPlan: (plan, total) => this.reportCommitPlan(plan, total),
@@ -2269,9 +2269,9 @@ export default class GitHubSyncPlugin extends Plugin {
     // the click") was confusing in field testing — users couldn't
     // tell whether the click registered, and the only path to
     // stop a stuck sync was Settings → [Stop sync]. The modal
-    // gives an in-place [Cancel sync] / [Keep going] choice.
-    // The `sync` command (vs the ribbon button) still silently
-    // ignores — keystroke shortcuts shouldn't open modals.
+    // gives an in-place [Cancel sync] / [Keep going] choice — from the
+    // `sync` command too (Obsidian calls it with no argument, so it is
+    // not a background run).
     //
     // ONE guard for the whole Sync (owner, 2026-10-09): the manager refuses
     // a second Sync or drain while one runs (isSyncBusy, checked-and-set in
@@ -3030,8 +3030,8 @@ export default class GitHubSyncPlugin extends Plugin {
   // (gitignoreGate below — the rules decide WHAT a commit picks, so it
   // fronts Commit too) and the tracked-conflict reminder (this function —
   // "not visible on other devices" is about SENDING, so it fronts only a
-  // user-started drain: Sync, Sync current file, "Pull … push stored
-  // commits"; never a Commit, which sends nothing).
+  // user-started drain: Sync and "Pull … push stored commits"; never a
+  // Commit, which sends nothing).
   private async confirmPendingConflictsBeforeSync(
     origin: "user" | "auto" = "user",
   ): Promise<boolean> {
@@ -4041,26 +4041,6 @@ export default class GitHubSyncPlugin extends Plugin {
   // renderer there is nothing for a handler to overwrite; see
   // `setCommitSection` / `setDrainSection` / `renderNotice`.
 
-  // Per-batch progress, behind the SAME 2 s gate as the drain's
-  // counters (owner, 2026-10-03). A commit that finishes inside the
-  // gate must show "Committing…" and then its result — a counter
-  // flickering between them for a fifth of a second is worse than no
-  // counter at all.
-  //
-  // ⚠️ Extracted from the dep handler so the gate is REACHABLE by a
-  // test. It was inline, and a probe that deleted the gate left all 34
-  // notice/manager tests green — the one condition the owner actually
-  // specified was the one nothing checked.
-  // The commit's result line (COMMIT-PASS-PERF step 4, owner
-  // 2026-10-04). A STANDALONE commit shows "Committed N files" for a
-  // moment. Inside a sync it shows NOTHING and closes whatever line the
-  // pass had opened: the sync's own summary ("Sync done — sent …")
-  // carries the number, and the extra line only blinked before the
-  // drain's. "Nothing to commit" is not routed here and stays as it is.
-  //
-  // ⚠️ Extracted from the dep handler for the same reason as
-  // reportCommitProgress below: inline, the rule was unreachable by a
-  // test.
   // "Nothing to commit" (owner, 2026-10-05). It speaks for THIS commit
   // call only. A STANDALONE commit says it whenever its own scan found
   // nothing — even with older batches still queued (the [Commit] button
@@ -4082,6 +4062,14 @@ export default class GitHubSyncPlugin extends Plugin {
     });
   }
 
+  // The commit's result line (COMMIT-PASS-PERF step 4, owner
+  // 2026-10-04). A STANDALONE commit shows "Committed N files" for a
+  // moment. Inside a sync it shows NOTHING and closes whatever line the
+  // pass had opened: the sync's own summary ("Sync done — sent …")
+  // carries the number, and the extra line only blinked before the
+  // drain's. "Nothing to commit" is reportNothingToCommit's, above.
+  //
+  // ⚠️ Extracted from the dep handler so the rule is reachable by a test.
   private reportCommitDone(count: number): void {
     if (this.inFullSync) {
       this.setCommitSection({ state: "none" });
@@ -4900,7 +4888,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // calls this FIRST; it returns true when the token-expired latch is set, in
   // which case the caller must abort BEFORE any network. The reaction forks on
   // WHO triggered the sync:
-  //   • "user"  (ribbon / menu Sync All / Pull-push / sync active file) → the
+  //   • "user"  (ribbon / menu Sync All / Pull-push) → the
   //     recovery modal, EVERY time (unthrottled — the field-reported reshow bug);
   //   • "auto"  (interval tick / startup) → a brief "Sync skipped: token expired"
   //     Notice, never the modal (they run silently, §35 addition).

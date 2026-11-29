@@ -19,7 +19,7 @@
 // file's bytes, never the whole batch.
 // COMMIT-PASS-PERF Крок 2: a change that arrives WITH a sha skips both
 // passes — ChangeDetector stored its blob while hashing it, pinned
-// (SyncStore.saveInFlight) in place of the reference §12.4 would give;
+// (SyncStore.retain, owner PIN_OWNER_COMMIT) in place of the reference §12.4 would give;
 // the blob pass finds it present. Only sha-less changes pay the two
 // reads now.
 //
@@ -87,8 +87,9 @@ export interface BatchWriterDeps {
   selfPluginId: string;
   syncStore: SyncStore;
   logger?: BatchWriterLogger;
-  // Same contract as PushQueue: when the toggle is off, text files
-  // are stored byte-exact — no CRLF/BOM rewrite. Default on.
+  // When the toggle is off, text files are stored byte-exact — no
+  // CRLF/BOM rewrite. Default on; production passes the same getter
+  // as the detector's (main.ts).
   autoCanonicalize?: () => boolean;
   // The plugin's ONE worker orchestra (main.ts owns and terminates it).
   // REQUIRED (owner, 2026-10-11): an omitted client used to be replaced by

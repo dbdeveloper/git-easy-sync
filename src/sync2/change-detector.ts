@@ -561,8 +561,8 @@ export default class ChangeDetector {
   // adapter.list() so push-side picks up snippets, theme files, etc.
   // When OFF, we skip that walk entirely. The gate is symmetric:
   // OFF means configDir is fully off-limits on BOTH push and pull
-  // (the isSyncable gate in pullIfNeeded filters incoming changes
-  // the same way). Each device keeps its own invariant gitignores
+  // (the drain's isSyncable dep — this detector's checkSyncable —
+  // filters incoming changes the same way). Each device keeps its own invariant gitignores
   // canonical via GitignoreInvariants.enforce(), no cross-device
   // propagation needed for that.
   //
@@ -997,9 +997,10 @@ export default class ChangeDetector {
     return change;
   }
 
-  // Public so Sync2Manager.pullIfNeeded can ask the same question for
-  // remote-driven paths arriving via compare(). Same predicate that
-  // findChanges/findChangeForPath consult internally.
+  // Public so the drain can ask the same question for remote-driven
+  // paths (main.ts wires it as the drain's `isSyncable` dep), and the
+  // manager for one file. Same predicate that findChanges /
+  // findChangeForPath consult internally.
   async checkSyncable(path: string): Promise<boolean> {
     // PLUGIN-UPDATE-COMPAT §5.3 — a plugin update held back for this
     // Obsidian is invisible to sync in BOTH directions, and this one
@@ -1028,19 +1029,6 @@ export default class ChangeDetector {
     );
   }
 
-  // Enumerate ROOT-level dotfiles via adapter.list(""). Always called
-  // (no settings gate) because root dotfiles are user vault content
-  // (`.gitignore`, `.gitattributes`, `.editorconfig`, …) that must
-  // sync between devices. vault.getFiles() silently skips these in
-  // production Obsidian — confirmed by the user with a real desktop
-  // ↔ mobile sync where root `.gitignore` was never detected as a
-  // change and stayed device-local.
-  //
-  // Only the vault root is walked, one level deep, dotfiles only:
-  // - regular root files are already in vault.getFiles()
-  // - dotfiles in subfolders are theoretically also missing from the
-  //   index, but that scenario is rarer and would need a deeper
-  //   recursive walk; address if it surfaces.
   // Read one candidate, bring it to the form a commit records
   // (canonicalizeBytes — the SAME transform BatchWriter applies) and
   // hash that. null = vanished mid-walk (readBinaryOrSkip).

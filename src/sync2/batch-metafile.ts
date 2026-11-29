@@ -3,7 +3,7 @@
 // DIRECTORIES stay, `vault/` and `deleted-paths.txt` go away).
 //
 // This tiny module is the shared TYPE both sides import: the commit
-// side (PushQueue writer, Phase 2 group B) and the drain side
+// side (BatchWriter, Phase 2 group B) and the drain side
 // (getBatch reader, this phase). Defining it once keeps the on-disk
 // contract from forking.
 //
