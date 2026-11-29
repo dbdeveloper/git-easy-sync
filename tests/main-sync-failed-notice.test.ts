@@ -178,3 +178,42 @@ describe("the zero-byte restore notice", () => {
     expect(main).not.toContain("restored the previous version from GitHub");
   });
 });
+
+// Owner, 2026-11-29 (chapter 3): "Commit current file" says what [Commit]
+// says. It used to show the raw "Commit failed:\n<error>" for the cases
+// [Commit] words as "Commit waits for GitHub: …".
+describe("[Commit] and \"Commit current file\" use the same words", () => {
+  beforeEach(() => clearRecordedNotices());
+
+  function makeCommitPlugin(failure: unknown) {
+    const p = Object.create(GitHubSyncPlugin.prototype) as any;
+    p.settings = {};
+    p.isConfigured = () => true;
+    p.connectionGate = async () => true;
+    p.gitignoreGate = async () => true;
+    p.queuedForReload = () => false;
+    p.selfReloadPending = false;
+    p.activeFilePath = () => "a.md";
+    p.clearSyncNotice = () => {};
+    p.logger = { info() {}, warn() {}, error() {} };
+    p.sync2Manager = {
+      commitOnly: async () => { throw failure; },
+      commitFile: async () => { throw failure; },
+    };
+    return p;
+  }
+
+  it.each([
+    ["the repository not confirmed by GitHub yet", new IdentityUnverifiedError("initial commit")],
+    ["an unknown repository", new UnknownRepoError("me/x")],
+    ["damaged plugin data", new PluginDataDamagedError()],
+    ["any other failure", new Error("disk full")],
+  ])("🔑 %s → the same notice from both", async (_label, err) => {
+    await makeCommitPlugin(err).commit();
+    await makeCommitPlugin(err).commitFile();
+    const messages = recordedNotices.map((n) => n.message);
+    expect(messages).toHaveLength(2);
+    expect(messages[1]).toBe(messages[0]);
+    expect(messages[0]).toBe(commitWaitsNoticeText(err) ?? `Commit failed: ${err}`);
+  });
+});

@@ -4660,7 +4660,8 @@ export default class GitHubSyncPlugin extends Plugin {
         err: describeError(err),
         path,
       });
-      new Notice(`Commit failed:\n${err}`, 10000);
+      // The same words as [Commit] (owner, 2026-11-29, chapter 3).
+      new Notice(commitWaitsNoticeText(err) ?? `Commit failed: ${err}`, 10000);
     }
   }
 
