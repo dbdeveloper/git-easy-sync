@@ -361,10 +361,14 @@ given with the step.
    OLD copy's code runs on until its next await fails, while this start begins. So
    this copy first takes the "current copy" place — from then on the old copy starts
    no write: every write it tries is refused, at the start of the write, so one already
-   begun finishes whole — and then waits until no copy has a drain or a crash-safe
-   write in flight. The old copy's own unload gave its place up first and stopped its
-   drain, its requests and its worker before anything else, so the wait is about the
-   length of one write. It has no time limit (owner); a wait over three seconds writes
+   begun finishes whole — and then waits until no copy has a drain, a crash-safe
+   write or a Commit's batch write in flight. A batch write is many writes, counted
+   together from its first step to its end, however it ends (owner, 2026-11-29):
+   refused part-way, an old copy's batch write leaves its marker up, and the repair of
+   step 7 must look after that, not before — otherwise the marker stays up, and every
+   drain waits on it and takes nothing from the queue until the next start. The old
+   copy's own unload gave its place up first and stopped its drain, its requests and
+   its worker before anything else, so the wait is about the length of one write. It has no time limit (owner); a wait over three seconds writes
    one line in the developer console, saying what it waits for. The place and the
    counts are kept where a reload does not reset them (a value shared by every copy in
    the window); a killed process starts from nothing, as it should.
@@ -928,6 +932,7 @@ more Reset.
 | the start-up sweep | `AtomicWriteRecovery.sweep` |
 | the count of running drains | `drainsInFlight` (a `globalThis` value under `Symbol.for("git-easy-sync.drains-in-flight")`) |
 | crash-safe writes in flight | `atomicWritesInFlight` (`Symbol.for("git-easy-sync.atomic-writes-in-flight")`) |
+| a Commit's batch writes in flight | `batchWritesInFlight` (`Symbol.for("git-easy-sync.batch-writes-in-flight")`) — `BatchWriter.writeBatch` / `consolidateIntoTail` |
 | the current-copy place; a retired copy | `claimCurrentCopy` / `retireThisCopy` (`Symbol.for("git-easy-sync.current-copy")`); `RetiredCopyError` |
 | the start-up wait | `untilPreviousCopyStopped` |
 | the reload queue | `queueForAfterReload` / `takeQueuedForAfterReload` (`Symbol.for("git-easy-sync.after-reload")`) |

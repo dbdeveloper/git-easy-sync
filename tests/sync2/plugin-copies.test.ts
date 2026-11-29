@@ -22,20 +22,30 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { setMockPlatform, Vault } from "../../mock-obsidian";
+import type { FileChange } from "../../src/sync2/types";
 
 type Live = typeof import("../../src/sync2/live-drains");
 type Atomic = typeof import("../../src/sync2/atomic-write");
 type Errors = typeof import("../../src/errors");
+type Writer = typeof import("../../src/sync2/batch-writer");
+type Claimer = typeof import("../../src/sync2/get-batch");
+type Store = typeof import("../../src/sync2/sync-store");
+type Workers = typeof import("../../src/worker/worker-client");
 interface Copy {
   live: Live;
   atomic: Atomic;
   errors: Errors;
+  writer: Writer;
+  claimer: Claimer;
+  store: Store;
+  workers: Workers;
 }
 
 const GLOBAL_KEYS = [
   "git-easy-sync.drains-in-flight",
   "git-easy-sync.current-copy",
   "git-easy-sync.atomic-writes-in-flight",
+  "git-easy-sync.batch-writes-in-flight",
 ];
 
 async function newCopy(platform: "desktop" | "mobile"): Promise<Copy> {
@@ -46,7 +56,50 @@ async function newCopy(platform: "desktop" | "mobile"): Promise<Copy> {
     live: await import("../../src/sync2/live-drains"),
     atomic: await import("../../src/sync2/atomic-write"),
     errors: await import("../../src/errors"),
+    writer: await import("../../src/sync2/batch-writer"),
+    claimer: await import("../../src/sync2/get-batch"),
+    store: await import("../../src/sync2/sync-store"),
+    workers: await import("../../src/worker/worker-client"),
   };
+}
+
+const PLUGIN_ID = "git-easy-sync";
+
+// A change the detector hands over without a sha: the writer reads the file.
+const edited = (p: string): FileChange => ({ kind: "added", path: p, size: 0, mtime: 1 });
+
+// One copy's Commit writer, built from THAT copy's modules — as in
+// production, where every copy has its own BatchWriter.
+function writerOf(c: Copy, vault: Vault) {
+  const syncStore = new c.store.default({ vault: vault as never, selfPluginId: PLUGIN_ID });
+  return new c.writer.default({
+    vault: vault as never,
+    selfPluginId: PLUGIN_ID,
+    syncStore,
+    workerClient: new c.workers.default(),
+    logger: { info: () => {}, warn: () => {} },
+  });
+}
+
+// The start-up repair of commit claims, as the new copy runs it after its gate.
+function claimerOf(c: Copy, vault: Vault) {
+  const syncStore = new c.store.default({ vault: vault as never, selfPluginId: PLUGIN_ID });
+  return new c.claimer.default({ vault: vault as never, selfPluginId: PLUGIN_ID, syncStore });
+}
+
+// Every commit claim left anywhere under the queue (and its staging area).
+function claimsLeft(root: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name === ".attempted-commit") out.push(path.relative(root, p));
+    }
+  };
+  walk(path.join(root, ".obsidian", "plugins", PLUGIN_ID));
+  return out;
 }
 
 const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
@@ -275,6 +328,93 @@ describe.each(["desktop", "mobile"] as const)("two plugin copies (%s)", (platfor
       await Promise.race([gate, new Promise((r) => setTimeout(r, 1000))]);
       expect(done).toBe(true);
       expect(fs.readFileSync(t.abs("note.md"), "utf8")).toBe("whole");
+    });
+
+    // Owner, 2026-11-29, chapter 3. A batch write is plain file writes, so
+    // the crash-safe count did not see it: the new copy's start-up repair
+    // could run BEFORE the old copy's batch write ended. That write, refused
+    // part-way (the old copy is retired, its next store write throws), left
+    // its claim behind after the repair had looked — and every drain then
+    // waited 30 s on it and sent nothing, until the next start.
+    it("🔑 an old copy's batch write in flight → it waits, so the repair after it finds the claim that write left", async () => {
+      const t = vaultFor();
+      fs.writeFileSync(t.abs("a.md"), "edited\n");
+      const a = await newCopy(platform);
+      a.live.claimCurrentCopy();
+      const p = parkFirstWrite(t.vault);
+      const write = writerOf(a, p.vault)
+        .writeBatch([edited("a.md")])
+        .catch((e: unknown) => e);
+      await p.parked; // before its claim is on disk
+      const b = await newCopy(platform);
+      b.live.claimCurrentCopy(); // a is retired from here on
+      let done = false;
+      const start = b.live
+        .untilPreviousCopyStopped(10)
+        .then(() => claimerOf(b, t.vault).recoverStaleCommitClaims())
+        .then(() => (done = true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      p.release();
+      const outcome = await write;
+      // Refused part-way, at its first store write: a stop, never a failure.
+      expect(outcome).toBeInstanceOf(a.errors.RetiredCopyError);
+      await Promise.race([start, new Promise((r) => setTimeout(r, 2000))]);
+      expect(done).toBe(true);
+      expect(claimsLeft(t.root)).toEqual([]);
+    });
+
+    it("an old copy's fold into the last batch in flight → it waits, and goes when the fold ends", async () => {
+      const t = vaultFor();
+      fs.writeFileSync(t.abs("a.md"), "one\n");
+      const a = await newCopy(platform);
+      a.live.claimCurrentCopy();
+      await writerOf(a, t.vault).writeBatch([edited("a.md")]);
+      fs.writeFileSync(t.abs("b.md"), "two\n");
+      const p = parkFirstWrite(t.vault);
+      const fold = writerOf(a, p.vault).consolidateIntoTail([edited("b.md")]);
+      await p.parked;
+      const b = await newCopy(platform);
+      b.live.claimCurrentCopy();
+      let done = false;
+      const gate = b.live.untilPreviousCopyStopped(10).then(() => (done = true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+      p.release();
+      await fold.catch(() => {});
+      await Promise.race([gate, new Promise((r) => setTimeout(r, 1000))]);
+      expect(done).toBe(true);
+    });
+
+    it("the batch-write count goes back to zero when the write fails inside", async () => {
+      const t = vaultFor();
+      fs.writeFileSync(t.abs("a.md"), "edited\n");
+      const a = await newCopy(platform);
+      a.live.claimCurrentCopy();
+      const broken = new Proxy(t.vault, {
+        get: (tv, k, r) =>
+          k === "adapter"
+            ? new Proxy(tv.adapter, {
+                get: (ta, kk, rr) =>
+                  kk === "rename"
+                    ? async () => {
+                        throw new Error("disk full");
+                      }
+                    : Reflect.get(ta, kk, rr),
+              })
+            : Reflect.get(tv, k, r),
+      });
+      await expect(
+        writerOf(a, broken as Vault).writeBatch([edited("a.md")]),
+      ).rejects.toThrow("disk full");
+      const b = await newCopy(platform);
+      b.live.claimCurrentCopy();
+      let done = false;
+      await Promise.race([
+        b.live.untilPreviousCopyStopped(10).then(() => (done = true)),
+        new Promise((r) => setTimeout(r, 1000)),
+      ]);
+      expect(done).toBe(true);
     });
   });
 });

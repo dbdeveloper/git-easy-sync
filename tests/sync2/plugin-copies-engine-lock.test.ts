@@ -44,7 +44,12 @@ import { calculateGitBlobSHA } from "../../src/utils";
 const ID = "git-easy-sync";
 const PD = `.obsidian/plugins/${ID}`;
 const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
-const KEYS = ["git-easy-sync.current-copy", "git-easy-sync.atomic-writes-in-flight", "git-easy-sync.drains-in-flight"];
+const KEYS = [
+  "git-easy-sync.current-copy",
+  "git-easy-sync.atomic-writes-in-flight",
+  "git-easy-sync.batch-writes-in-flight",
+  "git-easy-sync.drains-in-flight",
+];
 
 function snapshot(root: string): Record<string, string> {
   const out: Record<string, string> = {};

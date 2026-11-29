@@ -45,9 +45,9 @@ export function leaveDrain(): void {
 //   refused.
 //
 //   THE GATE. Right after claiming, the new copy waits until no copy has
-//   work in flight — a drain (above) or a crash-safe write (below) — and
-//   only then repairs, sweeps or syncs. Nothing of its own runs yet, so what
-//   it waits for is the old copy's.
+//   work in flight — a drain (above), a crash-safe write or a Commit's batch
+//   write (below) — and only then repairs, sweeps or syncs. Nothing of its
+//   own runs yet, so what it waits for is the old copy's.
 //
 // The copy's identity is module state: main.js is evaluated afresh for every
 // copy, so every copy has its own. The place and the counts live on the
@@ -56,7 +56,8 @@ export function leaveDrain(): void {
 
 const CURRENT = Symbol.for("git-easy-sync.current-copy");
 const WRITES = Symbol.for("git-easy-sync.atomic-writes-in-flight");
-type Shared = { [CURRENT]?: object | null; [WRITES]?: number };
+const BATCH_WRITES = Symbol.for("git-easy-sync.batch-writes-in-flight");
+type Shared = { [CURRENT]?: object | null; [WRITES]?: number; [BATCH_WRITES]?: number };
 const shared = globalThis as Shared;
 
 const THIS_COPY: object = {};
@@ -93,6 +94,26 @@ export function leaveAtomicWrite(): void {
   shared[WRITES] = Math.max(0, atomicWritesInFlight() - 1);
 }
 
+// A Commit's batch write — a new batch or a fold into the last one — counted
+// from its first step to its end, however it ends (owner, 2026-11-29,
+// chapter 3). It is plain file writes, so the count above does not see it.
+// Without this the new copy's start-up repair of commit claims could look
+// BEFORE the old copy's batch write ended; refused part-way, that write left
+// its claim after the repair, and every drain then waited on it and sent
+// nothing until the next start. Counted, the repair runs after it and finds
+// what it left.
+export function batchWritesInFlight(): number {
+  return shared[BATCH_WRITES] ?? 0;
+}
+
+export function enterBatchWrite(): void {
+  shared[BATCH_WRITES] = batchWritesInFlight() + 1;
+}
+
+export function leaveBatchWrite(): void {
+  shared[BATCH_WRITES] = Math.max(0, batchWritesInFlight() - 1);
+}
+
 // No time limit (owner, 2026-11-27): the old copy's awaits fail as soon as
 // its onunload has run (the drain is cancelled, requests are aborted, the
 // worker client refuses), so the wait is the length of one write. Something
@@ -102,12 +123,13 @@ export function leaveAtomicWrite(): void {
 export async function untilPreviousCopyStopped(pollMs = 50, sayAfterMs = 3000): Promise<void> {
   const startedAt = Date.now();
   let said = false;
-  while (drainsInFlight() > 0 || atomicWritesInFlight() > 0) {
+  while (drainsInFlight() > 0 || atomicWritesInFlight() > 0 || batchWritesInFlight() > 0) {
     if (!said && Date.now() - startedAt >= sayAfterMs) {
       said = true;
       console.warn("[git-easy-sync] start waits: the previous copy of the plugin is still stopping", {
         drains: drainsInFlight(),
         crashSafeWrites: atomicWritesInFlight(),
+        batchWrites: batchWritesInFlight(),
       });
     }
     await new Promise((r) => setTimeout(r, pollMs));

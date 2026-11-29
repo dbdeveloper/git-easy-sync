@@ -525,6 +525,7 @@ export function forgetLiveDrainsAsAKillWould(): void {
   for (const k of [
     "git-easy-sync.drains-in-flight",
     "git-easy-sync.atomic-writes-in-flight",
+    "git-easy-sync.batch-writes-in-flight",
     "git-easy-sync.current-copy",
   ]) {
     delete (globalThis as Record<symbol, unknown>)[Symbol.for(k)];
