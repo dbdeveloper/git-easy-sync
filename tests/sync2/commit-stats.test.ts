@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import CommitStats, {
+  type CommitStatsData,
   costLine,
   forecastCheckMs,
   forecastMs,
@@ -70,6 +71,10 @@ describe("CommitStats", () => {
     path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "commit-stats.json");
   const make = (): CommitStats =>
     new CommitStats({ vault: vault as never, selfPluginId: PLUGIN_ID });
+  // The records in memory, copied — a test's window into the private state
+  // (production reads them only through line(), dotMs() and summary()).
+  const recordsOf = (s: CommitStats): CommitStatsData =>
+    JSON.parse(JSON.stringify((s as unknown as { data: CommitStatsData }).data)) as CommitStatsData;
 
   beforeEach(() => {
     dir = mkdtempSync(path.join(tmpdir(), "commit-stats-"));
@@ -84,7 +89,7 @@ describe("CommitStats", () => {
     s.record("hash", 500, 3);
     s.record("hash", 700, 99); // neither larger nor smaller — ignored
     s.record("hash", 5000, 40);
-    expect(s.snapshot().hash).toEqual({
+    expect(recordsOf(s).hash).toEqual({
       largest: { bytes: 5000, ms: 40 },
       smallest: { bytes: 500, ms: 3 },
     });
@@ -94,7 +99,7 @@ describe("CommitStats", () => {
     const s = make();
     s.record("read", 10, 1);
     s.record("write", 20, 2);
-    const snap = s.snapshot();
+    const snap = recordsOf(s);
     expect(snap.read.largest).toEqual({ bytes: 10, ms: 1 });
     expect(snap.write.largest).toEqual({ bytes: 20, ms: 2 });
     expect(snap.hash.largest).toBeNull();
@@ -104,11 +109,11 @@ describe("CommitStats", () => {
     const s = make();
     s.recordDot(100, 1000);
     s.recordDot(110, 1150); // +10% / +15% — kept
-    expect(s.snapshot().dot).toEqual({ entries: 100, ms: 1000 });
+    expect(recordsOf(s).dot).toEqual({ entries: 100, ms: 1000 });
     s.recordDot(100, 1300); // +30% time
-    expect(s.snapshot().dot).toEqual({ entries: 100, ms: 1300 });
+    expect(recordsOf(s).dot).toEqual({ entries: 100, ms: 1300 });
     s.recordDot(200, 1300); // +100% entries
-    expect(s.snapshot().dot).toEqual({ entries: 200, ms: 1300 });
+    expect(recordsOf(s).dot).toEqual({ entries: 200, ms: 1300 });
   });
 
   it("flush writes only when something changed; load reads it back", async () => {
@@ -124,7 +129,7 @@ describe("CommitStats", () => {
 
     const t = make();
     await t.load();
-    expect(t.snapshot()).toEqual(s.snapshot());
+    expect(recordsOf(t)).toEqual(recordsOf(s));
     expect(t.hasAny()).toBe(true);
   });
 
@@ -152,8 +157,8 @@ describe("CommitStats", () => {
     await s.flush();
     const t = make();
     await t.load();
-    expect(t.snapshot().hash.largest).toBeNull();
-    expect(t.snapshot().read.largest).toEqual({ bytes: 1, ms: 1 });
+    expect(recordsOf(t).hash.largest).toBeNull();
+    expect(recordsOf(t).read.largest).toEqual({ bytes: 1, ms: 1 });
   });
 
   it("line(): null without records; with them, forecastMs on it gives the line's value", () => {

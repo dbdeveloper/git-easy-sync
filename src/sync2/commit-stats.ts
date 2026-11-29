@@ -277,10 +277,6 @@ export default class CommitStats {
     };
   }
 
-  snapshot(): CommitStatsData {
-    return JSON.parse(JSON.stringify(this.data)) as CommitStatsData;
-  }
-
   // Written only when a record changed. Best effort: a failed write
   // keeps the numbers in memory and tries again on the next flush.
   async flush(): Promise<void> {
