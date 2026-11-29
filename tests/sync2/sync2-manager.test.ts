@@ -1152,6 +1152,38 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(await manager.queueDepth()).toBe(0);
     });
 
+    // The batch was already in the queue when its only file was dropped
+    // (edited again between the writer's two reads): it leaves the queue at
+    // once, so nothing waits to be sent and the badge shows nothing.
+    it("every file edited again between the writer's two reads → 'Nothing to commit', and no batch waits to be sent", async () => {
+      fs.writeFileSync(path.join(dir, "hot.md"), "pass1\n");
+      let reads = 0;
+      const real = vault.adapter as unknown as { readBinary: (p: string) => Promise<ArrayBuffer> };
+      const editedBetweenReads = {
+        configDir: vault.configDir,
+        adapter: {
+          ...real,
+          readBinary: async (p: string) =>
+            p === "hot.md" && ++reads === 2 ? (new TextEncoder().encode("edited again\n").buffer as ArrayBuffer) : real.readBinary(p),
+        },
+      };
+      deps.batchWriter = new BatchWriter({
+        workerClient: new WorkerClient(),
+        vault: editedBetweenReads as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore: deps.syncStore,
+        autoCanonicalize: () => false,
+        logger: { info: () => {}, warn: () => {} },
+      });
+      manager = new Sync2Manager(deps);
+      findChangesResult = [modified("hot.md")];
+      await manager.commitOnly();
+      expect(reads).toBe(2);
+      expect(notices.committed).toEqual([]);
+      expect(notices.noChanges).toBe(1);
+      expect(await manager.queueDepth()).toBe(0);
+    });
+
     it("'Consolidate commits' on: the fold counts only its own files that made it in", async () => {
       deps.accumulateOfflineSyncs = () => true;
       deps.batchWriter = realWriterFor();

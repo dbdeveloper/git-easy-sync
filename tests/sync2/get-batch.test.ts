@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { Vault } from "../../mock-obsidian";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
 import BatchClaimer from "../../src/sync2/get-batch";
 import {
@@ -353,4 +353,176 @@ describe("BatchClaimer (§VIII H)", () => {
     await makeClaimer().recoverStaleCommitClaims();
     expect(warnings).toEqual([]);
   });
+
+  // ── A batch that leaves the queue while the drain waits on it ─────
+  //
+  // Owner, 2026-11-29 (chapter 3). Two things take a batch out of the
+  // queue while its Commit marker is up: the Commit itself, when every
+  // file in the batch was edited again between its two reads and nothing
+  // is left in it; and the repair after a failed Commit, which discards a
+  // batch whose list never finished. A drain waiting on that marker then
+  // finds no folder, and takes the next batch.
+  //
+  // `strict`: Obsidian's own adapter, read from its app.js (1.14.5) — on
+  // the computer a write into a folder that is gone throws (fs writeFile),
+  // and so does removing a folder that is gone (fs rm, no force); on the
+  // phone the write is Capacitor's writeFile without `recursive`.
+  // mock-obsidian's write makes the missing folders instead and its rmdir
+  // of a missing folder returns quietly — that hid the defect. The lenient
+  // shape is run as well, in case a phone behaves like it.
+  describe.each([
+    ["strict, as Obsidian", true],
+    ["lenient, as the mock", false],
+  ] as const)("🔑 a batch taken out of the queue while the drain waits — %s", (_shape, strict) => {
+    const enoent = (p: string) =>
+      Object.assign(new Error(`ENOENT: no such file or directory, '${p}'`), { code: "ENOENT" });
+    // `beforeClaim`: runs right before the drain writes its `.attempted`.
+    const claimerOver = (hooks: { onSleep?: () => void; beforeClaim?: () => void }): BatchClaimer => {
+      const real = vault.adapter;
+      const adapter = {
+        ...real,
+        write: async (p: string, data: string) => {
+          if (p.endsWith(`/${ATTEMPTED_MARKER}`)) hooks.beforeClaim?.();
+          if (strict && !fs.existsSync(path.dirname(path.join(dir, p)))) throw enoent(p);
+          return real.write(p, data);
+        },
+        rmdir: async (p: string, recursive?: boolean) => {
+          if (strict && !fs.existsSync(path.join(dir, p))) throw enoent(p);
+          return real.rmdir(p, recursive);
+        },
+      };
+      return new BatchClaimer({
+        vault: { configDir: vault.configDir, adapter } as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore,
+        logger: { info: () => {}, warn: (m) => warnings.push(m) },
+        pollMs: 300,
+        warnAfterMs: 5000,
+        giveUpAfterMs: 30_000,
+        sleep: async (ms) => {
+          clock += ms;
+          hooks.onSleep?.();
+        },
+        now: () => clock,
+      });
+    };
+    const takenOut = (bdir: string) => fs.rmSync(bdir, { recursive: true, force: true });
+
+    it("gone while the drain waits on its marker → the next batch is claimed", async () => {
+      const sha = await putBlob("x");
+      const first = writeBatch("20260830T1", [{ path: "a.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+      fs.writeFileSync(path.join(first, ATTEMPTED_COMMIT_MARKER), "");
+      writeBatch("20260830T2", [{ path: "b.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+
+      const claimed = await claimerOver({ onSleep: () => takenOut(first) }).getBatch();
+      expect(claimed!.id).toBe("20260830T2");
+      expect(fs.existsSync(first), "no folder made again for the claim").toBe(false);
+      expect(fs.existsSync(path.join(queueAbs(), "20260830T2", ATTEMPTED_MARKER))).toBe(true);
+    });
+
+    it("…and when it was the only batch → nothing to claim, no error", async () => {
+      const sha = await putBlob("x");
+      const only = writeBatch("20260830T1", [{ path: "a.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+      fs.writeFileSync(path.join(only, ATTEMPTED_COMMIT_MARKER), "");
+
+      expect(await claimerOver({ onSleep: () => takenOut(only) }).getBatch()).toBeNull();
+      expect(fs.existsSync(only)).toBe(false);
+    });
+
+    it("gone while the drain waits the SECOND time (its own claim already inside) → the next batch", async () => {
+      const sha = await putBlob("x");
+      const first = writeBatch("20260830T1", [{ path: "a.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+      writeBatch("20260830T2", [{ path: "b.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+      // The Commit claims the batch in the gap before the drain's claim
+      // (both markers up), then takes it out while the drain waits.
+      let sneaked = false;
+      const claimed = await claimerOver({
+        beforeClaim: () => {
+          if (sneaked) return;
+          sneaked = true;
+          fs.writeFileSync(path.join(first, ATTEMPTED_COMMIT_MARKER), "");
+        },
+        onSleep: () => takenOut(first),
+      }).getBatch();
+      expect(claimed!.id).toBe("20260830T2");
+      expect(fs.existsSync(first)).toBe(false);
+    });
+
+    it("gone in the gap between the drain's look and its claim → the next batch", async () => {
+      const sha = await putBlob("x");
+      const first = writeBatch("20260830T1", [{ path: "a.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+      writeBatch("20260830T2", [{ path: "b.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+      let once = false;
+      const claimed = await claimerOver({
+        beforeClaim: () => {
+          if (once) return;
+          once = true;
+          takenOut(first);
+        },
+      }).getBatch();
+      expect(claimed!.id).toBe("20260830T2");
+      expect(fs.existsSync(first)).toBe(false);
+    });
+  });
+
+  // The repair's discard takes the folder out of the queue in ONE step
+  // (a rename into the staging area), then removes it there — never file
+  // by file in place, where a waiting drain could see the marker gone and
+  // the folder still standing, and claim it. On both platforms (the phone's
+  // rename never overwrites): the staging area may be gone (the start-up
+  // repair removes it), or hold a leftover of an earlier stop.
+  describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+    "🔑 a discarded batch leaves the queue in one step ($platform)",
+    ({ platform }) => {
+      beforeEach(() => setMockPlatform(platform));
+      afterEach(() => setMockPlatform("desktop"));
+
+      const stagingAbs = (): string => path.join(queueAbs(), "..", "push-queue-staging");
+
+      it("a torn batch: one rename out of the queue, nothing removed inside it there", async () => {
+        const bad = path.join(queueAbs(), "20260830T1");
+        fs.mkdirSync(bad, { recursive: true });
+        fs.writeFileSync(path.join(bad, BATCH_META_FILE), '{"v":1,"id":"20260'); // torn
+        fs.writeFileSync(path.join(bad, ATTEMPTED_COMMIT_MARKER), "");
+        const ops: string[] = [];
+        const real = vault.adapter as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+        const logged: Record<string, unknown> = { ...real };
+        for (const m of ["write", "rename", "remove", "rmdir", "mkdir"]) {
+          logged[m] = async (...a: unknown[]) => {
+            ops.push(`${m} ${a.slice(0, 2).join(" → ")}`);
+            return real[m](...a);
+          };
+        }
+        const claimer = new BatchClaimer({
+          vault: { configDir: vault.configDir, adapter: logged } as never,
+          selfPluginId: PLUGIN_ID,
+          syncStore,
+          logger: { info: () => {}, warn: (m) => warnings.push(m) },
+        });
+
+        await claimer.recoverStaleCommitClaims();
+
+        expect(fs.existsSync(bad)).toBe(false);
+        const inQueue = ops.filter((o) => o.split(" → ")[0].includes("/push-queue/20260830T1"));
+        expect(inQueue).toHaveLength(1);
+        expect(inQueue[0]).toMatch(/^rename .*\/push-queue\/20260830T1 → .*\/push-queue-staging\//);
+        expect(fs.existsSync(stagingAbs()) ? fs.readdirSync(stagingAbs()) : []).toEqual([]);
+      });
+
+      it("a leftover of an earlier stop in the staging area does not block it", async () => {
+        const bad = path.join(queueAbs(), "20260830T1");
+        fs.mkdirSync(bad, { recursive: true });
+        fs.writeFileSync(path.join(bad, BATCH_META_FILE), "torn");
+        // Same folder name already in staging (a stop between an earlier
+        // rename and its removal); the discard runs inside a drain's
+        // claim here, after the start-up sweep.
+        fs.mkdirSync(path.join(stagingAbs(), "20260830T1.removed"), { recursive: true });
+        fs.writeFileSync(path.join(stagingAbs(), "20260830T1.removed", "meta.json"), "old");
+
+        expect(await makeClaimer().getBatch()).toBeNull();
+        expect(fs.existsSync(bad)).toBe(false);
+        expect(fs.readdirSync(stagingAbs())).toEqual([]);
+      });
+    },
+  );
 });

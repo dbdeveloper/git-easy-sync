@@ -37,7 +37,7 @@ import { writeSettingsCopyIfChanged } from "../../src/sync2/settings-copy";
 import { writeNetworkErrorMark } from "../../src/sync2/network-boundary";
 import { removeResetMarker, wipeRuntimeDir } from "../../src/sync2/reset";
 import { discardStagedSelfUpdate } from "../../src/sync2/plugin-update-bootloader";
-import BatchClaimer from "../../src/sync2/get-batch";
+import BatchClaimer, { takeBatchOutOfQueue } from "../../src/sync2/get-batch";
 import { atomicWriteFile } from "../../src/sync2/atomic-write";
 import { calculateGitBlobSHA } from "../../src/utils";
 
@@ -79,6 +79,9 @@ describe.each(["desktop", "mobile"] as const)("🔑 a retired copy's engine writ
     claimCurrentCopy();
     fs.mkdirSync(path.join(root, PD, ".runtime"), { recursive: true });
     fs.writeFileSync(path.join(root, "note.md"), "note");
+    // A batch in the queue (what taking a batch out of the queue would move).
+    fs.mkdirSync(path.join(root, PD, ".runtime/push-queue/20260101000000000"), { recursive: true });
+    fs.writeFileSync(path.join(root, PD, ".runtime/push-queue/20260101000000000/meta.json"), "{}");
     // A staged build of ours (what a Reset throws away).
     fs.writeFileSync(path.join(root, PD, "main.ges-tmp.js"), "new build");
     fs.writeFileSync(path.join(root, PD, ".main.js.ges-tmp."), "sha");
@@ -130,6 +133,7 @@ describe.each(["desktop", "mobile"] as const)("🔑 a retired copy's engine writ
     ["reset: throw the staged build of ours away", () => discardStagedSelfUpdate(vault.adapter as never, PD)],
     ["batch claimer: claim", () => new BatchClaimer({ vault: vault as never, selfPluginId: ID, syncStore: new SyncStore({ vault: vault as never, selfPluginId: ID }) } as never).getBatch()],
     ["batch claimer: start-up repair", () => new BatchClaimer({ vault: vault as never, selfPluginId: ID, syncStore: new SyncStore({ vault: vault as never, selfPluginId: ID }) } as never).recoverStaleCommitClaims()],
+    ["batch queue: take a batch out", () => takeBatchOutOfQueue(vault as never, ID, `${PD}/.runtime/push-queue/20260101000000000`)],
   ];
 
   it.each(cases)("%s → refused, the disk unchanged", async (_name, call) => {
@@ -173,6 +177,7 @@ describe("🔑 pin: every guarded write function starts with refuseIfRetired()",
     ["get-batch.ts", /async getBatch\(\): Promise<ClaimedBatch \| null> \{/],
     ["get-batch.ts", /async recoverStaleCommitClaims\(\): Promise<void> \{/],
     ["get-batch.ts", /private async repairDir\(dir: string\)/],
+    ["get-batch.ts", /export async function takeBatchOutOfQueue\(/],
     ["gitignore-migration.ts", /^async function finish\(/m],
     ["gitignore-migration.ts", /export async function runMigrationResume\(/],
     ["gitignore-migration.ts", /export async function runMigrationFull\(/],

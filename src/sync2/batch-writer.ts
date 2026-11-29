@@ -68,6 +68,7 @@ import {
   QUEUE_STAGING_DIRNAME,
 } from "./batch-metafile";
 import { enterBatchWrite, leaveBatchWrite, refuseIfRetired } from "./live-drains";
+import { takeBatchOutOfQueue } from "./get-batch";
 
 // Owner decision 2026-08-30: `[commit]` slices changes into batches of
 // at most 100 paths. Consolidation honours the same cap — a merge that
@@ -137,14 +138,18 @@ export default class BatchWriter {
     this.stagingRoot = normalizePath(
       `${deps.vault.configDir}/plugins/${deps.selfPluginId}/${QUEUE_STAGING_DIRNAME}`,
     );
+    this.selfPluginId = deps.selfPluginId;
   }
 
   private readonly queueRoot: string;
   private readonly stagingRoot: string;
+  private readonly selfPluginId: string;
 
   // Append a NEW batch for `changes`. Returns the batch id, or null when
-  // nothing was written: `changes` is empty, or every file in it was gone
-  // before the writer read it — no batch is made with nothing in it.
+  // nothing was written: `changes` is empty, every file in it was gone
+  // before the writer read it (no batch is made), or every file was edited
+  // again between the writer's two reads (the batch leaves the queue at
+  // once) — no batch is left with nothing in it.
   // `recorded` gets the paths that made it into the batch: what the Commit
   // counts (owner, 2026-11-29, chapter 3). A file skipped (gone) or dropped
   // (edited again between the two reads) is not among them.
@@ -211,6 +216,15 @@ export default class BatchWriter {
     await this.releaseHandedOff(meta);
     // …then the bytes.
     const kept = await this.writeBlobs(dir, meta);
+    if (kept.length === 0) {
+      // Every file was edited again between the two reads (a deletion is
+      // never dropped, so none was in it). The batch leaves the queue in one
+      // step with its marker still up — a drain waiting on it takes the
+      // next one — and the next Commit records the files (owner,
+      // 2026-11-29, chapter 3).
+      await takeBatchOutOfQueue(this.vault, this.selfPluginId, dir);
+      return null;
+    }
 
     await this.vault.adapter.remove(`${dir}/${ATTEMPTED_COMMIT_MARKER}`);
     recorded?.(kept.map((e) => e.path));
@@ -219,7 +233,8 @@ export default class BatchWriter {
 
   // Fold `changes` into the TAIL batch (offline-accumulate: a streak
   // of commits while disconnected coalesces into one). Returns the
-  // tail id, or null when the caller must append a new batch instead:
+  // tail id (also when the fold left it empty and took it out of the
+  // queue), or null when the caller must append a new batch instead:
   // queue empty, tail claimed by the drain (`.attempted`), tail
   // vanished mid-claim, or tail's metafile unreadable (left for the
   // claimer's crash recovery — the writer never repairs).
@@ -317,6 +332,15 @@ export default class BatchWriter {
     );
     await this.releaseHandedOff(updated);
     const kept = await this.writeBlobs(tailDir, updated);
+    if (kept.length === 0) {
+      // Every entry was replaced by one of `changes` and dropped (edited
+      // again between the two reads): the batch is empty. It leaves the
+      // queue as in writeBatch, and the tail id is still returned — the
+      // changes were dealt with, nothing to append; the next Commit records
+      // them.
+      await takeBatchOutOfQueue(this.vault, this.selfPluginId, tailDir);
+      return meta.id;
+    }
 
     await this.removeIfExists(marker);
     const mine = new Set(fresh.map((e) => e.path));

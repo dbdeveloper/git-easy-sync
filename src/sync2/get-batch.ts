@@ -11,7 +11,12 @@
 // mark) resolves by waiting, never by both proceeding.
 //
 // Waiting is deliberate, not skipping: skipping a non-empty older
-// dir would break FIFO and with it I1.
+// dir would break FIFO and with it I1. The one exception is a batch
+// that LEFT the queue while the drain waited on it (owner, 2026-11-29,
+// chapter 3): a Commit whose batch ended with nothing in it, or the
+// repair after a failed Commit discarding a batch whose list never
+// finished, took it out — the drain takes the next one. Such a batch
+// leaves in ONE step (takeBatchOutOfQueue), never file by file.
 //
 // CRASH_RECOVERY (a `.attempted-commit` left by a crashed commit):
 // - metafile incomplete → nothing in the dir can be trusted; the dir
@@ -143,28 +148,31 @@ export default class BatchClaimer {
 
     // Commit is consolidating into this dir right now — wait, don't
     // skip (FIFO / I1).
-    if (
-      (await this.vault.adapter.exists(
-        `${dir}/${ATTEMPTED_COMMIT_MARKER}`,
-      )) &&
-      !(await this.waitForCommitMarker(dir))
-    ) {
-      return null;
+    if (await this.vault.adapter.exists(`${dir}/${ATTEMPTED_COMMIT_MARKER}`)) {
+      if (!(await this.waitForCommitMarker(dir))) return null;
+      // The Commit may have taken the batch out of the queue meanwhile
+      // (see the header) → the next one.
+      if (!(await this.vault.adapter.exists(dir))) return this.getBatch();
     }
 
-    // Our claim BEFORE the decisive check (Peterson).
-    await this.vault.adapter.write(`${dir}/${ATTEMPTED_MARKER}`, "");
+    // Our claim BEFORE the decisive check (Peterson). Never into a folder
+    // that is gone: Obsidian's write throws there, on the computer and on
+    // the phone (its write makes no missing folder) — taken out in the gap
+    // since the look above → the next batch.
+    try {
+      await this.vault.adapter.write(`${dir}/${ATTEMPTED_MARKER}`, "");
+    } catch (err) {
+      if (!(await this.vault.adapter.exists(dir))) return this.getBatch();
+      throw err;
+    }
 
     // TOCTOU window: commit claimed between our first check and
     // markAttempted → both flags up → we wait for commit to finish
-    // (consolidate-and-release, or back off to a NEW dir and release).
-    if (
-      (await this.vault.adapter.exists(
-        `${dir}/${ATTEMPTED_COMMIT_MARKER}`,
-      )) &&
-      !(await this.waitForCommitMarker(dir))
-    ) {
-      return null;
+    // (consolidate-and-release, back off to a NEW dir and release, or
+    // take an emptied batch out of the queue → the next one).
+    if (await this.vault.adapter.exists(`${dir}/${ATTEMPTED_COMMIT_MARKER}`)) {
+      if (!(await this.waitForCommitMarker(dir))) return null;
+      if (!(await this.vault.adapter.exists(dir))) return this.getBatch();
     }
 
     // Safe to read — commit either never touched this dir or has
@@ -187,12 +195,13 @@ export default class BatchClaimer {
   // never faces a marker that will never clear.
   async recoverStaleCommitClaims(): Promise<void> {
     refuseIfRetired();
-    // Staged batch dirs (QUEUE_STAGING_DIRNAME) first. One can only
-    // outlive its writeBatch through a crash between its mkdir and the
-    // rename into the queue — and at that point it holds nothing but
-    // the `.attempted-commit` marker: no metafile, no content. Nothing
-    // to repair, so the whole staging area goes; the vault still holds
-    // the changes and the next commit re-detects them (§12.6).
+    // Staged batch dirs (QUEUE_STAGING_DIRNAME) first. One outlives its
+    // step only through a stop: a new batch's between its mkdir and the
+    // rename into the queue — holding nothing but the `.attempted-commit`
+    // marker: no metafile, no content — or a batch taken out of the queue
+    // (`<id>.removed`, takeBatchOutOfQueue) before its removal there.
+    // Nothing to repair, so the whole staging area goes; the vault still
+    // holds the changes and the next commit re-detects them (§12.6).
     const staging = normalizePath(
       `${this.vault.configDir}/plugins/${this.selfPluginId}/${QUEUE_STAGING_DIRNAME}`,
     );
@@ -289,7 +298,7 @@ export default class BatchClaimer {
           "the vault still holds the content and the next commit re-detects it",
         { dir },
       );
-      await this.vault.adapter.rmdir(dir, true);
+      await takeBatchOutOfQueue(this.vault, this.selfPluginId, dir);
       return null;
     }
 
@@ -345,5 +354,32 @@ export default class BatchClaimer {
     // May be empty if every entry dropped — the claiming caller skips
     // it (§11 П11 empty-batch skip).
     return repairedMeta;
+  }
+}
+
+// Takes a batch folder out of the queue in ONE step — a rename into the
+// staging area — and only then removes it there (owner, 2026-11-29,
+// chapter 3). A recursive remove in place takes the folder apart file by
+// file (Obsidian's desktop rmdir is fs.rm): a drain waiting on its
+// `.attempted-commit` could see the marker gone while the folder still
+// stands, claim it, and lose it under its claim. After the rename the
+// queue holds the whole folder or none of it, and the folder leaves with
+// its marker still up. Used for a batch the repair discards and for one a
+// Commit left with nothing in it (batch-writer.ts).
+export async function takeBatchOutOfQueue(vault: Vault, selfPluginId: string, dir: string): Promise<void> {
+  refuseIfRetired();
+  const staging = normalizePath(`${vault.configDir}/plugins/${selfPluginId}/${QUEUE_STAGING_DIRNAME}`);
+  // The start-up repair removes the whole staging area.
+  if (!(await vault.adapter.exists(staging))) await vault.adapter.mkdir(staging);
+  const out = `${staging}/${dir.slice(dir.lastIndexOf("/") + 1)}.removed`;
+  // A leftover of an earlier stop between these two steps. Obsidian's
+  // rename never overwrites, on the computer either.
+  if (await vault.adapter.exists(out)) await vault.adapter.rmdir(out, true);
+  await vault.adapter.rename(dir, out);
+  try {
+    await vault.adapter.rmdir(out, true);
+  } catch {
+    // Already out of the queue — what is left in staging is cleared by
+    // the start-up repair.
   }
 }

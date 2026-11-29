@@ -1239,7 +1239,7 @@ export class Sync2Manager {
     } else {
       // Every file was gone, or edited again, before the writer read it.
       this.deps.onNoLocalChanges?.((await this.listQueueIds()).length > 0);
-      this.deps.logger.info("Sync2 commit pass: nothing to commit — the changed files were gone before they were written");
+      this.deps.logger.info("Sync2 commit pass: nothing to commit — the changed files were gone, or edited again, before they were written");
     }
     return enqueued;
   }

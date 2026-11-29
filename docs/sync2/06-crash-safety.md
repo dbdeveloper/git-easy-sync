@@ -308,11 +308,25 @@ before they look at the other's. A Commit that finds the last batch claimed by a
 `.attempted-commit` on the oldest batch waits and never skips to a later one. Batches
 therefore leave the queue in order, and no fold lands in a batch that is being sent.
 
+The one exception is a batch that leaves the queue while the drain waits on it (owner,
+2026-11-29). Two things take a batch out with its marker up: a Commit whose batch
+ended with nothing in it, because every file in it was edited again between the
+Commit's two reads of it (below), and the repair after a failed Commit, which discards a
+batch whose metafile never finished (§6.5). The drain then takes the next batch. It
+never writes its own marker into a folder that is gone: Obsidian refuses that write,
+on the computer and on the phone alike, so before this the Sync failed there. A batch
+leaves the queue in one step — renamed into `push-queue-staging/` with its marker
+still up, and removed there — and is never taken apart file by file in place, where a
+waiting drain could see the marker gone while the folder still stands and claim what
+is about to vanish.
+
 Folding a Commit into the last batch rewrites its metafile with the crash-safe write
 (owner, 2026-11-22). Before that it was a plain rewrite, and a stop inside it could
-destroy every Commit already folded into the batch. One rewrite is still plain: when a
-file changes between the Commit's hashing and its storing of contents, its entry is
-dropped and the metafile rewritten in place — new batch or fold alike (open, §6.9).
+destroy every Commit already folded into the batch. The other rewrite is crash-safe
+too (2026-11-27): when a file changes between the Commit's hashing and its storing of
+contents, its entry is dropped and the metafile rewritten — new batch or fold alike.
+The next Commit records that file. When the dropped entries were all the batch held,
+the batch leaves the queue at once, as above, and the Commit counts none of them.
 
 ### Plain writes
 
@@ -484,6 +498,7 @@ Obsidian's own, and `.gitkeep`, which is empty.
 | Inside the canonical rewrite of a note | staged copy and marker | start-up sweep installs the rewrite | nothing; GitHub gets the canonical note, never a cut-off one | `batch-writer.test.ts`; real GitHub (§6.11) — both on the desktop and the phone shape |
 | A new batch, before it entered the queue | `push-queue-staging/<id>/` | start: removed | nothing; the changes are found again | `get-batch.test.ts` |
 | A new batch in the queue, metafile missing or unreadable | the folder, marker up | start: the batch is discarded | nothing; the changes are found again (their Commit dates are lost) | `get-batch.test.ts` |
+| A batch taken out of the queue (left empty, or discarded), not yet removed | `push-queue-staging/<id>.removed/` | start: removed | nothing; it held nothing to send | `get-batch.test.ts` |
 | Metafile written, some contents missing | marker up | start (or the same Commit after an error, below): each missing content is taken again from the vault if size and fingerprint match, else its entry is dropped | an entry whose file changed since is dropped; the next Commit records the file as it is now | `batch-writer.test.ts`, `get-batch.test.ts` |
 | Batch complete, marker still up | marker | start: the marker is removed | nothing | `get-batch.test.ts` |
 | Inside a fold into the last batch | the metafile's staged copy or backup, marker up | the start (or the same Commit after an error) puts a whole metafile back — `meta.json` itself if it reads, else the new staged copy, else the old backup | at worst the fold is lost, and its changes are found again | `batch-writer.test.ts` |
@@ -939,6 +954,7 @@ more Reset.
 | progress log | `.runtime/vault-step-progress.jsonl` |
 | recheck list | `.runtime/.recheck-paths` (and `.recheck-paths.rewriting`) |
 | a batch's markers | `.attempted-commit` (a Commit writes it), `.attempted` (a drain claimed it) |
+| a batch leaving the queue in one step | `takeBatchOutOfQueue` (`get-batch.ts`): renamed to `push-queue-staging/<id>.removed/`, removed there |
 | Reset markers | `.reset-in-progress`, `.reset-keep-settings-in-progress` (in the plugin's folder, outside `.runtime/`) |
 | (a) process stop / (b) power loss | the same letters in code comments and tests |
 | H1–H18, Q4 | the defect labels of the review that produced this chapter, used in code comments, tests and commit messages |
@@ -955,6 +971,15 @@ more Reset.
 - **Every write point.** The Commit's batch write and fold are stopped at each write
   in turn (`batch-writer.test.ts`); the drain's batch with a clean edit and the first
   conflict at each request to GitHub (`drain-conflicts.test.ts`, the H1 cells).
+- **A batch that leaves the queue while a drain waits** (§6.3). `get-batch.test.ts`
+  takes the batch away at each point where the drain resumes — after its first wait,
+  between its look and its claim, after its second wait — on an adapter shaped like
+  Obsidian's (a write into a folder that is gone throws, and so does removing one)
+  and on the mock's lenient one, and pins that a discarded batch leaves the queue by
+  one rename, on both platforms. `batch-writer.test.ts` empties a new batch and a fold,
+  with and without a staging folder, and pins that the marker is never taken down in
+  place; `sync2-manager.test.ts` pins that nothing then waits to be sent. Proven in
+  unit tests only: the integration fixture's write makes missing folders, as the mock does.
 - **Real GitHub.** `tests/integration/scenarios/sync2/crash-safety/crash-safety.test.ts`
   runs seven cases on the desktop and the phone shape: a failed in-place write during
   a pull, a kill inside it, a torn staged copy, a kill inside the canonical rewrite,
@@ -965,7 +990,7 @@ more Reset.
 - **Two copies of the plugin** (§6.7). `tests/sync2/plugin-copies.test.ts` builds two
   copies from two module graphs over one shared global object (as Obsidian evaluates
   `main.js` afresh per copy): the lock, the write that finishes whole, the start-up
-  wait and its console line. `tests/sync2/plugin-copies-engine-lock.test.ts` calls 27
+  wait and its console line. `tests/sync2/plugin-copies-engine-lock.test.ts` calls 28
   of the engine's write operations from a retired copy (refused, disk unchanged) and
   pins that every write function it lists starts with the check.
   `tests/main-reload-queue.test.ts` runs `main.ts`'s real entry points: each of the

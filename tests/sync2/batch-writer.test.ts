@@ -250,6 +250,72 @@ describe("BatchWriter (Phase 2 group B)", () => {
       expect(readMeta(id!).entries.map((e) => e.path)).toEqual(["a.md", "c.md"]);
       expect(recorded).toEqual(["c.md"]);
     });
+
+    // A batch already in the queue that ends with nothing in it (owner,
+    // 2026-11-29, chapter 3): it leaves the queue at once — in one step,
+    // with its marker still up, so a drain waiting on it takes the next
+    // batch (get-batch.ts) — and the next Commit records the files.
+    it("🔑 every file edited between the two reads → no batch at all, nothing recorded", async () => {
+      putVaultFile("hot.md", "pass1\n");
+      const recorded: string[] = [];
+      const id = await makeWriter({ vault: editedBetweenReads("hot.md") }).writeBatch(
+        [modified("hot.md")],
+        (paths) => recorded.push(...paths),
+      );
+      expect(id).toBeNull();
+      expect(queued()).toEqual([]);
+      expect(staged()).toEqual([]);
+      expect(recorded).toEqual([]);
+    });
+
+    it("🔑 a fold that leaves the last batch with nothing in it removes that batch", async () => {
+      putVaultFile("hot.md", "v1\n");
+      const id = await makeWriter().writeBatch([modified("hot.md")]);
+      putVaultFile("hot.md", "v2\n");
+      const recorded: string[] = [];
+      // Its new version replaces the old one in the batch, then is dropped:
+      // edited again between the two reads. The next Commit records it.
+      expect(
+        await makeWriter({ vault: editedBetweenReads("hot.md") }).consolidateIntoTail(
+          [modified("hot.md")],
+          (paths) => recorded.push(...paths),
+        ),
+      ).toBe(id);
+      expect(queued()).toEqual([]);
+      expect(staged()).toEqual([]);
+      expect(recorded).toEqual([]);
+    });
+
+    it("…also with no staging area left (the start-up repair removes it)", async () => {
+      putVaultFile("hot.md", "v1\n");
+      await makeWriter().writeBatch([modified("hot.md")]);
+      fs.rmSync(path.join(queueAbs(), "..", "push-queue-staging"), { recursive: true, force: true });
+      putVaultFile("hot.md", "v2\n");
+      await makeWriter({ vault: editedBetweenReads("hot.md") }).consolidateIntoTail([modified("hot.md")]);
+      expect(queued()).toEqual([]);
+      expect(staged()).toEqual([]);
+    });
+
+    it("🔑 the emptied batch leaves the queue in ONE step, its marker never taken down first", async () => {
+      putVaultFile("hot.md", "pass1\n");
+      const ops: string[] = [];
+      let reads = 0;
+      const logged = wrapVault(
+        {
+          readBinary: async (p: unknown) => {
+            if (p === "hot.md" && ++reads === 2) return enc("edited again\n");
+            return (vault.adapter as { readBinary: (q: string) => Promise<ArrayBuffer> }).readBinary(p as string);
+          },
+        },
+        ops,
+      );
+      expect(await makeWriter({ vault: logged }).writeBatch([modified("hot.md")])).toBeNull();
+      const inQueue = ops.filter((o) => /^(write|writeBinary|remove|rmdir|rename|mkdir):.*\/push-queue\/\d{17}/.test(o));
+      expect(inQueue.filter((o) => o.startsWith("remove:") && o.endsWith("/.attempted-commit")), "marker taken down in place").toEqual([]);
+      expect(inQueue.filter((o) => o.startsWith("rmdir:")), "folder removed in place").toEqual([]);
+      expect(inQueue.filter((o) => /^rename:.*\/push-queue\/\d{17}$/.test(o)), "out of the queue by one rename").toHaveLength(1);
+      expect(queued()).toEqual([]);
+    });
   });
 
   // ── §12.4 order + R3b claim ───────────────────────────────────────
@@ -930,7 +996,7 @@ describe("BatchWriter (Phase 2 group B)", () => {
     expect(fs.readFileSync(path.join(dir, "legacy.csv"))).toEqual(cp1251);
   });
 
-  it("file mutated between hash pass and blob pass → entry dropped LOUDLY, store never poisoned", async () => {
+  it("file mutated between hash pass and blob pass → entry dropped LOUDLY, store never poisoned, the emptied batch gone", async () => {
     putVaultFile("hot.md", "pass1\n");
     let reads = 0;
     const mutatingVault = wrapVault({
@@ -949,7 +1015,9 @@ describe("BatchWriter (Phase 2 group B)", () => {
     const id = await makeWriter({ vault: mutatingVault }).writeBatch([
       modified("hot.md"),
     ]);
-    expect(readMeta(id!).entries).toHaveLength(0);
+    // Nothing left in the batch → it left the queue (owner, 2026-11-29).
+    expect(id).toBeNull();
+    expect(fs.existsSync(queueAbs()) ? fs.readdirSync(queueAbs()) : []).toEqual([]);
     expect(fs.existsSync(storeAbs())).toBe(false);
     expect(warnings.some((w) => w.includes("between hash and blob"))).toBe(
       true,
