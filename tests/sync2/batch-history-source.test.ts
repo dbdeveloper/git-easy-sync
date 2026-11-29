@@ -57,12 +57,10 @@ describe("BatchHistorySource", () => {
     path: p,
     size: 0,
     mtime: 0,
-    previousRemoteSha: "prev",
   });
   const deleted = (p: string): FileChange => ({
     kind: "deleted",
     path: p,
-    previousRemoteSha: "prev",
   });
 
   beforeEach(() => {

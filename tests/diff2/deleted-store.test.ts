@@ -225,7 +225,7 @@ describe("DeletedStore (§5.2.1)", () => {
       },
     });
     await writer.writeBatch([
-      { kind: "deleted", path: "note.md", previousRemoteSha: "prev" },
+      { kind: "deleted", path: "note.md" },
     ]);
 
     // AFTER: the bin has let go, and the queue holds the reference.

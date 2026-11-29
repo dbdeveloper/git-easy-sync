@@ -1315,12 +1315,9 @@ export class Sync2Manager {
     const out: FileChange[] = [];
     for (const p of plan.add.filter(ok)) out.push({ kind: "added", path: p, size: 0, mtime: now });
     for (const p of plan.update.filter(ok)) {
-      out.push({ kind: "modified", path: p, size: 0, mtime: now, previousRemoteSha: records.get(p)! });
+      out.push({ kind: "modified", path: p, size: 0, mtime: now });
     }
-    for (const p of plan.remove) {
-      const prev = records.get(p) ?? (await index.peekLatestPathSha(p)) ?? "";
-      out.push({ kind: "deleted", path: p, previousRemoteSha: prev });
-    }
+    for (const p of plan.remove) out.push({ kind: "deleted", path: p });
     if (plan.forget.length > 0) await this.deps.baselines.removeMany(plan.forget);
 
     const counts = {

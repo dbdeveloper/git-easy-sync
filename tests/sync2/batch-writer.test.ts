@@ -95,12 +95,10 @@ describe("BatchWriter (Phase 2 group B)", () => {
     path: p,
     size: 0,
     mtime: 0,
-    previousRemoteSha: "prev",
   });
   const deleted = (p: string): FileChange => ({
     kind: "deleted",
     path: p,
-    previousRemoteSha: "prev",
   });
 
   const putVaultFile = (p: string, content: string, mtimeMs?: number): void => {
@@ -959,7 +957,7 @@ describe("BatchWriter (Phase 2 group B)", () => {
         release: async () => {},
       },
     }).writeBatch([
-      { kind: "deleted", path: "notes/.gitkeep", previousRemoteSha: "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391" },
+      { kind: "deleted", path: "notes/.gitkeep" },
     ]);
     expect(readMeta(id!).entries[0].deletedSha).toBeNull();
     expect(peeked).toEqual([]);

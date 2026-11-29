@@ -103,7 +103,6 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     path: p,
     size,
     mtime: 0,
-    previousRemoteSha: "prev",
   });
 
   beforeEach(async () => {
@@ -1007,7 +1006,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     const changes: FileChange[] = [
       modified("a.md"),
       modified("b.md"),
-      { kind: "deleted", path: "gone.md", previousRemoteSha: "x" },
+      { kind: "deleted", path: "gone.md" },
     ];
     put("a.md", "a");
     put("b.md", "b");

@@ -8,15 +8,8 @@
 // whose live file still needs the canonical write-back.
 export type FileChange =
   | { kind: "added"; path: string; size: number; mtime: number; sha?: string }
-  | {
-      kind: "modified";
-      path: string;
-      size: number;
-      mtime: number;
-      previousRemoteSha: string;
-      sha?: string;
-    }
-  | { kind: "deleted"; path: string; previousRemoteSha: string };
+  | { kind: "modified"; path: string; size: number; mtime: number; sha?: string }
+  | { kind: "deleted"; path: string };
 
 // ⚰️ `FileSnapshot` and `QueueBatch` lived here until 2026-10-02. They
 // were the shapes of the OLD snapshot store and the OLD push queue,

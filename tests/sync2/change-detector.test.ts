@@ -326,7 +326,6 @@ describe("ChangeDetector", () => {
         {
           kind: "modified",
           path: "Notes/x.md",
-          previousRemoteSha: oldSha,
         },
       ]);
     });
@@ -461,7 +460,7 @@ describe("ChangeDetector", () => {
       });
       const out = await f.detector.findChanges();
       expect(out).toMatchObject([
-        { kind: "deleted", path: "Notes/gone.md", previousRemoteSha: "abc" },
+        { kind: "deleted", path: "Notes/gone.md" },
       ]);
     });
 
@@ -552,7 +551,6 @@ describe("ChangeDetector", () => {
       expect(out).toMatchObject({
         kind: "deleted",
         path: "Notes/gone.md",
-        previousRemoteSha: "OLD",
       });
     });
 
@@ -950,7 +948,6 @@ describe("ChangeDetector", () => {
       expect(out.find((c) => c.path === "new.md")).toEqual({
         kind: "deleted",
         path: "new.md",
-        previousRemoteSha: "QUEUED-SHA",
       });
     });
 
@@ -2695,7 +2692,7 @@ describe("GITKEEP — who owns a .gitkeep (I8, I9)", () => {
     await record(".mydir/.gitkeep"); // record: empty
     const out = await f.detector.findChanges();
     const c = out.find((x) => x.path === ".mydir/.gitkeep");
-    expect(c).toMatchObject({ kind: "modified", previousRemoteSha: EMPTY_SHA });
+    expect(c).toMatchObject({ kind: "modified" });
     expect((c as { sha?: string }).sha ?? EMPTY_SHA).toBe(EMPTY_SHA);
   });
 

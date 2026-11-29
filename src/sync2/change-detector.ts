@@ -872,19 +872,18 @@ export default class ChangeDetector {
   // A syncable file that is gone: its deletion, or null when there is
   // nothing to record. With a baseline (it is on GitHub): unless already
   // recorded (below). Without one (never on GitHub): only while its
-  // addition waits in the queue — then the deletion withdraws it; the
-  // queued version stands in for the remote sha nobody has.
+  // addition waits in the queue — then the deletion withdraws it.
   private async changeForGone(
     path: string,
     snap: FileBaseline | undefined,
   ): Promise<FileChange | null> {
     if (snap !== undefined) {
       if (await this.deletionAlreadyRecorded(path)) return null;
-      return { kind: "deleted", path, previousRemoteSha: snap.baselineSha };
+      return { kind: "deleted", path };
     }
     const queued = this.queue ? await this.queue.peekLatestPathSha(path) : null;
     if (queued === null || queued === DELETED_SHA_HASH) return null;
-    return { kind: "deleted", path, previousRemoteSha: queued };
+    return { kind: "deleted", path };
   }
 
   // A file that is gone is a new change only when its last recorded state
@@ -973,7 +972,6 @@ export default class ChangeDetector {
         path: file.path,
         size: file.stat.size,
         mtime: file.stat.mtime,
-        previousRemoteSha: snap.baselineSha,
         ...(await this.storeProven(h)),
       };
     }
@@ -1006,7 +1004,6 @@ export default class ChangeDetector {
       path: file.path,
       size: file.stat.size,
       mtime: file.stat.mtime,
-      previousRemoteSha: snap.baselineSha,
       ...(await this.storeProven(h)),
     };
   }

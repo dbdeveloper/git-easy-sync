@@ -98,7 +98,7 @@ describe("sync_store sweep vs a concurrent commit / delete (COMMIT-PASS-PERF §6
 
       await drainSweep(during, async () => {
         await writer.writeBatch([
-          { kind: "deleted", path: "never-pushed.md", previousRemoteSha: "x" },
+          { kind: "deleted", path: "never-pushed.md" },
         ]);
       });
 
@@ -258,7 +258,7 @@ describe("sync_store sweep vs a concurrent commit / delete (COMMIT-PASS-PERF §6
 
     w.during(sha, async () => {
       id = await w.writer.writeBatch([
-        { kind: "modified", path: "e.md", size: 0, mtime: 0, previousRemoteSha: "p" },
+        { kind: "modified", path: "e.md", size: 0, mtime: 0 },
       ]);
     });
     await w.store.sweep([
