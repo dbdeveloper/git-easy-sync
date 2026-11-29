@@ -570,8 +570,8 @@ export default class ChangeDetector {
   // propagation needed for that.
   //
   // Every enumerated file is classified by stat alone first: a file whose
-  // mtime + size equal its baseline's is unchanged and is never read. Only
-  // the rest pay for read + SHA.
+  // mtime + size equal its baseline's, with nothing queued for it, is
+  // unchanged and is never read. Only the rest pay for read + SHA.
   async findChanges(hooks?: ScanHooks): Promise<FileChange[]> {
     const t = emptyTiming();
     this.timing = t;
@@ -712,14 +712,20 @@ export default class ChangeDetector {
 
       if (
         file.stat.mtime === snap.mtime &&
-        file.stat.size === snap.size
+        file.stat.size === snap.size &&
+        !(await this.queuedSomething(file.path))
       ) {
-        // Stat-cache hit: matches the recorded baseline exactly —
-        // the file is unchanged and is NOT read.
+        // Stat-cache hit: matches the recorded baseline exactly, and the
+        // baseline IS the file's last recorded state — the file is
+        // unchanged and is NOT read. While the queue holds something for
+        // the path, the baseline is not that state: a file put back with
+        // its old date after its edit or deletion was committed matches
+        // the baseline's stat exactly (owner, 2026-11-29, chapter 3).
         continue;
       }
 
-      // Stat moved; the check below verifies it's a real content change.
+      // Stat moved (or the queue holds something newer); the check below
+      // verifies it's a real content change.
       plan.push({ kind: "modified-check", file, snap });
     }
     t.pass1Ms = now() - tPass1;
@@ -815,6 +821,12 @@ export default class ChangeDetector {
     out.push(...deletions);
     if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
     return out;
+  }
+
+  // Does the queue hold any entry for the path? A lookup in the index the
+  // pass built in memory — no disk read.
+  private async queuedSomething(path: string): Promise<boolean> {
+    return this.queue !== undefined && (await this.queue.peekLatestPathSha(path)) !== null;
   }
 
   // A file that is gone is a new change only when its last recorded state

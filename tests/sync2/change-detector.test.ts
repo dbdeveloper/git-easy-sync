@@ -935,6 +935,73 @@ describe("ChangeDetector", () => {
   });
 });
 
+// Owner, 2026-11-29 (chapter 3): an equal mtime + size proves a file
+// unchanged only against its BASELINE. While the queue holds something newer
+// for the path, the baseline is not the file's last recorded state — a note
+// put back with its old date (Finder "Put Back", Time Machine, `cp -p`) after
+// its deletion or edit was committed matches the baseline's stat exactly and
+// used to go unseen until the drain had sent the queued change.
+describe("the stat shortcut and the queue", () => {
+  let f: ReturnType<typeof fixture>;
+
+  beforeEach(async () => {
+    f = fixture();
+    await f.hot.load();
+  });
+
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+
+  const detectorWith = (peek: (path: string) => Promise<string | null>): ChangeDetector =>
+    new ChangeDetector({
+      vault: f.vault as unknown as import("obsidian").Vault,
+      hotMeta: f.hot,
+      baselines: f.store,
+      gi: f.gi,
+      configDir: CONFIG_DIR,
+      selfPluginId: SELF_PLUGIN_ID,
+      vaultRoot: f.root,
+      syncConfigDir: () => true,
+      queue: { peekLatestPathSha: peek },
+    });
+
+  // The file on disk with a baseline whose mtime + size equal its own stat.
+  const atBaselineStat = async (rel: string, content: string, baselineSha: string): Promise<void> => {
+    writeFile(f.root, rel, content);
+    setMtime(f.root, rel, 1_700_000_000_000);
+    const st = fs.statSync(path.join(f.root, rel));
+    await f.store.set(rel, { baselineSha, mtime: st.mtimeMs, size: st.size });
+  };
+
+  it("🔑 a queued edit, then the file put back to the baseline version with its old date → recorded", async () => {
+    await atBaselineStat("a.md", "v1", await shaOf("v1"));
+    const v2 = await shaOf("v2");
+    const out = await detectorWith(async (p) => (p === "a.md" ? v2 : null)).findChanges();
+    expect(out.find((c) => c.path === "a.md")?.kind).toBe("modified");
+  });
+
+  it("🔑 a queued deletion, then the file put back with its old date → recorded", async () => {
+    await atBaselineStat("a.md", "v1", await shaOf("v1"));
+    const out = await detectorWith(async (p) => (p === "a.md" ? DELETED_SHA_HASH : null)).findChanges();
+    expect(out.find((c) => c.path === "a.md")?.kind).toBe("modified");
+  });
+
+  it("the queue's newest entry equals the file → read, and not recorded again", async () => {
+    await atBaselineStat("a.md", "v1", await shaOf("v1"));
+    const v1 = await shaOf("v1");
+    const out = await detectorWith(async (p) => (p === "a.md" ? v1 : null)).findChanges();
+    expect(out.find((c) => c.path === "a.md")).toBeUndefined();
+  });
+
+  it("nothing queued for the file → the shortcut still holds: the file is not read", async () => {
+    // A baseline sha the file does not have: a read would report a change.
+    await atBaselineStat("a.md", "v1", "NOT-THE-FILES-SHA");
+    const out = await detectorWith(async (p) => (p === "other.md" ? "X" : null)).findChanges();
+    expect(out.find((c) => c.path === "a.md")).toBeUndefined();
+  });
+});
+
 // The same rule end to end over the real queue on disk: the detector asks the
 // index the Commit builds from the batches' metafiles, and the writer folds or
 // appends what is left. Before 2026-11-29 the second Commit re-emitted the

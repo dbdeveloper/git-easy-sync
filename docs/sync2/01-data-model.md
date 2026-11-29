@@ -94,7 +94,8 @@ Four conventions follow:
   fingerprint.
 - **One shortcut is trusted.** A vault file whose size *and* modification time are
   exactly those recorded when this device last agreed on it is taken as unchanged,
-  without reading it (§1.4, step 1). That is the only place a time stands in for
+  without reading it — unless a newer version of it, or its deletion, already waits
+  in the queue (§1.4, step 1). That is the only place a time stands in for
   content, and it only ever concludes "unchanged since recorded"; a time never
   proves that two versions differ (§1.7.6).
 - **Normalized text is compared in its normal form.** When the person turns on text
@@ -120,8 +121,9 @@ Commit runs first:
 1. It walks the vault and compares each file's size and modification time with
    those stored in its baseline. For `ideas.md` they differ, so it reads the file
    and computes its fingerprint: **B**, not the baseline's **A**. It is a change.
-   (A file whose size and time still match its baseline is not read at all — this
-   is what keeps the Commit fast on a large vault. Strictly, the Commit compares a
+   (A file whose size and time still match its baseline, with nothing waiting for
+   it in the queue, is not read at all — this is what keeps the Commit fast on a
+   large vault. Strictly, the Commit compares a
    file with the newest version of it already waiting in the queue, if there is
    one, and with the baseline otherwise; chapter 3 gives the full rule.)
 2. It copies the file into the **sync store**, the engine's folder of file
@@ -397,8 +399,8 @@ cannot be recomputed from the vault or from GitHub alone.
 
 **Holds**, per file: the agreed fingerprint, and the size and modification time the
 file had in the vault when the agreement was recorded. The size and time serve the
-Commit's shortcut: a file whose current size and time equal the stored ones is
-unchanged and is not read (§1.4, step 1).
+Commit's shortcut: a file whose current size and time equal the stored ones, with
+nothing waiting for it in the queue, is unchanged and is not read (§1.4, step 1).
 
 **Written by**, only when an agreement with the Repo has been reached:
 
