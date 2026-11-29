@@ -122,6 +122,28 @@ describe.skipIf(!integrationEnabled())(
       210_000,
     );
 
+    // Owner, 2026-11-29 (chapter 3): a synced dot-path is renamed too — on
+    // the Commit's own list, plainly (Obsidian's rename cannot reach it). It
+    // used to go up under its forbidden name, and the next device to pull it
+    // wrote the safe name and sent the rename back one round trip later.
+    it(
+      "push-side sanitize: a synced dot-path (a snippet) is renamed and pushed under the safe name",
+      async () => {
+        client = await createSync2Client({ branch });
+        const forbidden = ".obsidian/snippets/my#style.css";
+        const canonical = ".obsidian/snippets/my＃style.css";
+        const content = "body { color: red; }\n";
+        await client.vault.adapter.write(forbidden, content);
+        await sync2AllAndAssertNoErrors(client);
+
+        expect(fs.existsSync(path.join(client.vaultPath, forbidden))).toBe(false);
+        expect(fs.existsSync(path.join(client.vaultPath, canonical))).toBe(true);
+        await expect(readRemoteFile(branch, forbidden)).rejects.toThrow();
+        expect(await readRemoteFile(branch, canonical)).toBe(content);
+      },
+      210_000,
+    );
+
     it(
       "push-side sanitize: covers the 11 forbidden chars reachable on push",
       async () => {

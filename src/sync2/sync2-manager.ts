@@ -1093,8 +1093,10 @@ export class Sync2Manager {
     // Forbidden names are made safe on BOTH paths (owner, 2026-10-10): the
     // one-file path used to skip it, so "Commit/Sync active file" sent a
     // forbidden name to the server. The renamed path is what gets committed.
-    if (target === null) await this.sanitizeForbiddenFilenames();
-    else target = await this.sanitizeOne(target);
+    // The full pass renames inside the scan, on the very list it records
+    // (renameForbidden below; owner, 2026-11-29, chapter 3) — so synced
+    // dot-paths too, with no second listing of the vault.
+    if (target !== null) target = await this.sanitizeOne(target);
     lap("sanitizeMs");
     // Fresh dedup reference for THIS pass.
     this.queueIndex = await buildQueueShaIndex(
@@ -1112,6 +1114,7 @@ export class Sync2Manager {
     if (target === null) {
       changes = await this.deps.detector.findChanges({
         cancelled: () => this.commitShouldStop(),
+        renameForbidden: async (p) => (await this.sanitizeOne(p)) !== p,
         onPlan: (p) => {
           plan = p;
           total = p.checks + p.deletions;
@@ -1771,39 +1774,15 @@ export class Sync2Manager {
 
   // ── helpers ────────────────────────────────────────────────────────
 
-  // Local filename sanitize (pre-findChanges): names with chars some
-  // platform can't materialise never reach the remote, regardless of
-  // which device created them. Only a file the Commit records is renamed
-  // (owner, 2026-11-29, chapter 3): a file .gitignore keeps out of sync
-  // never travels, and renaming it made Obsidian rewrite the links to it
-  // for nothing. The cheap name test goes first, so the sync rules are
-  // asked only for the rare forbidden name.
-  private async sanitizeForbiddenFilenames(): Promise<void> {
-    if (!this.deps.renameFile) return;
-    type FileLike = { path: string };
-    const files: FileLike[] =
-      (
-        this.deps.vault as unknown as { getFiles?: () => FileLike[] }
-      ).getFiles?.() ?? [];
-    const forbidden = files.filter((f) => needsSanitization(f.path));
-    if (forbidden.length === 0) return;
-    // checkSyncable fails loud without an operation's scope (DOT-FILES §5).
-    await this.deps.detector.beginScan();
-    try {
-      for (const f of forbidden) {
-        if (!(await this.deps.detector.checkSyncable(f.path))) continue;
-        await this.sanitizeOne(f.path);
-      }
-    } finally {
-      this.deps.detector.endScan();
-    }
-  }
-
-  // One path made safe — the rule both commit passes share. A safe name
-  // that is already TAKEN gets the first free " (N)" (owner, 2026-10-10 —
-  // it used to SKIP the file, which left it to go out under its forbidden
-  // name or never). Returns the path the file has now.
+  // One path made safe — the rule both commit passes share: names with
+  // chars some platform can't materialise never reach the remote,
+  // regardless of which device created them. The caller has checked that
+  // the file syncs (the scan; commitFile). A safe name that is already
+  // TAKEN gets the first free " (N)" (owner, 2026-10-10 — it used to SKIP
+  // the file, which left it to go out under its forbidden name or never).
+  // Returns the path the file has now.
   private async sanitizeOne(path: string): Promise<string> {
+    refuseIfRetired();
     if (!this.deps.renameFile || !needsSanitization(path)) return path;
     const canonical = sanitizeFilename(path);
     if (canonical === path) return path;
@@ -1817,7 +1796,15 @@ export class Sync2Manager {
     } else {
       this.deps.logger.warn("Sync2 sanitize-filename: renaming", { from: path, to });
     }
-    await this.deps.renameFile(path, to);
+    // Obsidian indexes no path with a segment starting with "." — its
+    // link-aware rename cannot reach a synced dot-path (owner, 2026-11-29,
+    // chapter 3), and nothing links to one. Renamed plainly; `to` is free
+    // (freeNameFor), so a mobile rename never meets an occupied target.
+    if (path.split("/").some((seg) => seg.startsWith("."))) {
+      await this.deps.vault.adapter.rename(path, to);
+    } else {
+      await this.deps.renameFile(path, to);
+    }
     return to;
   }
 

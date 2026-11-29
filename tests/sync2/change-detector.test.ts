@@ -25,6 +25,7 @@ import { calculateGitBlobSHA } from "../../src/utils";
 import SyncStore, { PIN_OWNER_COMMIT } from "../../src/sync2/sync-store";
 import BatchWriter from "../../src/sync2/batch-writer";
 import { DELETED_SHA_HASH } from "../../src/sync2/discovery";
+import { sanitizeFilename } from "../../src/sync2/cross-platform";
 import { buildQueueShaIndex } from "../../src/sync2/queue-sha-index";
 import {
   BATCH_META_FILE,
@@ -1138,6 +1139,49 @@ describe("Commit current file decides like the full Commit", () => {
     } finally {
       fs.rmSync(g.root, { recursive: true, force: true });
     }
+  });
+});
+
+// Owner, 2026-11-29 (chapter 3): a forbidden name is made safe on the very
+// list the Commit records — Obsidian's files and the synced dot-paths alike,
+// files .gitignore keeps out of sync never. The scan asks the hook (the
+// manager renames) right after listing, and lists once more if anything was
+// renamed, so the recorded names are the new ones.
+describe("forbidden names: renamed on the Commit's own list", () => {
+  let f: ReturnType<typeof fixture>;
+  beforeEach(async () => {
+    f = fixture();
+    await f.hot.load();
+  });
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+
+  it("🔑 asked for every syncable forbidden name, dot-paths included, ignored files not; the safe names are recorded", async () => {
+    writeFile(f.root, ".gitignore", "private/\n");
+    writeFile(f.root, "private/e:f.md", "x");
+    writeFile(f.root, "c:d.md", "x");
+    writeFile(f.root, ".obsidian/snippets/a#b.css", "x");
+    const asked: string[] = [];
+    const out = await f.detector.findChanges({
+      renameForbidden: async (p) => {
+        asked.push(p);
+        const to = sanitizeFilename(p);
+        fs.renameSync(path.join(f.root, p), path.join(f.root, to));
+        return true;
+      },
+    });
+    expect(asked.sort()).toEqual([".obsidian/snippets/a#b.css", "c:d.md"]);
+    const added = out.filter((c) => c.kind === "added").map((c) => c.path);
+    expect(added).toEqual(expect.arrayContaining(["c꞉d.md", ".obsidian/snippets/a＃b.css"]));
+    expect(added).not.toContain("c:d.md");
+    expect(added).not.toContain(".obsidian/snippets/a#b.css");
+  });
+
+  it("nothing renamed (the hook says so) → the first list stands", async () => {
+    writeFile(f.root, "c:d.md", "x");
+    const out = await f.detector.findChanges({ renameForbidden: async () => false });
+    expect(out.map((c) => c.path)).toContain("c:d.md");
   });
 });
 

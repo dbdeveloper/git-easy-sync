@@ -22,6 +22,7 @@ import { FileChange } from "./types";
 import { canonicalizeForPath, shouldCanonicalize } from "./text-normalize";
 import { PIN_OWNER_COMMIT } from "./sync-store";
 import { DELETED_SHA_HASH } from "./discovery";
+import { needsSanitization } from "./cross-platform";
 import WorkerClient from "../worker/worker-client";
 
 // isSyncable for sync2: hardcoded deny list + per-device configDir
@@ -416,6 +417,13 @@ export interface ScanHooks {
   // b): true stops the scan with a CancelledError — before the grouped
   // stat-refresh write, so a stopped scan writes nothing.
   cancelled?(): boolean;
+  // A forbidden name (cross-platform.ts) is made safe on the list this
+  // scan records (owner, 2026-11-29, chapter 3): asked right after the
+  // listing for every syncable file whose name needs it — Obsidian's
+  // files and the synced dot-paths alike. true = renamed; the scan then
+  // lists once more, so the new names are the ones recorded. The scan
+  // itself still writes nothing: the caller renames.
+  renameForbidden?(path: string): Promise<boolean>;
 }
 
 // One candidate's bytes in the form a commit records, and their sha.
@@ -594,55 +602,10 @@ export default class ChangeDetector {
     const out: FileChange[] = [];
     const t = this.timing ?? emptyTiming();
     const tEnum = now();
-    const allFiles: FileLike[] = this.vault.getFiles().map((f) => ({
-      path: f.path,
-      stat: { mtime: f.stat.mtime, size: f.stat.size },
-    }));
-    t.indexFiles = allFiles.length;
-    // Obsidian's file index excludes anything whose name starts with a
-    // dot, so `vault.getFiles()` never returns `<vault>/.gitignore` or
-    // anything under `<configDir>/`. Dot-space therefore needs its own
-    // enumeration — and per D1 that enumeration covers exactly what the
-    // opt-in set permits, nothing more:
-    //
-    //   pass 2 — the named dot-FILES, stat'd by exact path;
-    //   pass 3 — the walk TARGETS, listed recursively.
-    //
-    // This is the other half of D7. Permission and reach are the same
-    // set, so there is no way to be permitted here and unreachable.
-    const optIn = this.optIn as OptInSet;
-    const tDot = now();
-    allFiles.push(...(await this.statOptInDotFiles(optIn.dotFiles)));
-    // Targets whose walk did NOT finish. Tracked PER TARGET, never as
-    // one flag: if `.myconfig` walked cleanly and `<configDir>` threw,
-    // a single boolean would protect both — masking real deletions
-    // under the target that was fine (§3.3).
-    const incompleteTargets = new Set<string>();
-    for (const target of optIn.walkTargets) {
-      const walked = await walkDotDir(this.vault, target);
-      allFiles.push(...walked.files);
-      if (!walked.completed) {
-        incompleteTargets.add(target);
-        this.logWalkIncomplete?.(target);
-      }
+    let { allFiles, incompleteTargets } = await this.enumerate(t);
+    if (hooks?.renameForbidden && (await this.renameForbiddenNames(allFiles, hooks))) {
+      ({ allFiles, incompleteTargets } = await this.enumerate(t));
     }
-    const tDotEnd = now();
-    // §2.2.1 — Pass 1 walks the files GROUPED BY BASELINE BUCKET, so
-    // every bucket is opened exactly once per scan. An unordered walk
-    // would page buckets through the 6-slot MRU pathologically (a 20k
-    // vault ≈ thousands of bucket re-reads per Commit click). Stable
-    // sort (ES2019): bucket id first, original enumeration order
-    // within a bucket. Visible form change, same emitted SET: the
-    // changes list is now bucket-ordered instead of vault-ordered.
-    allFiles.sort((a, b) => {
-      const ba = bucketIdForPath(a.path);
-      const bb = bucketIdForPath(b.path);
-      return ba < bb ? -1 : ba > bb ? 1 : 0;
-    });
-    t.dotEntries = allFiles.length - t.indexFiles;
-    // The dot-space part of the enumeration (named files + walks), for
-    // the "Committing…" forecast. The sort is not in it.
-    this.stats?.recordDot(t.dotEntries, tDotEnd - tDot);
     t.enumerateMs = now() - tEnum;
 
     // ── STAGE 1 — classify, NO reads (COMMIT-PASS-PERF §3.1) ─────────
@@ -785,6 +748,81 @@ export default class ChangeDetector {
     out.push(...deletions);
     if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
     return out;
+  }
+
+  // The scan's list: Obsidian's index, then the dot-space the opt-in set
+  // permits, sorted by baseline bucket. A function of its own because a
+  // scan that renamed forbidden names lists once more.
+  private async enumerate(
+    t: ScanTiming,
+  ): Promise<{ allFiles: FileLike[]; incompleteTargets: Set<string> }> {
+    const allFiles: FileLike[] = this.vault.getFiles().map((f) => ({
+      path: f.path,
+      stat: { mtime: f.stat.mtime, size: f.stat.size },
+    }));
+    t.indexFiles = allFiles.length;
+    // Obsidian's file index excludes anything whose name starts with a
+    // dot, so `vault.getFiles()` never returns `<vault>/.gitignore` or
+    // anything under `<configDir>/`. Dot-space therefore needs its own
+    // enumeration — and per D1 that enumeration covers exactly what the
+    // opt-in set permits, nothing more:
+    //
+    //   pass 2 — the named dot-FILES, stat'd by exact path;
+    //   pass 3 — the walk TARGETS, listed recursively.
+    //
+    // This is the other half of D7. Permission and reach are the same
+    // set, so there is no way to be permitted here and unreachable.
+    const optIn = this.optIn as OptInSet;
+    const tDot = now();
+    allFiles.push(...(await this.statOptInDotFiles(optIn.dotFiles)));
+    // Targets whose walk did NOT finish. Tracked PER TARGET, never as
+    // one flag: if `.myconfig` walked cleanly and `<configDir>` threw,
+    // a single boolean would protect both — masking real deletions
+    // under the target that was fine (§3.3).
+    const incompleteTargets = new Set<string>();
+    for (const target of optIn.walkTargets) {
+      const walked = await walkDotDir(this.vault, target);
+      allFiles.push(...walked.files);
+      if (!walked.completed) {
+        incompleteTargets.add(target);
+        this.logWalkIncomplete?.(target);
+      }
+    }
+    const tDotEnd = now();
+    // §2.2.1 — Pass 1 walks the files GROUPED BY BASELINE BUCKET, so
+    // every bucket is opened exactly once per scan. An unordered walk
+    // would page buckets through the 6-slot MRU pathologically (a 20k
+    // vault ≈ thousands of bucket re-reads per Commit click). Stable
+    // sort (ES2019): bucket id first, original enumeration order
+    // within a bucket. Visible form change, same emitted SET: the
+    // changes list is now bucket-ordered instead of vault-ordered.
+    allFiles.sort((a, b) => {
+      const ba = bucketIdForPath(a.path);
+      const bb = bucketIdForPath(b.path);
+      return ba < bb ? -1 : ba > bb ? 1 : 0;
+    });
+    t.dotEntries = allFiles.length - t.indexFiles;
+    // The dot-space part of the enumeration (named files + walks), for
+    // the "Committing…" forecast. The sort is not in it.
+    this.stats?.recordDot(t.dotEntries, tDotEnd - tDot);
+    return { allFiles, incompleteTargets };
+  }
+
+  // Each syncable file on the list whose name some platform cannot hold
+  // goes to the caller to be renamed. Only a file the Commit records:
+  // one .gitignore keeps out of sync never travels, and renaming it would
+  // make Obsidian rewrite the links to it for nothing. The cheap name test
+  // goes first. true = at least one was renamed.
+  private async renameForbiddenNames(files: FileLike[], hooks: ScanHooks): Promise<boolean> {
+    let renamed = false;
+    for (const file of files) {
+      if (!needsSanitization(file.path)) continue;
+      if (hooks.cancelled?.()) throw new CancelledError();
+      if (isOrdinaryFolderGitkeep(file.path)) continue;
+      if (!(await this.checkSyncable(file.path))) continue;
+      if (await hooks.renameForbidden!(file.path)) renamed = true;
+    }
+    return renamed;
   }
 
   // Stage 1 for ONE syncable file within the size limit: what the check

@@ -180,6 +180,9 @@ describe("🔑 pin: every guarded write function starts with refuseIfRetired()",
     ["plugin-update-bootloader.ts", /export async function discardStagedSelfUpdate\(/],
     ["network-boundary.ts", /export async function writeNetworkErrorMark\(/],
     ["drain-deps.ts", /removeBatchDir: async \(dir\) => \{/],
+    // The forbidden-name rename (chapter 3, 2026-11-29: dot-paths renamed
+    // plainly by the engine itself); per item inside the scan's loop.
+    ["sync2-manager.ts", /private async sanitizeOne\(path: string\): Promise<string> \{/],
   ];
   it.each(guarded)("%s: %s", (file, decl) => {
     const src = fs.readFileSync(path.join(__dirname, "../../src/sync2", file), "utf8");

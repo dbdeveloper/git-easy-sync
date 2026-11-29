@@ -4,7 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
-import { Vault } from "../../mock-obsidian";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
 import { Sync2Manager, Sync2ManagerDeps } from "../../src/sync2/sync2-manager";
 import { DrainResult, DrainStatus as DrainOutcome } from "../../src/sync2/drain";
 import SyncStore, { PIN_OWNER_COMMIT } from "../../src/sync2/sync-store";
@@ -1792,6 +1792,22 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       deps.logger = { ...deps.logger, warn: (m: string) => warns.push(m) };
       manager = new Sync2Manager(deps);
     };
+    // The full pass with a REAL scan: the rename happens on the list the
+    // scan makes (owner, 2026-11-29, chapter 3), so a faked findChanges
+    // would hide it.
+    const wireFullScan = () => {
+      deps.detector = new ChangeDetector({
+        vault: vault as never,
+        hotMeta: hotMetaRef,
+        baselines: baselinesRef,
+        gi: new GI(dir),
+        configDir: CONFIG_DIR,
+        selfPluginId: PLUGIN_ID,
+        vaultRoot: dir,
+        syncConfigDir: () => true,
+      });
+      wire();
+    };
 
     it("🔑 the active file is renamed to the safe name, and THAT name is committed", async () => {
       wire();
@@ -1812,10 +1828,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
 
     it("the full pass uses the same rule (a taken safe name → \" (2)\", not a skip)", async () => {
-      wire();
+      wireFullScan();
       put("c:d.md", "x");
       put("c꞉d.md", "already here");
-      (vault as unknown as { getFiles: () => Array<{ path: string }> }).getFiles = () => [{ path: "c:d.md" }, { path: "c꞉d.md" }];
       await manager.commitOnly();
       expect(renames).toEqual([["c:d.md", "c꞉d (2).md"]]);
     });
@@ -1825,16 +1840,45 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     // .gitignore keeps out of sync was renamed too (and Obsidian rewrote the
     // links to it), though it never travels.
     it("🔑 the full pass leaves a file .gitignore keeps out of sync under its own name", async () => {
-      wire();
+      wireFullScan();
       put(".gitignore", "private/\n");
       put("private/a:b.md", "x");
       put("c:d.md", "x");
-      (vault as unknown as { getFiles: () => Array<{ path: string }> }).getFiles = () => [
-        { path: "private/a:b.md" },
-        { path: "c:d.md" },
-      ];
       await manager.commitOnly();
       expect(renames).toEqual([["c:d.md", "c꞉d.md"]]);
+    });
+
+    // Owner, 2026-11-29 (chapter 3, «1 - так»): a synced dot-path is renamed
+    // too. Obsidian's link-aware rename cannot reach it (it indexes no path
+    // with a segment starting with "."), so the engine renames it plainly;
+    // and it was never on the list the old pass walked (Obsidian's index).
+    it("🔑 the full pass renames a synced dot-path too, plainly — and commits the safe name", async () => {
+      wireFullScan();
+      put(".obsidian/snippets/my#style.css", "body {}\n");
+      await manager.commitOnly();
+      expect(fs.existsSync(path.join(dir, ".obsidian/snippets/my＃style.css"))).toBe(true);
+      expect(fs.existsSync(path.join(dir, ".obsidian/snippets/my#style.css"))).toBe(false);
+      expect(renames).toEqual([]); // not through Obsidian's rename
+      const paths = writtenBatches.flat().map((c) => c.path);
+      expect(paths).toContain(".obsidian/snippets/my＃style.css");
+      expect(paths).not.toContain(".obsidian/snippets/my#style.css");
+    });
+
+    // A phone's rename throws when the target exists (Capacitor); the
+    // engine renames a dot-path only to a FREE name, so it never meets one.
+    it("on a phone's rename semantics, a dot-path whose safe name is taken goes to \" (2)\"", async () => {
+      setMockPlatform("mobile");
+      try {
+        wireFullScan();
+        put(".obsidian/snippets/my#style.css", "body {}\n");
+        put(".obsidian/snippets/my＃style.css", "already here\n");
+        await manager.commitOnly();
+        expect(fs.readFileSync(path.join(dir, ".obsidian/snippets/my＃style (2).css"), "utf8")).toBe("body {}\n");
+        expect(fs.readFileSync(path.join(dir, ".obsidian/snippets/my＃style.css"), "utf8")).toBe("already here\n");
+        expect(fs.existsSync(path.join(dir, ".obsidian/snippets/my#style.css"))).toBe(false);
+      } finally {
+        setMockPlatform("desktop");
+      }
     });
   });
 
