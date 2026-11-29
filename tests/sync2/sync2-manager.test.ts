@@ -39,6 +39,12 @@ import manifest from "../../manifest.json";
 // and the ≤100 batch slicing. The ENGINE's behavior is pinned by the
 // drain suites; the real composition by the integration gate.
 
+// The folders the commit's .gitkeep journal holds — a test's window into
+// the manager's private journal (production only marks and takes).
+const markedFoldersOf = (m: Sync2Manager): string[] => [
+  ...(m as unknown as { folderJournal: { paths(): Iterable<string> } }).folderJournal.paths(),
+];
+
 const PLUGIN_ID = manifest.id;
 const CONFIG_DIR = ".obsidian";
 
@@ -2103,7 +2109,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       await manager.commitOnly();
       expect(exists("ghost")).toBe(false); // not resurrected
       expect(batchPaths()).toEqual(["added real/.gitkeep"]);
-      expect([...manager.markedFolders()]).toEqual(["ghost"]);
+      expect(markedFoldersOf(manager)).toEqual(["ghost"]);
     });
 
     it("🔑 I21: the journal is emptied by a written commit and put back by a failed one", async () => {
@@ -2111,7 +2117,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       mkdir("a");
       manager.markFolder("a");
       await manager.commitOnly();
-      expect([...manager.markedFolders()]).toEqual([]);
+      expect(markedFoldersOf(manager)).toEqual([]);
 
       mkdir("b");
       manager.markFolder("b");
@@ -2120,7 +2126,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
         throw new Error("disk full");
       };
       await expect(manager.commitOnly()).rejects.toThrow("disk full");
-      expect([...manager.markedFolders()]).toEqual(["b"]);
+      expect(markedFoldersOf(manager)).toEqual(["b"]);
     });
 
     it("I36: ONE info line for the phase, only when something was done; the committed line lists the paths", async () => {
@@ -2164,13 +2170,13 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       await manager.commitOnly();
       expect(exists("notes/.gitkeep")).toBe(false);
       expect(writtenBatches.flat()).toEqual([]);
-      expect([...manager.markedFolders()]).toEqual(["notes"]); // looked at again next time
+      expect(markedFoldersOf(manager)).toEqual(["notes"]); // looked at again next time
     });
 
     it("I4 wiring: the drain's reader marks into THIS manager's journal (buildDeps → buildDrainDeps → reader)", async () => {
       const built = (manager as unknown as { buildDeps(): { vaultFiles: { write(p: string, b: ArrayBuffer): Promise<void> } } }).buildDeps();
       await built.vaultFiles.write("notes/.gitkeep", new TextEncoder().encode("junk").buffer as ArrayBuffer);
-      expect([...manager.markedFolders()]).toEqual(["notes"]);
+      expect(markedFoldersOf(manager)).toEqual(["notes"]);
     });
 
     it("a one-file commit (Commit active file) leaves the journal alone", async () => {
@@ -2179,7 +2185,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       put("a.md", "x");
       manager.markFolder("n");
       await manager.commitFile("a.md").catch(() => {});
-      expect([...manager.markedFolders()]).toEqual(["n"]);
+      expect(markedFoldersOf(manager)).toEqual(["n"]);
       expect(exists("n/.gitkeep")).toBe(false);
     });
   });

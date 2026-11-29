@@ -630,10 +630,6 @@ export class Sync2Manager {
     this.folderJournal.mark(path);
   }
 
-  markedFolders(): IterableIterator<string> {
-    return this.folderJournal.paths();
-  }
-
   // GITKEEP I16-I19: the start scan — run in the background after the
   // folder events are listened to (both feed the same journal, so
   // nothing done meanwhile is lost). Marks only.
