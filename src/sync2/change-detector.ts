@@ -688,45 +688,8 @@ export default class ChangeDetector {
         continue;
       }
 
-      const snap = await this.baselines.get(file.path);
-      if (!snap) {
-        // Candidate "added". Before emitting, check whether the file
-        // is already represented in any pending queue batch with the
-        // exact same bytes — if so, it's "committed locally" (waiting
-        // for its batch to push) and re-emitting would duplicate work
-        // on the very next enqueue. Reading + hashing the bytes is
-        // the same cost the upcoming push would pay; we just bring
-        // it forward.
-        const addConflictRef = this.conflictBaseSha
-          ? await this.conflictBaseSha(file.path)
-          : undefined;
-        plan.push(
-          this.queue || addConflictRef !== undefined
-            ? { kind: "added-check", file, addConflictRef }
-            : // No reference to compare against: emitted unhashed, the
-              // writer reads it (only without a queue — unit tests).
-              { kind: "added-direct", file },
-        );
-        continue;
-      }
-
-      if (
-        file.stat.mtime === snap.mtime &&
-        file.stat.size === snap.size &&
-        !(await this.queuedSomething(file.path))
-      ) {
-        // Stat-cache hit: matches the recorded baseline exactly, and the
-        // baseline IS the file's last recorded state — the file is
-        // unchanged and is NOT read. While the queue holds something for
-        // the path, the baseline is not that state: a file put back with
-        // its old date after its edit or deletion was committed matches
-        // the baseline's stat exactly (owner, 2026-11-29, chapter 3).
-        continue;
-      }
-
-      // Stat moved (or the queue holds something newer); the check below
-      // verifies it's a real content change.
-      plan.push({ kind: "modified-check", file, snap });
+      const item = await this.planFor(file, await this.baselines.get(file.path));
+      if (item !== null) plan.push(item);
     }
     t.pass1Ms = now() - tPass1;
 
@@ -821,6 +784,48 @@ export default class ChangeDetector {
     out.push(...deletions);
     if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
     return out;
+  }
+
+  // Stage 1 for ONE syncable file within the size limit: what the check
+  // must do with it, or null when the stat shortcut proves it unchanged.
+  // The full scan and "Commit current file" both ask here, so the two
+  // decide "changed?" alike (owner, 2026-11-29, chapter 3).
+  private async planFor(file: FileLike, snap: FileBaseline | undefined): Promise<PlanItem | null> {
+    if (!snap) {
+      // Candidate "added". Before emitting, check whether the file
+      // is already represented in any pending queue batch with the
+      // exact same bytes — if so, it's "committed locally" (waiting
+      // for its batch to push) and re-emitting would duplicate work
+      // on the very next enqueue. Reading + hashing the bytes is
+      // the same cost the upcoming push would pay; we just bring
+      // it forward.
+      const addConflictRef = this.conflictBaseSha
+        ? await this.conflictBaseSha(file.path)
+        : undefined;
+      return this.queue || addConflictRef !== undefined
+        ? { kind: "added-check", file, addConflictRef }
+        : // No reference to compare against: emitted unhashed, the
+          // writer reads it (only without a queue — unit tests).
+          { kind: "added-direct", file };
+    }
+
+    if (
+      file.stat.mtime === snap.mtime &&
+      file.stat.size === snap.size &&
+      !(await this.queuedSomething(file.path))
+    ) {
+      // Stat-cache hit: matches the recorded baseline exactly, and the
+      // baseline IS the file's last recorded state — the file is
+      // unchanged and is NOT read. While the queue holds something for
+      // the path, the baseline is not that state: a file put back with
+      // its old date after its edit or deletion was committed matches
+      // the baseline's stat exactly (owner, 2026-11-29, chapter 3).
+      return null;
+    }
+
+    // Stat moved (or the queue holds something newer); the check
+    // verifies it's a real content change.
+    return { kind: "modified-check", file, snap };
   }
 
   // Does the queue hold any entry for the path? A lookup in the index the
@@ -972,6 +977,13 @@ export default class ChangeDetector {
     }
   }
 
+  // The same decisions the full scan makes for this one path — stage 1
+  // (planFor), the check (checkOne) and pass 2's deletion rule — so
+  // "Commit current file" and the full Commit agree (owner, 2026-11-29,
+  // chapter 3). It used to compare with the baseline only: a revert after
+  // a queued edit was skipped (and its stat refreshed, hiding it from the
+  // full Commit too), an unchanged conflicted file was recorded on every
+  // use, and a deletion already recorded was recorded again.
   private async changeForPath(path: string): Promise<FileChange | null> {
     if (!(await this.checkSyncable(path))) return null;
 
@@ -980,6 +992,7 @@ export default class ChangeDetector {
 
     if (!stat) {
       if (!snap) return null;
+      if (await this.deletionAlreadyRecorded(path)) return null;
       return {
         kind: "deleted",
         path,
@@ -992,40 +1005,18 @@ export default class ChangeDetector {
       return null;
     }
 
-    if (!snap) {
-      return {
-        kind: "added",
-        path,
-        size: stat.size,
-        mtime: stat.mtime,
-      };
+    const file: FileLike = { path, stat: { mtime: stat.mtime, size: stat.size } };
+    const item = await this.planFor(file, snap);
+    if (item === null) return null; // cache hit
+    if (item.kind === "added-direct") {
+      return { kind: "added", path, size: stat.size, mtime: stat.mtime };
     }
-
-    if (stat.mtime === snap.mtime && stat.size === snap.size) {
-      return null; // cache hit
-    }
-
-    const h = await this.hashCandidate(path);
-    if (h === null) return null; // SYNC2 §6 skip-class — vanished mid-detect
-    if (h.sha === snap.baselineSha && !h.needsWriteBack) {
-      // Touched but unchanged — refresh stat so future calls
-      // short-circuit (write-through persists it), then report
-      // "nothing to do". Conditional (H7): a drain may have recorded
-      // a newer baseline while this file was being hashed.
-      await this.baselines.refreshStatsIfUnchanged([
-        { path, ...snap, mtime: stat.mtime, size: stat.size },
-      ]);
-      return null;
-    }
-
-    return {
-      kind: "modified",
-      path,
-      size: stat.size,
-      mtime: stat.mtime,
-      previousRemoteSha: snap.baselineSha,
-      ...(await this.storeProven(h)),
-    };
+    // Conditional (H7), as after the scan: a drain may have recorded a
+    // newer baseline while this file was being hashed.
+    const statRefreshes: Array<{ path: string } & FileBaseline> = [];
+    const change = await this.checkOne(item, statRefreshes);
+    if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
+    return change;
   }
 
   // Public so Sync2Manager.pullIfNeeded can ask the same question for

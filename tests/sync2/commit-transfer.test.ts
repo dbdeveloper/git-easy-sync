@@ -137,11 +137,16 @@ describe("commit path with the buffer moved to the worker and back", () => {
     await expectBatchMatchesDisk(id!, w.syncStore);
   });
 
-  it("single-file sync of a NEW big file (sha-less): the writer hashes and stores the moved bytes correctly", async () => {
+  // The one-file path decides like the full scan since 2026-11-29 (owner,
+  // chapter 3): a new file is hashed and stored by the detector, no longer
+  // handed to the writer sha-less. The writer's own read stays covered by
+  // the write-back case above.
+  it("single-file commit of a NEW big file: the detector's carried sha + stored bytes are the file's", async () => {
     put("new.bin", bigBinary(3));
     const w = await world(false);
     const one = await w.detector.findChangeForPath("new.bin");
     expect(one).not.toBeNull();
+    expect(one!.kind === "added" && one!.sha).toBeTruthy();
     const id = await w.writer.writeBatch([one!]);
     await expectBatchMatchesDisk(id!, w.syncStore);
   });

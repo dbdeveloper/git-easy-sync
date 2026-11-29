@@ -935,6 +935,139 @@ describe("ChangeDetector", () => {
   });
 });
 
+// Owner, 2026-11-29 (chapter 3): "Commit current file" decides "changed?" by
+// the same rule as the full Commit. It used to compare with the baseline only
+// — no queue, no conflict branch, no dedup of a new file — so it skipped a
+// revert after a queued edit (and refreshed the baseline's stat, hiding the
+// revert from the full Commit too), recorded an unchanged conflicted file on
+// every use, and re-recorded deletions already recorded.
+// Each scenario runs in two fresh vaults, one per way, so neither run's stat
+// refresh or baseline removal can steer the other.
+describe("Commit current file decides like the full Commit", () => {
+  type Fx = ReturnType<typeof fixture>;
+  interface Scenario {
+    name: string;
+    setup: (g: Fx) => Promise<void>;
+    peek?: (path: string) => Promise<string | null>;
+    conflict?: (path: string) => string | null | undefined;
+    expected: "added" | "modified" | "deleted" | null;
+  }
+  const OLD_DATE = 1_700_000_000_000;
+  const movedBaseline = async (g: Fx, content: string, baselineSha: string): Promise<void> => {
+    writeFile(g.root, "a.md", content);
+    await g.store.set("a.md", { baselineSha, mtime: 1, size: 1 });
+  };
+  const baselineOnly = async (g: Fx): Promise<void> => {
+    await g.store.set("a.md", { baselineSha: "BASE-SHA", mtime: 1, size: 1 });
+  };
+  const sha = (s: string) => async (p: string) => (p === "a.md" ? await shaOf(s) : null);
+  const deletedInQueue = async (p: string) => (p === "a.md" ? DELETED_SHA_HASH : null);
+
+  const scenarios: Scenario[] = [
+    { name: "a plain edit → modified", setup: (g) => movedBaseline(g, "v2", "V1-SHA"), expected: "modified" },
+    { name: "a plain deletion → deleted", setup: baselineOnly, expected: "deleted" },
+    { name: "a new file → added", setup: async (g) => writeFile(g.root, "a.md", "n"), expected: "added" },
+    {
+      name: "🔑 a revert to the baseline after a queued edit → modified",
+      setup: async (g) => movedBaseline(g, "v1", await shaOf("v1")),
+      peek: sha("v2"),
+      expected: "modified",
+    },
+    {
+      name: "the file equals the queued edit → nothing",
+      setup: (g) => movedBaseline(g, "v2", "V1-SHA"),
+      peek: sha("v2"),
+      expected: null,
+    },
+    {
+      name: "🔑 in conflict, unchanged against the conflict branch → nothing",
+      setup: (g) => movedBaseline(g, "V1", "MAIN-SHA"),
+      conflict: (p) => (p === "a.md" ? "PLACEHOLDER" : undefined),
+      expected: null,
+    },
+    {
+      name: "🔑 in conflict, the branch records the deletion, file gone → nothing",
+      setup: baselineOnly,
+      conflict: (p) => (p === "a.md" ? null : undefined),
+      expected: null,
+    },
+    { name: "🔑 the deletion already queued, file gone → nothing", setup: baselineOnly, peek: deletedInQueue, expected: null },
+    {
+      name: "🔑 a new file equal to the one already queued → nothing",
+      setup: async (g) => writeFile(g.root, "a.md", "n"),
+      peek: sha("n"),
+      expected: null,
+    },
+    {
+      name: "🔑 put back with its old date after a queued deletion → modified",
+      setup: async (g) => {
+        writeFile(g.root, "a.md", "v1");
+        setMtime(g.root, "a.md", OLD_DATE);
+        const st = fs.statSync(path.join(g.root, "a.md"));
+        await g.store.set("a.md", { baselineSha: await shaOf("v1"), mtime: st.mtimeMs, size: st.size });
+      },
+      peek: deletedInQueue,
+      expected: "modified",
+    },
+  ];
+
+  const decide = async (s: Scenario, way: "one" | "full"): Promise<string | null> => {
+    const g = fixture();
+    try {
+      await g.hot.load();
+      await s.setup(g);
+      // The conflict branch's version of "V1" is only known once hashed.
+      const v1 = await shaOf("V1");
+      const det = new ChangeDetector({
+        vault: g.vault as unknown as import("obsidian").Vault,
+        hotMeta: g.hot,
+        baselines: g.store,
+        gi: g.gi,
+        configDir: CONFIG_DIR,
+        selfPluginId: SELF_PLUGIN_ID,
+        vaultRoot: g.root,
+        syncConfigDir: () => true,
+        queue: { peekLatestPathSha: s.peek ?? (async () => null) },
+        ...(s.conflict
+          ? { conflictBaseSha: (p: string) => (s.conflict!(p) === "PLACEHOLDER" ? v1 : s.conflict!(p)) }
+          : {}),
+      });
+      if (way === "one") return (await det.findChangeForPath("a.md"))?.kind ?? null;
+      return (await det.findChanges()).find((c) => c.path === "a.md")?.kind ?? null;
+    } finally {
+      fs.rmSync(g.root, { recursive: true, force: true });
+    }
+  };
+
+  it.each(scenarios)("$name", async (s) => {
+    expect(await decide(s, "full"), "full Commit").toBe(s.expected);
+    expect(await decide(s, "one"), "Commit current file").toBe(s.expected);
+  });
+
+  it("🔑 the revert after a queued edit does not refresh the baseline's stat (it would hide the revert from the full Commit)", async () => {
+    const g = fixture();
+    try {
+      await g.hot.load();
+      await movedBaseline(g, "v1", await shaOf("v1"));
+      const det = new ChangeDetector({
+        vault: g.vault as unknown as import("obsidian").Vault,
+        hotMeta: g.hot,
+        baselines: g.store,
+        gi: g.gi,
+        configDir: CONFIG_DIR,
+        selfPluginId: SELF_PLUGIN_ID,
+        vaultRoot: g.root,
+        syncConfigDir: () => true,
+        queue: { peekLatestPathSha: sha("v2") },
+      });
+      await det.findChangeForPath("a.md");
+      expect((await g.store.get("a.md"))?.mtime).toBe(1);
+    } finally {
+      fs.rmSync(g.root, { recursive: true, force: true });
+    }
+  });
+});
+
 // Owner, 2026-11-29 (chapter 3): an equal mtime + size proves a file
 // unchanged only against its BASELINE. While the queue holds something newer
 // for the path, the baseline is not the file's last recorded state — a note
