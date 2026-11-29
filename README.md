@@ -1081,7 +1081,10 @@ palette and assignable to hotkeys):
 - `Sync with GitHub` — a full sync; with *Sync starts with commit* on
   it commits your changes first.
 - `Commit all changed files` — queue every changed file, no network.
-- `Commit active file` — queue just the file in front of you.
+- `Commit active file` — queue just the file in front of you. Nothing
+  else goes with it: deletions, renames, pasted images and new folders
+  wait for the next `Commit all changed files` (or a Sync that starts
+  with commit).
 - `Pull from repo and push stored commits` — exchange with GitHub
   without committing anything new.
 - `Cancel sync` — stop the running sync; does nothing when none runs.
