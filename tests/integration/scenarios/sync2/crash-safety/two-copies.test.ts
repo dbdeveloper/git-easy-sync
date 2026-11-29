@@ -8,8 +8,8 @@
 // next await fails, while the NEW copy starts. The plugin answers with two
 // rules (live-drains.ts):
 //   - the lock: once the new copy claims, the old copy starts no write;
-//   - the gate: the new copy's start waits until no drain and no crash-safe
-//     write of any copy is in flight.
+//   - the gate: the new copy's start waits until no drain, no crash-safe
+//     write and no Commit's batch write of any copy is in flight.
 //
 // A copy here is a client built from its OWN module graph — production
 // evaluates main.js afresh for every copy and shares only the window's
@@ -41,7 +41,7 @@ import {
   unloadAsObsidianWould,
 } from "../helpers";
 import { CancelSignal } from "../../../../../src/cancel-signal";
-import { drainsInFlight, atomicWritesInFlight } from "../../../../../src/sync2/live-drains";
+import { drainsInFlight, atomicWritesInFlight, batchWritesInFlight } from "../../../../../src/sync2/live-drains";
 import { setMockPlatform } from "../../../../../mock-obsidian";
 
 type Helpers = typeof import("../helpers");
@@ -306,9 +306,16 @@ describe.skipIf(!integrationEnabled()).each(["desktop", "mobile"] as const)("syn
       await waitFor(() => hold.state.held !== null);
 
       const r = await reload(a);
-      const b = await r.start; // a Commit is not a drain: the gate does not hold it
+      await sleep(500);
+      // The new copy's start waits until the old copy's batch write has
+      // ended (owner, 2026-11-29): its repair must find the batch as the
+      // old copy left it, not one still being written.
+      expect(r.started(), "the new copy's start waits for the old copy's batch write").toBe(false);
+      expect(batchWritesInFlight()).toBe(1);
       hold.release();
       expect(await run1).toBe("settled");
+      const b = await r.start;
+      expect(batchWritesInFlight()).toBe(0);
 
       await r.next.h.sync2AllAndAssertNoErrors(b);
       const head = (await getBranchHead(branch))!;
