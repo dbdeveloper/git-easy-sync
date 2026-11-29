@@ -168,9 +168,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     });
     writtenBatches = [];
     const batchWriter = {
-      writeBatch: async (changes: FileChange[]) => {
+      writeBatch: async (changes: FileChange[], recorded?: (paths: string[]) => void) => {
         writtenBatches.push(changes);
-        return realWriter.writeBatch(changes);
+        return realWriter.writeBatch(changes, recorded);
       },
       consolidateIntoTail: async () => null,
     } as unknown as BatchWriter;
@@ -1092,7 +1092,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     deps.onCommitFinished = () => events.push("finished");
     deps.onNoLocalChanges = (queued) => events.push(`nothing queued=${queued}`);
 
-    // Leave a batch in the queue, then commit with nothing to find.
+    // Leave a batch in the queue, then commit with nothing to find. (The
+    // file must be there: a change whose file is gone makes no batch.)
+    fs.writeFileSync(path.join(dir, "queued.md"), "q\n");
     findChangesResult = [modified("queued.md")];
     await manager.commitOnly();
     expect((await manager.queueDepth()) > 0).toBe(true);
@@ -1106,6 +1108,63 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(events, "reported WITH the queue state, for the notice layer to decide").toContain(
       "nothing queued=true",
     );
+  });
+
+  // Owner, 2026-11-29 (chapter 3): a file found changed but gone before the
+  // writer read it is not sent — and is not counted either.
+  describe("🔑 'Committed N files' counts what was really written", () => {
+    // The shell's writer folds nothing; this one is the real writer whole.
+    const realWriterFor = () =>
+      new BatchWriter({
+        workerClient: new WorkerClient(),
+        vault: vault as never,
+        selfPluginId: PLUGIN_ID,
+        syncStore: deps.syncStore,
+        autoCanonicalize: () => false,
+        logger: { info: () => {}, warn: () => {} },
+      });
+
+    it("a file gone before the writer read it is not counted", async () => {
+      fs.writeFileSync(path.join(dir, "here.md"), "here\n");
+      findChangesResult = [modified("here.md"), modified("gone.md")];
+      await manager.commitOnly();
+      expect(notices.committed).toEqual([1]);
+    });
+
+    it("the log's 'committed' line lists what was written, as the count says", async () => {
+      const infos: Array<[string, unknown]> = [];
+      deps.logger = { info: (m: string, d?: unknown) => infos.push([m, d]), warn: () => {}, error: () => {} };
+      manager = new Sync2Manager(deps);
+      fs.writeFileSync(path.join(dir, "here.md"), "here\n");
+      findChangesResult = [modified("here.md"), modified("gone.md")];
+      await manager.commitOnly();
+      expect(infos.find(([m]) => m === "Sync2 commit pass: committed")?.[1]).toEqual({
+        count: 1,
+        changes: ["modified here.md"],
+      });
+    });
+
+    it("every file gone → 'Nothing to commit', and no batch waits to be sent", async () => {
+      findChangesResult = [modified("gone.md")];
+      await manager.commitOnly();
+      expect(notices.committed).toEqual([]);
+      expect(notices.noChanges).toBe(1);
+      expect(await manager.queueDepth()).toBe(0);
+    });
+
+    it("'Consolidate commits' on: the fold counts only its own files that made it in", async () => {
+      deps.accumulateOfflineSyncs = () => true;
+      deps.batchWriter = realWriterFor();
+      manager = new Sync2Manager(deps);
+      fs.writeFileSync(path.join(dir, "first.md"), "1\n");
+      findChangesResult = [modified("first.md")];
+      await manager.commitOnly();
+      fs.writeFileSync(path.join(dir, "here.md"), "here\n");
+      findChangesResult = [modified("here.md"), modified("gone.md")];
+      await manager.commitOnly();
+      expect(notices.committed).toEqual([1, 1]);
+      expect(await manager.queueDepth()).toBe(1);
+    });
   });
 
   // Owner, 2026-11-17 (variant "в"): the device records or changes which

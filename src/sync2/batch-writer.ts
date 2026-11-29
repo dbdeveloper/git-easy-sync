@@ -142,22 +142,39 @@ export default class BatchWriter {
   private readonly queueRoot: string;
   private readonly stagingRoot: string;
 
-  // Append a NEW batch for `changes`. Returns the batch id, or null
-  // when `changes` is empty (nothing to write — no empty dirs).
-  async writeBatch(changes: FileChange[]): Promise<string | null> {
+  // Append a NEW batch for `changes`. Returns the batch id, or null when
+  // nothing was written: `changes` is empty, or every file in it was gone
+  // before the writer read it — no batch is made with nothing in it.
+  // `recorded` gets the paths that made it into the batch: what the Commit
+  // counts (owner, 2026-11-29, chapter 3). A file skipped (gone) or dropped
+  // (edited again between the two reads) is not among them.
+  async writeBatch(
+    changes: FileChange[],
+    recorded?: (paths: string[]) => void,
+  ): Promise<string | null> {
     refuseIfRetired();
     if (changes.length === 0) return null;
     // Counted for a new plugin copy's start (live-drains.ts): its repair
     // of commit claims waits until this write has ended.
     enterBatchWrite();
     try {
-      return await this.writeNewBatch(changes);
+      return await this.writeNewBatch(changes, recorded);
     } finally {
       leaveBatchWrite();
     }
   }
 
-  private async writeNewBatch(changes: FileChange[]): Promise<string> {
+  private async writeNewBatch(
+    changes: FileChange[],
+    recorded: ((paths: string[]) => void) | undefined,
+  ): Promise<string | null> {
+    // The entries FIRST, before the batch folder exists. Reading the files
+    // writes nothing to the queue (only a note owed its canonical form is
+    // rewritten in the vault), so the claim below still comes before any
+    // content of the batch; and when every file was gone, no folder is
+    // made at all (owner, 2026-11-29, chapter 3).
+    const entries = await this.buildEntries(changes);
+    if (entries.length === 0) return null;
     await this.ensureDir(this.queueRoot);
     await this.ensureDir(this.stagingRoot);
     const id = await this.allocateUniqueId();
@@ -173,7 +190,6 @@ export default class BatchWriter {
     await this.vault.adapter.write(`${staged}/${ATTEMPTED_COMMIT_MARKER}`, "");
     await this.vault.adapter.rename(staged, dir);
 
-    const entries = await this.buildEntries(changes);
     const meta: BatchMetafile = {
       v: 1,
       id,
@@ -194,9 +210,10 @@ export default class BatchWriter {
     // window where a crash loses both the record and the reference.
     await this.releaseHandedOff(meta);
     // …then the bytes.
-    await this.writeBlobs(dir, meta);
+    const kept = await this.writeBlobs(dir, meta);
 
     await this.vault.adapter.remove(`${dir}/${ATTEMPTED_COMMIT_MARKER}`);
+    recorded?.(kept.map((e) => e.path));
     return id;
   }
 
@@ -211,18 +228,26 @@ export default class BatchWriter {
   // лише в незаclaim-ований ОСТАННІЙ каталог"). The old backward walk
   // past claimed batches is gone: commit claims only the tail, drain
   // only the head — they can collide only at queue length 1.
-  async consolidateIntoTail(changes: FileChange[]): Promise<string | null> {
+  // `recorded`: as in writeBatch — the paths of `changes` that made it
+  // into the batch, not the ones it held already.
+  async consolidateIntoTail(
+    changes: FileChange[],
+    recorded?: (paths: string[]) => void,
+  ): Promise<string | null> {
     refuseIfRetired();
     if (changes.length === 0) return null;
     enterBatchWrite(); // as in writeBatch
     try {
-      return await this.foldIntoTail(changes);
+      return await this.foldIntoTail(changes, recorded);
     } finally {
       leaveBatchWrite();
     }
   }
 
-  private async foldIntoTail(changes: FileChange[]): Promise<string | null> {
+  private async foldIntoTail(
+    changes: FileChange[],
+    recorded: ((paths: string[]) => void) | undefined,
+  ): Promise<string | null> {
     const tailDir = await this.tailBatchDir();
     if (tailDir === null) return null;
 
@@ -261,7 +286,8 @@ export default class BatchWriter {
       return null;
     }
 
-    const merged = await this.mergeEntries(meta.entries, changes);
+    const fresh = await this.buildEntries(changes);
+    const merged = this.mergeEntries(meta.entries, fresh);
     if (merged.length > MAX_BATCH_ENTRIES) {
       // The rolling commit reached the split size — the new changes go
       // to a fresh batch (the caller's writeBatch) instead of growing
@@ -290,9 +316,11 @@ export default class BatchWriter {
       new TextEncoder().encode(JSON.stringify(updated)).buffer as ArrayBuffer,
     );
     await this.releaseHandedOff(updated);
-    await this.writeBlobs(tailDir, updated);
+    const kept = await this.writeBlobs(tailDir, updated);
 
     await this.removeIfExists(marker);
+    const mine = new Set(fresh.map((e) => e.path));
+    recorded?.(kept.filter((e) => mine.has(e.path)).map((e) => e.path));
     return meta.id;
   }
 
@@ -356,11 +384,7 @@ export default class BatchWriter {
   // is kept (stable manifest diffs); replaced paths update in place,
   // new paths append. §7.2 fix lives here: an updated path gets a
   // FRESH mtime — never the enqueue-time one.
-  private async mergeEntries(
-    existing: BatchEntry[],
-    changes: FileChange[],
-  ): Promise<BatchEntry[]> {
-    const fresh = await this.buildEntries(changes);
+  private mergeEntries(existing: BatchEntry[], fresh: BatchEntry[]): BatchEntry[] {
     const byPath = new Map<string, BatchEntry>(
       existing.map((e) => [e.path, e]),
     );
@@ -445,7 +469,8 @@ export default class BatchWriter {
   // would poison the content-addressed store, so the entry is DROPPED
   // from the manifest instead (loud), and the next detection picks up
   // the file's current state (§12.6 equivalence).
-  private async writeBlobs(dir: string, meta: BatchMetafile): Promise<void> {
+  // Returns the entries the batch keeps — the manifest as it now stands.
+  private async writeBlobs(dir: string, meta: BatchMetafile): Promise<BatchEntry[]> {
     const dropped: string[] = [];
     for (const entry of meta.entries) {
       if (entry.sha === null) continue; // deletion — no bytes
@@ -477,24 +502,24 @@ export default class BatchWriter {
         dropped.push(entry.path);
       }
     }
-    if (dropped.length > 0) {
-      const reduced: BatchMetafile = {
-        ...meta,
-        entries: meta.entries.filter((e) => !dropped.includes(e.path)),
-      };
-      // ⚠️ Atomic (chapter 6) — the owner's 2026-11-22 decision, applied
-      // 2026-11-27 to the site it missed. The bin has already handed this batch's deletions
-      // off (releaseHandedOff runs before writeBlobs, in a new batch and a
-      // fold alike), so a torn meta.json here lost their copies for good:
-      // the repair discards the batch, the store sweep reaps them. A stop
-      // inside leaves staging files that restoreMetaFromStaging puts back,
-      // as for the fold's own rewrite.
-      await atomicWriteFile(
-        this.vault,
-        `${dir}/${BATCH_META_FILE}`,
-        new TextEncoder().encode(JSON.stringify(reduced)).buffer as ArrayBuffer,
-      );
-    }
+    if (dropped.length === 0) return meta.entries;
+    const reduced: BatchMetafile = {
+      ...meta,
+      entries: meta.entries.filter((e) => !dropped.includes(e.path)),
+    };
+    // ⚠️ Atomic (chapter 6) — the owner's 2026-11-22 decision, applied
+    // 2026-11-27 to the site it missed. The bin has already handed this batch's deletions
+    // off (releaseHandedOff runs before writeBlobs, in a new batch and a
+    // fold alike), so a torn meta.json here lost their copies for good:
+    // the repair discards the batch, the store sweep reaps them. A stop
+    // inside leaves staging files that restoreMetaFromStaging puts back,
+    // as for the fold's own rewrite.
+    await atomicWriteFile(
+      this.vault,
+      `${dir}/${BATCH_META_FILE}`,
+      new TextEncoder().encode(JSON.stringify(reduced)).buffer as ArrayBuffer,
+    );
+    return reduced.entries;
   }
 
   // §5.2.1 hand-off, called ONLY after the metafile is durable: the

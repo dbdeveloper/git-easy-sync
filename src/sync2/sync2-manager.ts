@@ -1176,7 +1176,13 @@ export class Sync2Manager {
     await this.applyZeroByteRestoreGuard(changes);
     lap("zeroByteGuardMs");
 
-    let enqueued = 0;
+    // What the writer really recorded (owner, 2026-11-29, chapter 3): a
+    // file found changed but gone, or edited again, by the time the writer
+    // read it is not sent — and not counted either.
+    const recorded = new Set<string>();
+    const note = (paths: string[]): void => {
+      for (const p of paths) recorded.add(p);
+    };
     let rest = changes;
     // The queue changes below; whatever way this section ends — written,
     // or stopped by a cancel between batches (H15 b) — the index of it
@@ -1186,11 +1192,8 @@ export class Sync2Manager {
       // cap-aware — a full tail backs off and we fall through to fresh
       // batches).
       if (this.deps.accumulateOfflineSyncs()) {
-        const tailId = await this.deps.batchWriter.consolidateIntoTail(rest);
-        if (tailId !== null) {
-          enqueued += rest.length;
-          rest = [];
-        }
+        const tailId = await this.deps.batchWriter.consolidateIntoTail(rest, note);
+        if (tailId !== null) rest = [];
       }
       // ≤100-entry slices (MAX_BATCH_ENTRIES) as fresh batches.
       //
@@ -1207,8 +1210,7 @@ export class Sync2Manager {
       for (let i = 0; i < rest.length; i += MAX_BATCH_ENTRIES) {
         if (this.commitShouldStop()) throw new CancelledError();
         const slice = rest.slice(i, i + MAX_BATCH_ENTRIES);
-        const id = await this.deps.batchWriter.writeBatch(slice);
-        if (id !== null) enqueued += slice.length;
+        await this.deps.batchWriter.writeBatch(slice, note);
         if (total > 0) {
           for (const c of slice) {
             if (c.kind === "deleted") stage3 += 1;
@@ -1227,12 +1229,17 @@ export class Sync2Manager {
     // GITKEEP I37 (owner, 2026-10-29): .gitkeep counts like any file —
     // the true number, and the paths in the log line, so a user who
     // wonders why "430" and not "400" finds the answer there.
+    const enqueued = recorded.size;
     if (enqueued > 0) {
       this.deps.onLocalCommitted?.(enqueued);
       this.deps.logger.info("Sync2 commit pass: committed", {
         count: enqueued,
-        changes: changes.map((c) => `${c.kind} ${c.path}`),
+        changes: changes.filter((c) => recorded.has(c.path)).map((c) => `${c.kind} ${c.path}`),
       });
+    } else {
+      // Every file was gone, or edited again, before the writer read it.
+      this.deps.onNoLocalChanges?.((await this.listQueueIds()).length > 0);
+      this.deps.logger.info("Sync2 commit pass: nothing to commit — the changed files were gone before they were written");
     }
     return enqueued;
   }

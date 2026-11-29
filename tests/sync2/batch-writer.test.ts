@@ -194,6 +194,64 @@ describe("BatchWriter (Phase 2 group B)", () => {
     expect(warnings.some((w) => w.includes("file gone"))).toBe(true);
   });
 
+  // Owner, 2026-11-29 (chapter 3): "Committed N files" counts what was
+  // really written, and no batch is made with nothing in it. The writer
+  // tells its caller which files it recorded; a file it skipped or dropped
+  // is not among them.
+  describe("what the writer really recorded", () => {
+    const queued = (): string[] => (fs.existsSync(queueAbs()) ? fs.readdirSync(queueAbs()) : []);
+    const staged = (): string[] => {
+      const s = path.join(queueAbs(), "..", "push-queue-staging");
+      return fs.existsSync(s) ? fs.readdirSync(s) : [];
+    };
+    // A vault whose second read of `hot` returns other bytes: a live edit
+    // landing between the writer's two reads.
+    const editedBetweenReads = (hot: string) => {
+      let reads = 0;
+      return wrapVault({
+        readBinary: async (p: unknown) => {
+          if (p === hot && ++reads === 2) return enc("edited again\n");
+          return (vault.adapter as { readBinary: (q: string) => Promise<ArrayBuffer> }).readBinary(p as string);
+        },
+      });
+    };
+
+    it("🔑 names only the files that made it into the batch", async () => {
+      putVaultFile("stays.md", "a\n");
+      putVaultFile("hot.md", "pass1\n");
+      const recorded: string[] = [];
+      const id = await makeWriter({ vault: editedBetweenReads("hot.md") }).writeBatch(
+        [modified("stays.md"), modified("ghost.md"), modified("hot.md")],
+        (paths) => recorded.push(...paths),
+      );
+      expect(readMeta(id!).entries.map((e) => e.path)).toEqual(["stays.md"]);
+      expect(recorded).toEqual(["stays.md"]);
+    });
+
+    it("🔑 every file gone before the writer read it → no batch at all, nothing recorded", async () => {
+      const recorded: string[] = [];
+      const id = await makeWriter().writeBatch([modified("ghost.md")], (paths) => recorded.push(...paths));
+      expect(id).toBeNull();
+      expect(queued()).toEqual([]);
+      expect(staged()).toEqual([]);
+      expect(recorded).toEqual([]);
+    });
+
+    it("a fold names only its own files that made it in; the batch's earlier files stay", async () => {
+      putVaultFile("a.md", "a\n");
+      const id = await makeWriter().writeBatch([modified("a.md")]);
+      putVaultFile("c.md", "c\n");
+      const recorded: string[] = [];
+      expect(
+        await makeWriter().consolidateIntoTail([modified("ghost.md"), modified("c.md")], (paths) =>
+          recorded.push(...paths),
+        ),
+      ).toBe(id);
+      expect(readMeta(id!).entries.map((e) => e.path)).toEqual(["a.md", "c.md"]);
+      expect(recorded).toEqual(["c.md"]);
+    });
+  });
+
   // ── §12.4 order + R3b claim ───────────────────────────────────────
 
   it("§12.4: .attempted-commit first, meta.json before ANY sync_store blob, marker removed last", async () => {
