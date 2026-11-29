@@ -21,6 +21,7 @@ import FileBaselinesStore, {
 import { FileChange } from "./types";
 import { canonicalizeForPath, shouldCanonicalize } from "./text-normalize";
 import { PIN_OWNER_COMMIT } from "./sync-store";
+import { DELETED_SHA_HASH } from "./discovery";
 import WorkerClient from "../worker/worker-client";
 
 // isSyncable for sync2: hardcoded deny list + per-device configDir
@@ -730,7 +731,8 @@ export default class ChangeDetector {
     // so the changes list keeps its old order.
     //   - seenIgnored: file exists on disk but is now ignored → silent
     //     cleanup (gitignore is a two-way mute).
-    //   - neither seen: file is genuinely gone from disk → emit `deleted`.
+    //   - neither seen: file is genuinely gone from disk → emit `deleted`,
+    //     unless its last recorded state already is a deletion.
     //   - seenSyncable: nothing to do here.
     // §2.2.1 full scan: forEachBucket reads every bucket exactly once
     // (cached buckets served from cache, disk-only ones NOT inserted),
@@ -769,12 +771,7 @@ export default class ChangeDetector {
           removals.push(path);
           continue;
         }
-        // A conflicted base whose CONFLICT BRANCH already records the
-        // deletion (conflictBase.sha null) is not a new change: the
-        // baseline is main's version while the conflict is open (STEP2),
-        // so without this every pass reported the same deletion again
-        // (owner, 2026-10-11).
-        if ((await this.conflictBaseSha?.(path)) === null) continue;
+        if (await this.deletionAlreadyRecorded(path)) continue;
         deletions.push({
           kind: "deleted",
           path,
@@ -818,6 +815,20 @@ export default class ChangeDetector {
     out.push(...deletions);
     if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
     return out;
+  }
+
+  // A file that is gone is a new change only when its last recorded state
+  // is not already "deleted". The reference is the one checkOne uses for a
+  // file that exists: the queue's newest entry when there is one, else the
+  // conflict branch while a conflict is in force. The baseline stays until
+  // the drain sends the deletion, so without this every Commit reported the
+  // same deletion again (owner, 2026-11-29, chapter 3; the conflict branch
+  // half: owner, 2026-10-11 — the baseline is main's version while a
+  // conflict is open).
+  private async deletionAlreadyRecorded(path: string): Promise<boolean> {
+    const queued = this.queue ? await this.queue.peekLatestPathSha(path) : null;
+    if (queued !== null) return queued === DELETED_SHA_HASH;
+    return (await this.conflictBaseSha?.(path)) === null;
   }
 
   // Stage 2 for ONE planned candidate: read, hash, compare against the

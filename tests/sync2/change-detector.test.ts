@@ -24,6 +24,13 @@ import { Vault } from "../../mock-obsidian";
 import { calculateGitBlobSHA } from "../../src/utils";
 import SyncStore, { PIN_OWNER_COMMIT } from "../../src/sync2/sync-store";
 import BatchWriter from "../../src/sync2/batch-writer";
+import { DELETED_SHA_HASH } from "../../src/sync2/discovery";
+import { buildQueueShaIndex } from "../../src/sync2/queue-sha-index";
+import {
+  BATCH_META_FILE,
+  QUEUE_DIRNAME,
+  parseBatchMetafile,
+} from "../../src/sync2/batch-metafile";
 
 const CONFIG_DIR = ".obsidian";
 const SELF_PLUGIN_ID = "git-easy-sync";
@@ -862,6 +869,158 @@ describe("ChangeDetector", () => {
       const out = await det.findChanges();
       expect(out.find((c) => c.path === "a.md")?.kind).toBe("deleted");
     });
+  });
+
+  // Owner, 2026-11-29 (chapter 3): a deletion the queue already holds as the
+  // file's newest entry is not recorded again. The baseline stays until the
+  // drain sends it, so every Commit used to report the same deletion: a new
+  // batch each time ("Committed 1 file", the badge growing), and with
+  // "Consolidate commits" on the fold replaced the tail entry and lost the
+  // Deleted-bin reference. The rule mirrors the one for a file that exists:
+  // the queue's newest entry decides when there is one; without one, the
+  // conflict branch decides while a conflict is in force.
+  describe("a deletion already in the queue", () => {
+    const detectorWith = (opts: {
+      peek: (path: string) => Promise<string | null>;
+      conflict?: (path: string) => string | null | undefined;
+    }): ChangeDetector =>
+      new ChangeDetector({
+        vault: f.vault as unknown as import("obsidian").Vault,
+        hotMeta: f.hot,
+        baselines: f.store,
+        gi: f.gi,
+        configDir: CONFIG_DIR,
+        selfPluginId: SELF_PLUGIN_ID,
+        vaultRoot: f.root,
+        syncConfigDir: () => true,
+        queue: { peekLatestPathSha: opts.peek },
+        ...(opts.conflict ? { conflictBaseSha: opts.conflict } : {}),
+      });
+
+    it("🔑 file gone, the queue's newest entry is its deletion → NOT reported again; the baseline stays", async () => {
+      await f.store.set("gone.md", { baselineSha: "BASE-SHA", mtime: 1, size: 1 });
+      const det = detectorWith({ peek: async (p) => (p === "gone.md" ? DELETED_SHA_HASH : null) });
+      const out = await det.findChanges();
+      expect(out.find((c) => c.path === "gone.md")).toBeUndefined();
+      // The drain removes it after sending the deletion — not the Commit.
+      expect(await f.store.get("gone.md")).toBeDefined();
+    });
+
+    it("file gone, the queue's newest entry is a version (re-created, committed, deleted again) → reported", async () => {
+      await f.store.set("gone.md", { baselineSha: "BASE-SHA", mtime: 1, size: 1 });
+      const det = detectorWith({ peek: async (p) => (p === "gone.md" ? "RECREATED-SHA" : null) });
+      const out = await det.findChanges();
+      expect(out.find((c) => c.path === "gone.md")?.kind).toBe("deleted");
+    });
+
+    it("🔑 in conflict, the branch records the deletion, but the queue holds a newer version → reported (the queue decides)", async () => {
+      await f.store.set("a.md", { baselineSha: "MAIN-SHA", mtime: 1, size: 1 });
+      const det = detectorWith({
+        peek: async (p) => (p === "a.md" ? "RECREATED-SHA" : null),
+        conflict: (p) => (p === "a.md" ? null : undefined),
+      });
+      const out = await det.findChanges();
+      expect(out.find((c) => c.path === "a.md")?.kind).toBe("deleted");
+    });
+
+    it("in conflict, the branch holds a version and the queue holds the deletion → NOT reported again", async () => {
+      await f.store.set("a.md", { baselineSha: "MAIN-SHA", mtime: 1, size: 1 });
+      const det = detectorWith({
+        peek: async (p) => (p === "a.md" ? DELETED_SHA_HASH : null),
+        conflict: (p) => (p === "a.md" ? "BRANCH-SHA" : undefined),
+      });
+      const out = await det.findChanges();
+      expect(out.find((c) => c.path === "a.md")).toBeUndefined();
+    });
+  });
+});
+
+// The same rule end to end over the real queue on disk: the detector asks the
+// index the Commit builds from the batches' metafiles, and the writer folds or
+// appends what is left. Before 2026-11-29 the second Commit re-emitted the
+// deletion: a second batch with "Consolidate commits" off, and with it on the
+// fold replaced the tail entry and set its Deleted-bin reference to null.
+describe("a deletion already in the queue — two Commits over the real queue", () => {
+  let f: ReturnType<typeof fixture>;
+  let writer: BatchWriter;
+  let binRecords: Map<string, string>;
+
+  beforeEach(async () => {
+    f = fixture();
+    await f.hot.load();
+    binRecords = new Map([["gone.md", "BIN-SHA"]]);
+    let clock = Date.UTC(2026, 10, 29);
+    writer = new BatchWriter({
+      workerClient: new WorkerClient(),
+      vault: f.vault as unknown as import("obsidian").Vault,
+      selfPluginId: SELF_PLUGIN_ID,
+      syncStore: new SyncStore({
+        vault: f.vault as unknown as import("obsidian").Vault,
+        selfPluginId: SELF_PLUGIN_ID,
+      }),
+      deletedBin: {
+        peek: (p) => binRecords.get(p) ?? null,
+        release: async (ps) => {
+          for (const p of ps) binRecords.delete(p);
+        },
+      },
+      now: () => new Date((clock += 1000)),
+    });
+    await f.store.set("gone.md", { baselineSha: "BASE-SHA", mtime: 1, size: 1 });
+  });
+
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+
+  const queueRoot = (): string =>
+    path.join(f.root, CONFIG_DIR, "plugins", SELF_PLUGIN_ID, QUEUE_DIRNAME);
+  const batchIds = (): string[] =>
+    fs.existsSync(queueRoot()) ? fs.readdirSync(queueRoot()).sort() : [];
+  const entriesOf = (id: string) =>
+    parseBatchMetafile(fs.readFileSync(path.join(queueRoot(), id, BATCH_META_FILE), "utf8"))!.entries;
+
+  // One Commit's detection, the way the manager wires it: a fresh index of
+  // the queue on disk for this pass.
+  const detect = async () => {
+    const index = await buildQueueShaIndex(
+      f.vault as unknown as import("obsidian").Vault,
+      SELF_PLUGIN_ID,
+    );
+    return new ChangeDetector({
+      vault: f.vault as unknown as import("obsidian").Vault,
+      hotMeta: f.hot,
+      baselines: f.store,
+      gi: f.gi,
+      configDir: CONFIG_DIR,
+      selfPluginId: SELF_PLUGIN_ID,
+      vaultRoot: f.root,
+      syncConfigDir: () => true,
+      queue: index,
+    }).findChanges();
+  };
+
+  it("🔑 consolidate ON: the second Commit folds only the new file, and the tail keeps the Deleted-bin reference", async () => {
+    const first = await detect();
+    expect(first.map((c) => [c.kind, c.path])).toEqual([["deleted", "gone.md"]]);
+    const id = await writer.writeBatch(first);
+    expect(entriesOf(id!).find((e) => e.path === "gone.md")?.deletedSha).toBe("BIN-SHA");
+
+    writeFile(f.root, "n.md", "new\n");
+    const second = await detect();
+    expect(second.map((c) => [c.kind, c.path])).toEqual([["added", "n.md"]]);
+    expect(await writer.consolidateIntoTail(second)).toBe(id);
+    expect(batchIds()).toEqual([id]);
+    const gone = entriesOf(id!).find((e) => e.path === "gone.md");
+    expect(gone?.sha).toBeNull();
+    expect(gone?.deletedSha).toBe("BIN-SHA");
+  });
+
+  it("consolidate OFF: no second batch for the same deletion", async () => {
+    await writer.writeBatch(await detect());
+    const second = await detect();
+    expect(second).toEqual([]);
+    expect(batchIds()).toHaveLength(1);
   });
 });
 
