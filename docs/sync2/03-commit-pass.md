@@ -860,8 +860,8 @@ and whatever it did not record, the next Commit finds:
 
 - **Cancel of a Sync in its commit part.** A second click on Sync while a Sync runs
   opens a window with [Cancel sync] and [Keep going]. [Cancel sync] stops the scan
-  before its next file and the writing before its next new batch, and the Sync ends
-  cancelled without starting its drain. The *Cancel sync* command and the Settings
+  before its next file and the writing before the fold and before its next new batch,
+  and the Sync ends cancelled without starting its drain. The *Cancel sync* command and the Settings
   button *Stop sync* act only on a running drain.
 - **A Reset.** While a Reset runs, no Commit starts, a running scan stops before its
   next file, a bell rung before the Reset is not run, and a Sync in its commit part
@@ -879,9 +879,8 @@ and whatever it did not record, the next Commit finds:
   during the writer's second read or in a fold leaves a batch for the repair (§3.9).
 
 Commit active file has no stop inside its scan — it reads one file — and stops before
-writing its batch. With *Consolidate commits* on, the fold is tried without a stop
-check before it: a stop that arrives after the scan lets the fold run, and only new
-batches written after a back-off are stopped (read from the code; §3.12).
+writing its batch. With *Consolidate commits* on, the same stop check runs before the
+fold: a stop that arrives after the scan leaves the last batch as it was.
 
 ## 3.11 What the person sees
 
@@ -1003,7 +1002,6 @@ decision:
 - **The set of opted-in dot-paths is shared** by a Commit and a drain and read again
   by whichever starts later (§3.4), so a scan can finish with a set read after it
   began.
-- **No stop check before a fold** (§3.10).
 - **The empty-note guard compares with the baseline only** (§3.6): it puts back the
   baseline's version even when a newer version of the note waits in the queue — that
   newer version is then sent, and the next Commit records the older content again —
@@ -1222,6 +1220,10 @@ drain had just recorded.
 that went on after a Reset's wipe wrote into the fresh `.runtime/`; the earlier rule,
 "the Commit runs to its end", was replaced. Stopping a quick, local Commit is not a
 task for the person.
+
+**A stop is checked before the fold too** (owner, 2026-11-30). Before, a stop that
+arrived after the scan let the fold write into the last batch; only new batches were
+stopped.
 
 **An old instance stops its standalone Commit; the new one waits for its batch write**
 (owner, 2026-11-29). Through the instance lock, not the drain's Cancel, which the

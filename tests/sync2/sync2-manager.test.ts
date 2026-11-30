@@ -1303,6 +1303,44 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(notices.committed).toEqual([1, 1]);
       expect(await manager.queueDepth()).toBe(1);
     });
+
+    // Owner, 2026-11-30 (chapter 3): a stop asked for after the scan — here
+    // a Reset's hold — is honoured before the fold too, not only between new
+    // batches. The batch an earlier Commit wrote is left exactly as it was.
+    it("🔑 'Consolidate commits' on: a stop asked for after the scan leaves the last batch untouched", async () => {
+      deps.accumulateOfflineSyncs = () => true;
+      deps.batchWriter = realWriterFor();
+      manager = new Sync2Manager(deps);
+      fs.writeFileSync(path.join(dir, "first.md"), "1\n");
+      findChangesResult = [modified("first.md")];
+      await manager.commitOnly();
+      const q = path.join(dir, CONFIG_DIR, "plugins", PLUGIN_ID, ".runtime", "push-queue");
+      const queueView = (): Record<string, string> => {
+        const out: Record<string, string> = {};
+        const walk = (d: string): void => {
+          for (const n of fs.readdirSync(d)) {
+            const p = path.join(d, n);
+            if (fs.statSync(p).isDirectory()) walk(p);
+            else out[path.relative(q, p)] = fs.readFileSync(p, "utf8");
+          }
+        };
+        walk(q);
+        return out;
+      };
+      const before = queueView();
+      expect(Object.keys(before).length).toBeGreaterThan(0);
+
+      fs.writeFileSync(path.join(dir, "late.md"), "late\n");
+      deps.detector.findChanges = async () => {
+        manager.holdForReset(); // the stop arrives as the scan ends
+        return [modified("late.md")];
+      };
+      await manager.commitOnly();
+      manager.releaseResetHold();
+
+      expect(queueView()).toEqual(before);
+      expect(notices.committed).toEqual([1]);
+    });
   });
 
   // Owner, 2026-11-17 (variant "в"): the device records or changes which

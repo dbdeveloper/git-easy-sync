@@ -1193,6 +1193,10 @@ export class Sync2Manager {
       // cap-aware — a full tail backs off and we fall through to fresh
       // batches).
       if (this.deps.accumulateOfflineSyncs()) {
+        // A stop asked for after the scan (Cancel, a Reset's hold) is
+        // honoured before the fold too, as before each new batch below
+        // (owner, 2026-11-30, chapter 3).
+        if (this.commitShouldStop()) throw new CancelledError();
         const tailId = await this.deps.batchWriter.consolidateIntoTail(rest, note);
         if (tailId !== null) rest = [];
       }
