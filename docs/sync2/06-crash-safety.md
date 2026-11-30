@@ -763,9 +763,9 @@ again in the vault (§6.5).
 
 **A note that suddenly became empty.** A lost write can leave a file of
 zero bytes. A Commit that finds a note now empty puts back the version it compared the
-note with — the newest one waiting in the queue, else the last synced one (chapter 3,
-§3.6) — from the sync store, else from GitHub, instead of recording the change, and
-says so: *"ideas.md" suddenly became empty — restored its last synced version.*
+note with — the newest one waiting in the queue, else the conflict branch's while a
+conflict is in force, else the last synced one (chapter 3, §3.6) — from the sync
+store, else from GitHub, instead of recording the change, and says so: *"ideas.md" suddenly became empty — restored its last synced version.*
 The guard covers every file except `.gitkeep`. It cannot tell this from a person
 emptying a note on purpose (chapter 3). If neither the sync store nor GitHub can give
 that version — offline, say — the empty file is recorded as the change, and only a

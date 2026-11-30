@@ -347,7 +347,9 @@ own folder.
 
 The set of opted-in dot-paths is read when the scan starts and kept to its end (Commit
 active file reads it once for its first check and again for the file). Each Commit and
-each drain has its own, so one starting meanwhile changes nothing for the other. The
+each drain has its own, so one starting meanwhile does not change the other's answers.
+A Commit whose set is narrower than that of a drain that ran meanwhile still forgets
+what the drain recorded for the newly covered files — listed in §3.12. The
 `.gitignore` rules and the two settings are read at each question, so a change made
 during the scan counts for the files judged after it. For the rules that is harmless:
 what they cover is listed anyway, and a file they take out is forgotten, not recorded
@@ -987,6 +989,14 @@ Limits and accepted risks:
 - **Commit dates follow the device's clock.** After the clock moved back, the queue's
   order stays right (§3.7), but the dates GitHub shows can run backwards (inferred). A
   folded batch carries its first Commit's date.
+- **A Commit with a narrower set than a drain's that ran during its scan** (§3.4). A
+  drain that started after the person opted a dot-folder in records the files it pulls
+  there; a Commit that started before forgets those records, since by its own set the
+  files are not synchronized. Nothing is recorded as deleted. The next Commit records
+  the files as new and sends their unchanged content once more; if another device
+  changed one before that, the drain finds two versions and no common base — a
+  conflict, never a loss (chapter 4, §4.3, row 5; inferred from the code — the test on
+  real GitHub covers only the unchanged case).
 - **A stopped scan leaves small traces** (§3.4), which the next scan and sweep clear.
 - **The counter has three cosmetic gaps.** A fold does not advance it by the
   deletions it records. The extra run after a bell does not repeat the opening line.
@@ -1002,8 +1012,9 @@ decision:
   after the setting is turned off forgets the files of Obsidian's settings folder. If
   the setting is turned back on between that Commit's listing and its check of those
   files, they are judged synchronized but were never listed, and their deletion is
-  recorded and sent: other devices delete them too. They stay on this device, and its
-  next Commit records them again (a probe in the unit tests, 2026-11-30).
+  recorded (a throwaway probe, 2026-11-30, not kept). Inferred from the code: a drain
+  sends it and other devices delete them too; they stay on this device, and its next
+  Commit records them again.
 
 ## 3.13 Which part keeps which promise
 
