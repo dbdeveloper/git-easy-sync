@@ -535,7 +535,8 @@ leaves a state the next drain handles.
 1. the conflict ledger is saved;
 2. the journal is saved;
 3. a line is added to the progress log for each file this batch settled;
-4. the batch folder is removed.
+4. the batch folder leaves the queue — in one step, renamed into `push-queue-staging/`,
+   and is removed there.
 
 The ledger comes first because of one combination. The journal is the only place
 where "this file is a manual conflict" becomes durable for the batch. A journal that
@@ -546,7 +547,17 @@ With the ledger saved first, the only state a stop can leave between the two is 
 record without the journal's flag, which the next drain re-raises from the ledger.
 The progress lines come after the journal, because they state a fact — the push is
 confirmed and the journal is on disk. The batch goes last, because a batch still in
-the queue after its push is recognized by the next drain (below).
+the queue after its push is recognized by the next drain (below). It leaves in one
+step (owner, 2026-11-30): removed in place, the folder was taken apart entry by entry
+(Obsidian's desktop removal goes file by file), and while the queue held only this
+batch, a Commit that folds into the last batch could claim it in between — the
+drain's `.attempted` already gone, the metafile still there. The fold then wrote into
+a folder about to vanish, and the files it recorded left the queue with it, or the
+removal failed after a successful push. Renamed out first, the batch is either whole
+in the queue, with the drain's marker, or not there at all, and the fold starts a new
+batch. The repair after a failed Commit, which runs while a drain may be doing this,
+leaves the staging folder and every `<id>.removed/` in it alone; at start-up the
+whole staging folder goes.
 
 The journal is saved in the middle of a batch at one place only: when the drain
 first names the device's conflict branch, the name must be on disk before the branch
@@ -572,7 +583,7 @@ swept.
 | Conflict-branch push cut off | `main` sent, the branch not | the next drain derives the conflict again; a live check keeps the branch push from repeating | nothing | `drain-conflicts.test.ts` |
 | Ledger saved, journal not | a conflict record without the journal's flag | the next drain raises the flag from the ledger | nothing | `drain-conflicts.test.ts` |
 | Journal saved, batch not removed | the batch still queued, the journal moved on | the next drain takes the batch, finds nothing to send, removes it | nothing | none (inferred; the nearest cell stops at the journal save itself) |
-| Batch folder partly removed | a folder without its metafile | the claim discards it | nothing (it was sent) | none (inferred) |
+| Sent batch taken out of the queue, not yet removed | `push-queue-staging/<id>.removed/` | start: removed | nothing (it was sent) | `get-batch.test.ts` |
 | Joining the conflict branch cut off | the branch merged or deleted, the records still name it | the next drain: a branch already gone is forgotten; a merged one is only deleted | nothing | `drain-conflicts.test.ts` |
 | Inside a vault write | staged copy, backup or marker | the start-up sweep finishes or undoes it (§6.3); without a progress line the next drain finds vault and GitHub equal and settles the file | nothing; at most a download repeated | `atomic-write.test.ts`; real GitHub (§6.11) |
 | Vault write done, its progress line not yet written | the new version, an old baseline | the next Commit records it as a change; the drain finds it equal to GitHub and sends nothing | one spare batch entry. In a drain that only received (no journal on disk), if GitHub has moved on again meanwhile, the received version meets the newer one as a local edit: usually a clean merge, at worst a conflict copy that was not needed — the design's known residual case | `drain.test.ts` |

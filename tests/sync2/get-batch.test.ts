@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault, setMockPlatform } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
-import BatchClaimer from "../../src/sync2/get-batch";
+import BatchClaimer, { takeBatchOutOfQueue } from "../../src/sync2/get-batch";
 import {
   ATTEMPTED_COMMIT_MARKER,
   ATTEMPTED_MARKER,
@@ -352,6 +352,43 @@ describe("BatchClaimer (§VIII H)", () => {
   it("onload: no staging area → nothing to do, nothing logged", async () => {
     await makeClaimer().recoverStaleCommitClaims();
     expect(warnings).toEqual([]);
+  });
+
+  // Owner, 2026-11-30: the repair after a failed Commit runs during a session,
+  // while a drain may be taking a sent batch out through the staging area.
+  it("🔑 during a session the repair removes only the failed Commit's own staged batch — not a batch being taken out, not the area", async () => {
+    const stagingAbs = path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "push-queue-staging");
+    fs.mkdirSync(path.join(stagingAbs, "20261004120000000"), { recursive: true }); // the failed Commit's
+    fs.writeFileSync(path.join(stagingAbs, "20261004120000000", ATTEMPTED_COMMIT_MARKER), "");
+    fs.mkdirSync(path.join(stagingAbs, "20261004110000000.removed"), { recursive: true }); // a drain's, right now
+    fs.writeFileSync(path.join(stagingAbs, "20261004110000000.removed", BATCH_META_FILE), "{}");
+
+    await makeClaimer().recoverStaleCommitClaims({ duringSession: true });
+
+    expect(fs.readdirSync(stagingAbs)).toEqual(["20261004110000000.removed"]);
+  });
+
+  it("a stop between taking a batch out and removing it → the next start clears it; the queue no longer holds it", async () => {
+    const sha = await putBlob("x");
+    const sent = writeBatch("20260830T1", [{ path: "a.md", sha, size: 1, mtime: 5, deletedSha: null }]);
+    const real = vault.adapter;
+    const dead = {
+      configDir: vault.configDir,
+      adapter: {
+        ...real,
+        rmdir: async (p: string, r?: boolean) => {
+          if (p.endsWith(".removed")) throw new Error("process gone");
+          return real.rmdir(p, r);
+        },
+      },
+    };
+    await takeBatchOutOfQueue(dead as never, PLUGIN_ID, `.obsidian/plugins/${PLUGIN_ID}/.runtime/push-queue/20260830T1`);
+    expect(fs.existsSync(sent)).toBe(false);
+    expect(await makeClaimer().getBatch()).toBeNull(); // nothing to send again
+
+    await makeClaimer().recoverStaleCommitClaims(); // the next start
+    const stagingAbs = path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "push-queue-staging");
+    expect(fs.existsSync(stagingAbs) ? fs.readdirSync(stagingAbs) : []).toEqual([]);
   });
 
   // ── A batch that leaves the queue while the drain waits on it ─────

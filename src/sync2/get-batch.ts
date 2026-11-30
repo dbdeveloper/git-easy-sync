@@ -194,7 +194,13 @@ export default class BatchClaimer {
   // can only be a crashed commit's leftover — no live commit exists
   // yet. Repair (or discard) each such dir so getBatch's in-run wait
   // never faces a marker that will never clear.
-  async recoverStaleCommitClaims(): Promise<void> {
+  //
+  // `duringSession` (owner, 2026-11-30): the repair after a failed Commit
+  // (H6) runs while a drain may be taking a sent batch out through the
+  // staging area at this very moment. Then only this Commit's own dead new
+  // batch goes (`<id>`), never a batch being taken out (`<id>.removed`) and
+  // never the area itself; at start-up nothing else runs, and all of it goes.
+  async recoverStaleCommitClaims(opts: { duringSession?: boolean } = {}): Promise<void> {
     refuseIfRetired();
     // Staged batch dirs (QUEUE_STAGING_DIRNAME) first. One outlives its
     // step only through a stop: a new batch's between its mkdir and the
@@ -208,13 +214,21 @@ export default class BatchClaimer {
     );
     if (await this.vault.adapter.exists(staging)) {
       const left = await this.vault.adapter.list(staging);
-      if (left.folders.length + left.files.length > 0) {
-        this.logger?.warn(
-          "recoverStaleCommitClaims: staged batch dir(s) left by a crashed commit — removed",
-          { dirs: left.folders },
-        );
+      if (opts.duringSession) {
+        const dead = left.folders.filter((f) => !f.endsWith(REMOVED_SUFFIX));
+        if (dead.length > 0) {
+          this.logger?.warn("recoverStaleCommitClaims: the failed commit's staged batch dir removed", { dirs: dead });
+        }
+        for (const f of dead) await this.vault.adapter.rmdir(normalizePath(f), true);
+      } else {
+        if (left.folders.length + left.files.length > 0) {
+          this.logger?.warn(
+            "recoverStaleCommitClaims: staged batch dir(s) left by a crashed commit — removed",
+            { dirs: left.folders },
+          );
+        }
+        await this.vault.adapter.rmdir(staging, true);
       }
-      await this.vault.adapter.rmdir(staging, true);
     }
     const root = this.queueRoot();
     if (!(await this.vault.adapter.exists(root))) return;
@@ -365,14 +379,17 @@ export default class BatchClaimer {
 // `.attempted-commit` could see the marker gone while the folder still
 // stands, claim it, and lose it under its claim. After the rename the
 // queue holds the whole folder or none of it, and the folder leaves with
-// its marker still up. Used for a batch the repair discards and for one a
-// Commit left with nothing in it (batch-writer.ts).
+// its marker still up. Used for a batch the repair discards, for one a
+// Commit left with nothing in it (batch-writer.ts) and for a batch the drain
+// has sent (drain-deps.ts).
+const REMOVED_SUFFIX = ".removed";
+
 export async function takeBatchOutOfQueue(vault: Vault, selfPluginId: string, dir: string): Promise<void> {
   refuseIfRetired();
   const staging = normalizePath(`${vault.configDir}/plugins/${selfPluginId}/${QUEUE_STAGING_DIRNAME}`);
   // The start-up repair removes the whole staging area.
   if (!(await vault.adapter.exists(staging))) await vault.adapter.mkdir(staging);
-  const out = `${staging}/${dir.slice(dir.lastIndexOf("/") + 1)}.removed`;
+  const out = `${staging}/${dir.slice(dir.lastIndexOf("/") + 1)}${REMOVED_SUFFIX}`;
   // A leftover of an earlier stop between these two steps. Obsidian's
   // rename never overwrites, on the computer either.
   if (await vault.adapter.exists(out)) await vault.adapter.rmdir(out, true);

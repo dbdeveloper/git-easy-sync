@@ -528,7 +528,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
           selfPluginId: PLUGIN_ID,
           syncStore: deps.syncStore,
           logger: { info: () => {}, warn: () => {} },
-        }).recoverStaleCommitClaims();
+        }).recoverStaleCommitClaims({ duringSession: true }); // as main.ts wires it
       manager = new Sync2Manager(deps);
 
       fs.writeFileSync(path.join(dir, "big.bin"), Buffer.alloc(120 * 1024, 7));
@@ -1223,6 +1223,57 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(depths).toEqual([1, 0]);
     });
 
+    // Owner, 2026-11-30: the drain removes a SENT batch in one step. Obsidian's
+    // desktop rmdir (fs.rm) takes a folder apart entry by entry; at queue
+    // length 1 a Commit's fold could claim the batch in between — `.attempted`
+    // already gone, meta.json still there — and its changes vanished with
+    // the folder. `entryByEntry` removes as fs.rm does, in either order, and
+    // runs the Commit after the first entry goes.
+    it.each([
+      ["the drain's claim first", [".attempted", "meta.json"]],
+      ["the list first", ["meta.json", ".attempted"]],
+    ] as const)("🔑 a Commit's fold while the drain removes a sent batch (%s) → its file waits in the queue", async (_n, order) => {
+      deps.accumulateOfflineSyncs = () => true;
+      deps.batchWriter = realWriterFor();
+      manager = new Sync2Manager(deps);
+      fs.writeFileSync(path.join(dir, "sent.md"), "sent\n");
+      findChangesResult = [modified("sent.md")];
+      await manager.commitOnly();
+      const q = path.join(dir, ".obsidian/plugins", PLUGIN_ID, ".runtime/push-queue");
+      const [id] = fs.readdirSync(q);
+      fs.writeFileSync(path.join(q, id, ".attempted"), ""); // the drain claimed and sent it
+
+      fs.writeFileSync(path.join(dir, "late.md"), "late\n");
+      findChangesResult = [modified("late.md")];
+      let commitDuringRemoval: Promise<void> | null = null;
+      const real = vault.adapter as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+      const entryByEntry = async (p: string) => {
+        const abs = path.join(dir, p);
+        const names: string[] = [...order].filter((n) => fs.existsSync(path.join(abs, n)));
+        for (const n of fs.readdirSync(abs)) if (!names.includes(n)) names.push(n);
+        for (const [i, n] of names.entries()) {
+          fs.rmSync(path.join(abs, n), { recursive: true, force: true });
+          if (i === 0 && commitDuringRemoval === null) {
+            commitDuringRemoval = manager.commitOnly();
+            await commitDuringRemoval;
+          }
+        }
+        fs.rmdirSync(abs); // ENOTEMPTY when the fold wrote into it
+      };
+      const strictRmdir = { ...real, rmdir: (p: unknown) => entryByEntry(String(p)) };
+      Object.defineProperty(vault, "adapter", { get: () => strictRmdir, configurable: true });
+
+      const built = (manager as unknown as { buildDeps(): { removeBatchDir(d: string): Promise<void> } }).buildDeps();
+      await built.removeBatchDir(`.obsidian/plugins/${PLUGIN_ID}/.runtime/push-queue/${id}`);
+      expect(commitDuringRemoval).not.toBeNull(); // the Commit really ran in the middle
+
+      const left = fs.existsSync(q) ? fs.readdirSync(q) : [];
+      const queuedPaths = left.flatMap((b) =>
+        (JSON.parse(fs.readFileSync(path.join(q, b, "meta.json"), "utf8")) as { entries: Array<{ path: string }> }).entries.map((e) => e.path),
+      );
+      expect(queuedPaths).toEqual(["late.md"]);
+    });
+
     it("'Consolidate commits' on: the fold counts only its own files that made it in", async () => {
       deps.accumulateOfflineSyncs = () => true;
       deps.batchWriter = realWriterFor();
@@ -1707,6 +1758,10 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     const depths: number[] = [];
     deps.onQueueDepthChanged = (d) => depths.push(d);
     // A drain that removes two batch dirs, as the engine would.
+    // Real folders: a sent batch leaves the queue by a rename (owner,
+    // 2026-11-30), which needs the folder to be there.
+    fs.mkdirSync(path.join(dir, "queue/b1"), { recursive: true });
+    fs.mkdirSync(path.join(dir, "queue/b2"), { recursive: true });
     deps.drainFn = async (d) => {
       await d.removeBatchDir("queue/b1");
       await d.removeBatchDir("queue/b2");

@@ -1991,7 +1991,7 @@ export default class GitHubSyncPlugin extends Plugin {
           selfPluginId: manifest.id,
           syncStore,
           logger: this.logger,
-        }).recoverStaleCommitClaims(),
+        }).recoverStaleCommitClaims({ duringSession: true }),
       syncStore,
       journal,
       conflictStore: conflictStoreV2,

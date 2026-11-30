@@ -43,7 +43,7 @@ import {
 } from "./discovery";
 import { makeWorkerMergeBlobs } from "./diff3";
 import { makeVaultFileReader } from "./vault-file-reader";
-import BatchClaimer from "./get-batch";
+import BatchClaimer, { takeBatchOutOfQueue } from "./get-batch";
 import { collectQueueReferencedShas } from "./queue-sha-index";
 import NetworkBoundary from "./network-boundary";
 import SyncStore from "./sync-store";
@@ -533,9 +533,15 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
       cancelSignal: args.cancelSignal,
     }),
     claimBatch: () => claimer.getBatch(),
+    // A sent batch leaves the queue in ONE step (owner, 2026-11-30): renamed
+    // into the staging area, removed there. Removed in place, Obsidian's
+    // desktop rmdir (fs.rm) takes it apart entry by entry, and at queue
+    // length 1 a Commit's fold could claim it in between — its `.attempted`
+    // already gone, meta.json still there — and fold into a batch that then
+    // vanishes with the fold's changes.
     removeBatchDir: async (dir) => {
       refuseIfRetired();
-      await args.vault.adapter.rmdir(dir, true);
+      await takeBatchOutOfQueue(args.vault, args.selfPluginId, dir);
     },
     queueReferencedShas: () =>
       collectQueueReferencedShas(args.vault, args.selfPluginId),
