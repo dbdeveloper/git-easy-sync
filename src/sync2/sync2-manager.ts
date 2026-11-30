@@ -49,7 +49,7 @@ import {
 import BatchWriter, { MAX_BATCH_ENTRIES } from "./batch-writer";
 import { buildQueueShaIndex, QueueShaIndex } from "./queue-sha-index";
 import { QUEUE_DIRNAME } from "./batch-metafile";
-import ChangeDetector, { type ScanPlan } from "./change-detector";
+import ChangeDetector, { type ScanPlan, type ScanScope } from "./change-detector";
 import { FileChange } from "./types";
 import SyncStore, { PIN_OWNER_COMMIT } from "./sync-store";
 import DrainJournal from "./drain-journal";
@@ -159,8 +159,9 @@ export interface Sync2ManagerDeps {
   // The versions open History tabs hold in sync_store (TODO 63) — a
   // sweep source. Optional: absent means "no History cache wired".
   historyReferencedShas?: () => Promise<Set<string>>;
-  // Discovery's remote-path filter (async-capable — gitignore walks).
-  isSyncable(path: string): boolean | Promise<boolean>;
+  // Discovery's remote-path filter (async-capable — gitignore walks),
+  // asked with the running drain's own scope (ChangeDetector.beginScan).
+  isSyncable(path: string, scope: ScanScope | null): boolean | Promise<boolean>;
   mainBranch(): string;
   deviceLabel(): string;
   gitAuthor?: () => { name: string; email: string } | null;
@@ -682,12 +683,12 @@ export class Sync2Manager {
     // Establish this operation's dot-space scope before asking about a
     // path — checkSyncable fails loud without it (DOT-FILES §5), and
     // this gate runs before runCommitPass gets a chance to do it.
-    await this.deps.detector.beginScan();
+    const scope = await this.deps.detector.beginScan();
     let syncable: boolean;
     try {
-      syncable = await this.deps.detector.checkSyncable(path);
+      syncable = await this.deps.detector.checkSyncable(path, scope);
     } finally {
-      this.deps.detector.endScan();
+      this.deps.detector.endScan(scope);
     }
     if (!syncable) return { kind: "ignored" };
     const count = await this.runCommitPass(path);
@@ -1273,7 +1274,9 @@ export class Sync2Manager {
       folders,
       records,
       queuedPaths,
-      syncable: (p) => this.deps.detector.checkSyncable(p),
+      // No scope: the phase asks only of ordinary-folder `.gitkeep`s,
+      // which need no dot-path set.
+      syncable: (p) => this.deps.detector.checkSyncable(p, null),
       queued: async (p) => {
         const sha = await index.peekLatestPathSha(p);
         if (sha === null) return undefined;
@@ -1488,6 +1491,8 @@ export class Sync2Manager {
       currentFile: 0,
       progress: null,
     });
+    // This drain's own dot-path set, kept to its end (owner, 2026-11-30).
+    let scope: ScanScope | null = null;
     try {
       // Placed INSIDE the try and after the status flip: the UI's
       // "running" must light up before the first await yields (pinned
@@ -1500,7 +1505,7 @@ export class Sync2Manager {
       // new sweep can start meanwhile; a Cancel pressed during the wait
       // sets abortRequested, which drainOnce checks before any repo access.
       if (this.standaloneSweep !== null) await this.standaloneSweep.catch(() => {});
-      await this.deps.detector.beginScan();
+      scope = await this.deps.detector.beginScan();
       // EVERY drain checks which repo it is about to talk to — not only
       // syncAll (2026-10-10): the startup pulse and the commit-off
       // interval reach the engine through here alone, and
@@ -1512,7 +1517,7 @@ export class Sync2Manager {
       if (this.progressReplay !== null) await this.progressReplay;
       let r: DrainResult;
       try {
-        r = await (this.deps.drainFn ?? drainOnce)(this.buildDeps());
+        r = await (this.deps.drainFn ?? drainOnce)(this.buildDeps(scope));
       } catch (err) {
         // A STOP that left the drain as an exception rather than a status —
         // "Cancel sync" reaching a step that returns none, or this plugin
@@ -1696,7 +1701,7 @@ export class Sync2Manager {
     } finally {
       // Scope belongs to the operation, not to the object — see
       // ChangeDetector.endScan.
-      this.deps.detector.endScan();
+      if (scope !== null) this.deps.detector.endScan(scope);
       // The signal exists to stop THIS drain's requests; it is over. Left
       // up (until 2026-11-20 only the next drain's START lowered it), it
       // refused every request through the GitHub client — the History
@@ -1713,7 +1718,9 @@ export class Sync2Manager {
     }
   }
 
-  private buildDeps(): ReturnType<typeof buildDrainDeps> {
+  // `scope`: the running drain's dot-path set; null outside a drain (the
+  // standalone sweep asks no "is this path synced?").
+  private buildDeps(scope: ScanScope | null = null): ReturnType<typeof buildDrainDeps> {
     const args: BuildDrainDepsArgs = {
       vault: this.deps.vault,
       selfPluginId: this.deps.selfPluginId,
@@ -1732,7 +1739,7 @@ export class Sync2Manager {
       hotMeta: this.deps.hotMeta,
       baselines: this.deps.baselines,
       tokenExpired: this.deps.tokenExpired,
-      isSyncable: (p) => this.deps.isSyncable(p) as boolean,
+      isSyncable: (p) => this.deps.isSyncable(p, scope) as boolean,
       deviceLabel: this.deps.deviceLabel,
       maxAutoMergeFileSize: this.deps.maxAutoMergeFileSize,
       gitAuthor: this.deps.gitAuthor,

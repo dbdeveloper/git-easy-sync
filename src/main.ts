@@ -2006,7 +2006,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // Discovery's remote-path filter — the SAME predicate findChanges
       // uses locally (hardcoded blocklist + per-device configDir gate +
       // gitignore), so push and pull agree on scope (SYNC2 §3.3).
-      isSyncable: (p) => detector.checkSyncable(p),
+      isSyncable: (p, scope) => detector.checkSyncable(p, scope),
       mainBranch: () => engineSettings.githubBranch || "main",
       // Label read live from settings so the user can change it in
       // the settings tab and the next sync picks up the new value.

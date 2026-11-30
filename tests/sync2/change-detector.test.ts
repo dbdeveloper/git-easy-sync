@@ -1746,19 +1746,19 @@ describe("scope belongs to the OPERATION, not to the detector", () => {
     fs.rmSync(f.root, { recursive: true, force: true });
   });
 
-  it("the fail-loud still fires AFTER a successful scan", async () => {
-    // Left set, `optIn` would outlive its operation and the guard would
-    // fire exactly once per process: every later lifecycle bug would
-    // silently reuse the PREVIOUS operation's scope — the stale-set
-    // state TD7.5 exists to make loud.
+  it("the fail-loud fires for a scope that has ended", async () => {
+    // A scope kept past its operation would let a later lifecycle bug
+    // silently reuse the PREVIOUS operation's set — the stale-set state
+    // TD7.5 exists to make loud.
     writeFile(f.root, ".gitignore", "");
-    await f.detector.findChanges();
-    await expect(f.detector.checkSyncable(".editorconfig")).rejects.toThrow(
-      /beginScan/,
-    );
+    const scope = await f.detector.beginScan();
+    await expect(f.detector.checkSyncable(".editorconfig", scope)).resolves.toBe(false);
+    f.detector.endScan(scope);
+    await expect(f.detector.checkSyncable(".editorconfig", scope)).rejects.toThrow(/beginScan/);
+    await expect(f.detector.checkSyncable(".editorconfig", null)).rejects.toThrow(/beginScan/);
   });
 
-  it("a scan that throws still releases the scope", async () => {
+  it("a scan that throws still ends its scope", async () => {
     writeFile(f.root, ".gitignore", "");
     const real = f.vault.adapter;
     const wrapped = {
@@ -1771,30 +1771,81 @@ describe("scope belongs to the OPERATION, not to the detector", () => {
       get: () => wrapped,
       configurable: true,
     });
+    const ended: unknown[] = [];
+    const endScan = f.detector.endScan.bind(f.detector);
+    f.detector.endScan = (s) => {
+      ended.push(s);
+      endScan(s);
+    };
     await f.detector.findChanges().catch(() => undefined);
     Object.defineProperty(f.vault, "adapter", {
       get: () => real,
       configurable: true,
     });
-    await expect(f.detector.checkSyncable(".editorconfig")).rejects.toThrow(
-      /beginScan/,
-    );
+    expect(ended).toHaveLength(1);
+    await expect(
+      f.detector.checkSyncable(".editorconfig", ended[0] as never),
+    ).rejects.toThrow(/beginScan/);
   });
 
   // Owner's field report (2026-10-09, ~/Obsidian-test): a drain and a
   // commit pass ran at the same time — by design they may (R3b) — and both
   // opened a scope on the ONE detector. The drain ended first and dropped
   // the scope under the commit pass still scanning: "the dot-space opt-in
-  // set was never computed for this operation". The scope is now counted:
-  // it stays until the LAST open operation ends.
-  it("🔑 overlapping operations: one ending does not drop the scope under the other", async () => {
+  // set was never computed for this operation".
+  it("🔑 overlapping operations: one ending does not end the other's scope", async () => {
     writeFile(f.root, ".gitignore", "");
-    await f.detector.beginScan(); // drain
-    await f.detector.beginScan(); // commit pass
-    f.detector.endScan(); // the drain ends first
-    await expect(f.detector.checkSyncable(".editorconfig")).resolves.toBe(false);
-    f.detector.endScan(); // the commit pass ends
-    await expect(f.detector.checkSyncable(".editorconfig")).rejects.toThrow(/beginScan/);
+    const drain = await f.detector.beginScan();
+    const commit = await f.detector.beginScan();
+    f.detector.endScan(drain); // the drain ends first
+    await expect(f.detector.checkSyncable(".editorconfig", commit)).resolves.toBe(false);
+    f.detector.endScan(commit); // the commit pass ends
+    await expect(f.detector.checkSyncable(".editorconfig", commit)).rejects.toThrow(/beginScan/);
+  });
+
+  // Owner, 2026-11-30 (chapter 3): which dot-paths an operation covers is
+  // read once, when it starts, and kept to its end. The set used to be ONE
+  // field on the detector that every later beginScan replaced — a drain
+  // starting during a Commit (or the other way round) changed the running
+  // operation's set.
+  it("🔑 a set read later does not change an earlier operation's", async () => {
+    writeFile(f.root, ".editorconfig", "root = true\n");
+    writeFile(f.root, ".gitignore", "");
+    const first = await f.detector.beginScan();
+    writeFile(f.root, ".gitignore", "!/.editorconfig\n");
+    const second = await f.detector.beginScan();
+    expect(await f.detector.checkSyncable(".editorconfig", second)).toBe(true);
+    expect(await f.detector.checkSyncable(".editorconfig", first)).toBe(false);
+    f.detector.endScan(second);
+    f.detector.endScan(first);
+  });
+
+  // The destructive direction (D7): a set that WIDENS between the scan's
+  // listing and its baseline pass. The Commit listed the vault without
+  // `.myconfig/`; a drain starting meanwhile read a root .gitignore that
+  // opts it in. Judged by the drain's set, a file the Commit never listed
+  // but whose baseline exists looked deleted — and its deletion went to
+  // every device.
+  it("🔑 a drain starting mid-scan with a wider set → no deletion of a file the scan did not list", async () => {
+    writeFile(f.root, ".gitignore", "");
+    writeFile(f.root, ".myconfig/a.md", "kept\n");
+    writeFile(f.root, "note.md", "n\n");
+    await f.store.setMany([
+      { path: ".myconfig/a.md", baselineSha: "1".repeat(40), mtime: 1, size: 5 },
+    ]);
+    const check = f.detector.checkSyncable.bind(f.detector);
+    let drainScope: unknown = null;
+    f.detector.checkSyncable = async (p, scope) => {
+      if (drainScope === null) {
+        writeFile(f.root, ".gitignore", "!/.myconfig/\n"); // pulled by a drain
+        drainScope = await f.detector.beginScan(); // …that starts now
+      }
+      return check(p, scope);
+    };
+    const changes = await f.detector.findChanges();
+    expect(drainScope).not.toBeNull();
+    expect(changes.filter((c) => c.path === ".myconfig/a.md")).toEqual([]);
+    f.detector.endScan(drainScope as never);
   });
 
   it("a fresh scan sees a rule added since the last one", async () => {
@@ -1903,9 +1954,9 @@ describe("§5.3 a held plugin is invisible to sync, both ways", () => {
     // the hold is decided before that, because it is a path rule that
     // no scan could change and the drain asks it from contexts that
     // have not begun one.
-    expect(await f.detector.checkSyncable(`${HELD}/main.js`)).toBe(false);
-    expect(await f.detector.checkSyncable(`${HELD}/manifest.json`)).toBe(false);
-    expect(await f.detector.checkSyncable(`${HELD}/data.json`)).toBe(false);
+    expect(await f.detector.checkSyncable(`${HELD}/main.js`, null)).toBe(false);
+    expect(await f.detector.checkSyncable(`${HELD}/manifest.json`, null)).toBe(false);
+    expect(await f.detector.checkSyncable(`${HELD}/data.json`, null)).toBe(false);
   });
 
   it("PUSH: a local edit under the held folder is not emitted as a change", async () => {
@@ -1916,8 +1967,9 @@ describe("§5.3 a held plugin is invisible to sync, both ways", () => {
 
   it("a DIFFERENT plugin is unaffected — the hold is per plugin, not per configDir", async () => {
     const other = `${CONFIG_DIR}/plugins/dataview/main.js`;
-    await f.detector.beginScan();
-    expect(await f.detector.checkSyncable(other)).toBe(true);
+    const scope = await f.detector.beginScan();
+    expect(await f.detector.checkSyncable(other, scope)).toBe(true);
+    f.detector.endScan(scope);
     writeFile(f.root, other, "x");
     const changes = await f.detector.findChanges();
     expect(changes.map((c) => c.path)).toContain(other);

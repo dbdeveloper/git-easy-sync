@@ -363,7 +363,7 @@ export async function createSync2Client(
     logger,
     invariants,
     gitignoreSeeds,
-    isSyncable: (p) => detector.checkSyncable(p),
+    isSyncable: (p, scope) => detector.checkSyncable(p, scope),
     mainBranch: () => engineSettings.githubBranch,
     // Pass through live getter so I-series tests can mutate
     // `settings.deviceLabel` between syncs and the next push picks

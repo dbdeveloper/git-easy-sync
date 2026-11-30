@@ -783,6 +783,45 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     manager.releaseResetHold();
   });
 
+  // Owner, 2026-11-30 (chapter 3): the drain asks "is this path synced?"
+  // with the dot-path set read when IT started. A Commit starting during
+  // the drain reads the set again; that must not change the drain's.
+  it("🔑 the drain keeps its own dot-path set when a Commit starts during it", async () => {
+    fs.writeFileSync(path.join(dir, ".gitignore"), "");
+    deps.isSyncable = (p, scope) => deps.detector.checkSyncable(p, scope);
+    manager = new Sync2Manager(deps);
+    // GitHub reports a new file under `.myconfig/`; the drain's discovery
+    // keeps only what the drain's set covers.
+    deps.client = {
+      compare: async () => ({
+        status: "ahead",
+        files: [{ filename: ".myconfig/a.md", status: "added", sha: "1".repeat(40) }],
+      }),
+    } as never;
+    manager = new Sync2Manager(deps);
+    let discovered: string[] | null = null;
+    deps.drainFn = async (d) => {
+      fs.writeFileSync(path.join(dir, ".gitignore"), "!/.myconfig/\n");
+      const commit = await deps.detector.beginScan(); // a Commit starts
+      discovered = (await d.discoverChangedFiles("base", "head")).changes.map((c) => c.path);
+      deps.detector.endScan(commit);
+      return okResult();
+    };
+    await manager.syncAll();
+    expect(discovered).toEqual([]);
+  });
+
+  // The two places that hand the manager its "is this path synced?" — the
+  // plugin and the integration fixture — pass the operation's set on.
+  // Integration never runs main.ts, so its copy is pinned here.
+  it.each(["src/main.ts", "tests/integration/scenarios/sync2/helpers.ts"])(
+    "🔑 %s hands the operation's dot-path set to checkSyncable",
+    (file) => {
+      const src = fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8");
+      expect(src).toContain("isSyncable: (p, scope) => detector.checkSyncable(p, scope),");
+    },
+  );
+
   // ── H3: drain re-entrancy collapse ─────────────────────────────────
 
   it("H3: a second entry point arriving MID-DRAIN collapses into the running drain", async () => {

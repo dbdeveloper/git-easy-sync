@@ -458,6 +458,14 @@ type FileLike = {
   stat: { mtime: number; size: number };
 };
 
+// One operation's scope (beginScan → endScan): the dot-space opt-in set
+// read when the operation started, kept to its end. Each operation holds
+// its own — a drain and a Commit may run at the same time (R3b).
+export interface ScanScope {
+  readonly optIn: OptInSet;
+  open: boolean;
+}
+
 export default class ChangeDetector {
   private readonly vault: Vault;
   private readonly hotMeta: HotMetadataStore;
@@ -481,15 +489,6 @@ export default class ChangeDetector {
   private readonly autoCanonicalize: () => boolean;
   private readonly onTooLarge: ((path: string, size: number) => void) | undefined;
   private readonly stats: ChangeDetectorDeps["stats"];
-  // The opt-in set for the CURRENT operation (DOT-FILES §5). Null until
-  // beginScan() runs, and deliberately not lazily filled: "not computed
-  // yet" and "lifecycle bug" have to stay distinguishable, or the
-  // fail-loud in isSyncable means nothing. It is also why scope is
-  // fixed for the whole pass (§3.3) — a mid-scan recompute could read a
-  // .gitignore this very drain just pulled.
-  private optIn: OptInSet | null = null;
-  // Operations with a scope open right now (beginScan/endScan pairs).
-  private scanDepth = 0;
   // The last findChanges' breakdown (null before the first one). The
   // in-progress one accumulates in `timing`; a single-path
   // findChangeForPath does not touch either.
@@ -519,7 +518,8 @@ export default class ChangeDetector {
     this.stats = deps.stats;
   }
 
-  // Compute the dot-space opt-in set for the operation about to run.
+  // Compute the dot-space opt-in set for the operation about to run, and
+  // hand it to that operation: its every checkSyncable passes it back.
   //
   // Called at the start of EVERY sync operation, not just commit: pull
   // and bootstrap ask isSyncable too, and a pull whose set was never
@@ -527,12 +527,16 @@ export default class ChangeDetector {
   // one-sided break that only shows up on the second device (§5).
   // findChanges/findChangeForPath call it themselves; the manager calls
   // it for the paths it owns (drain, bootstrap).
-  async beginScan(): Promise<void> {
-    // COUNTED, before the await (owner's field report, 2026-10-09): a
-    // drain and a commit pass may run at the same time (R3b), each with
-    // its own scope on this ONE object. An operation ending must not drop
-    // the scope under another still scanning — the last one out does.
-    this.scanDepth++;
+  //
+  // ONE SET PER OPERATION, fixed to its end (owner, 2026-11-30, chapter
+  // 3). A drain and a Commit may run at the same time (R3b). The set used
+  // to be one field on this object that every beginScan replaced: a drain
+  // starting during a Commit's scan changed the Commit's set between its
+  // listing and its baseline pass — a set that WIDENED there made a file
+  // the scan never listed look deleted (D7) — and a Commit starting
+  // during a drain changed the drain's discovery. An operation's scope is
+  // now its own object, so no other operation can replace or end it.
+  async beginScan(): Promise<ScanScope> {
     // §5: drop the matcher's parse of the ROOT level first. The set is
     // read from that file directly (so it is always fresh), but `gi`
     // holds a level by mtime for up to 500 ms, and step 6 asks `gi`.
@@ -540,24 +544,23 @@ export default class ChangeDetector {
     // generations of the same file for the first half-second of an
     // operation the user started BECAUSE they just edited it.
     this.gi.invalidate("");
-    // readRootGitignore never throws (a failed read is "no file"), so the
-    // count cannot be left raised by a failing beginScan.
-    this.optIn = await readRootGitignore({
+    // readRootGitignore never throws (a failed read is "no file").
+    const optIn = await readRootGitignore({
       vault: this.vault,
       configDir: this.configDir,
       syncConfigDir: this.syncConfigDir,
       logger: this.logger,
     });
+    return { optIn, open: true };
   }
 
-  // Drop this operation's scope. Load-bearing for the fail-loud: left
-  // set, the guard would fire exactly ONCE per process — after the
-  // first successful scan every later lifecycle bug would silently
-  // reuse the PREVIOUS operation's scope, which is the stale-set state
-  // TD7.5 exists to make loud. Always called from a `finally`.
-  endScan(): void {
-    this.scanDepth = Math.max(0, this.scanDepth - 1);
-    if (this.scanDepth === 0) this.optIn = null;
+  // End an operation's scope. Load-bearing for the fail-loud: a scope
+  // kept past its operation would let a later lifecycle bug silently
+  // reuse the PREVIOUS operation's set — the stale-set state TD7.5
+  // exists to make loud. An ended scope answers like none. Always called
+  // from a `finally`.
+  endScan(scope: ScanScope): void {
+    scope.open = false;
   }
 
   // Walk the vault, return everything that needs to flow remote-ward,
@@ -586,25 +589,25 @@ export default class ChangeDetector {
     const t = emptyTiming();
     this.timing = t;
     const t0 = now();
-    await this.beginScan();
+    const scope = await this.beginScan();
     t.beginScanMs = now() - t0;
     try {
-      return await this.scan(hooks);
+      return await this.scan(scope, hooks);
     } finally {
-      this.endScan();
+      this.endScan(scope);
       t.totalMs = now() - t0;
       this.lastScanTiming = t;
       this.timing = null;
     }
   }
 
-  private async scan(hooks?: ScanHooks): Promise<FileChange[]> {
+  private async scan(scope: ScanScope, hooks?: ScanHooks): Promise<FileChange[]> {
     const out: FileChange[] = [];
     const t = this.timing ?? emptyTiming();
     const tEnum = now();
-    let { allFiles, incompleteTargets } = await this.enumerate(t);
-    if (hooks?.renameForbidden && (await this.renameForbiddenNames(allFiles, hooks))) {
-      ({ allFiles, incompleteTargets } = await this.enumerate(t));
+    let { allFiles, incompleteTargets } = await this.enumerate(t, scope);
+    if (hooks?.renameForbidden && (await this.renameForbiddenNames(allFiles, hooks, scope))) {
+      ({ allFiles, incompleteTargets } = await this.enumerate(t, scope));
     }
     t.enumerateMs = now() - tEnum;
 
@@ -639,7 +642,7 @@ export default class ChangeDetector {
       // gitignore rule may have flipped the path since the last sync, and
       // Pass 2 needs to know (seenIgnored → the baseline is dropped
       // silently, the two-way mute).
-      if (!(await this.checkSyncable(file.path))) {
+      if (!(await this.checkSyncable(file.path, scope))) {
         seenIgnored.add(file.path);
         continue;
       }
@@ -701,7 +704,7 @@ export default class ChangeDetector {
         // become ignored at a path that no longer exists. Re-check
         // syncability one more time: if ignored, drop silently;
         // otherwise emit deleted.
-        if (!(await this.checkSyncable(path))) {
+        if (!(await this.checkSyncable(path, scope))) {
           removals.push(path);
           continue;
         }
@@ -721,7 +724,7 @@ export default class ChangeDetector {
       if (isOrdinaryFolderGitkeep(path)) continue;
       if (underWalkTarget(path, incompleteTargets)) continue;
       if ((await this.baselines.get(path)) !== undefined) continue; // the walk above
-      if (!(await this.checkSyncable(path))) continue;
+      if (!(await this.checkSyncable(path, scope))) continue;
       const gone = await this.changeForGone(path, undefined);
       if (gone !== null) deletions.push(gone);
     }
@@ -755,6 +758,7 @@ export default class ChangeDetector {
   // scan that renamed forbidden names lists once more.
   private async enumerate(
     t: ScanTiming,
+    scope: ScanScope,
   ): Promise<{ allFiles: FileLike[]; incompleteTargets: Set<string> }> {
     const allFiles: FileLike[] = this.vault.getFiles().map((f) => ({
       path: f.path,
@@ -772,7 +776,7 @@ export default class ChangeDetector {
     //
     // This is the other half of D7. Permission and reach are the same
     // set, so there is no way to be permitted here and unreachable.
-    const optIn = this.optIn as OptInSet;
+    const optIn = scope.optIn;
     const tDot = now();
     allFiles.push(...(await this.statOptInDotFiles(optIn.dotFiles)));
     // Targets whose walk did NOT finish. Tracked PER TARGET, never as
@@ -813,13 +817,13 @@ export default class ChangeDetector {
   // one .gitignore keeps out of sync never travels, and renaming it would
   // make Obsidian rewrite the links to it for nothing. The cheap name test
   // goes first. true = at least one was renamed.
-  private async renameForbiddenNames(files: FileLike[], hooks: ScanHooks): Promise<boolean> {
+  private async renameForbiddenNames(files: FileLike[], hooks: ScanHooks, scope: ScanScope): Promise<boolean> {
     let renamed = false;
     for (const file of files) {
       if (!needsSanitization(file.path)) continue;
       if (hooks.cancelled?.()) throw new CancelledError();
       if (isOrdinaryFolderGitkeep(file.path)) continue;
-      if (!(await this.checkSyncable(file.path))) continue;
+      if (!(await this.checkSyncable(file.path, scope))) continue;
       if (await hooks.renameForbidden!(file.path)) renamed = true;
     }
     return renamed;
@@ -1032,11 +1036,11 @@ export default class ChangeDetector {
     // commitFile (the one-file command) is its own operation, so it
     // establishes its own scope — otherwise it would be the fail-loud's
     // first victim rather than its beneficiary.
-    await this.beginScan();
+    const scope = await this.beginScan();
     try {
-      return await this.changeForPath(path);
+      return await this.changeForPath(path, scope);
     } finally {
-      this.endScan();
+      this.endScan(scope);
     }
   }
 
@@ -1047,8 +1051,8 @@ export default class ChangeDetector {
   // a queued edit was skipped (and its stat refreshed, hiding it from the
   // full Commit too), an unchanged conflicted file was recorded on every
   // use, and a deletion already recorded was recorded again.
-  private async changeForPath(path: string): Promise<FileChange | null> {
-    if (!(await this.checkSyncable(path))) return null;
+  private async changeForPath(path: string, scope: ScanScope): Promise<FileChange | null> {
+    if (!(await this.checkSyncable(path, scope))) return null;
 
     const stat = await this.vault.adapter.stat(path);
     const snap = await this.baselines.get(path);
@@ -1074,8 +1078,11 @@ export default class ChangeDetector {
   // Public so the drain can ask the same question for remote-driven
   // paths (main.ts wires it as the drain's `isSyncable` dep), and the
   // manager for one file. Same predicate that findChanges /
-  // findChangeForPath consult internally.
-  async checkSyncable(path: string): Promise<boolean> {
+  // findChangeForPath consult internally. `scope` is the asking
+  // operation's own (beginScan); null — or one that has ended — answers
+  // as no set at all: fine for a path that needs none, loud for a
+  // dot-path.
+  async checkSyncable(path: string, scope: ScanScope | null): Promise<boolean> {
     // PLUGIN-UPDATE-COMPAT §5.3 — a plugin update held back for this
     // Obsidian is invisible to sync in BOTH directions, and this one
     // insertion is the whole mechanism: every caller reaches the
@@ -1098,7 +1105,7 @@ export default class ChangeDetector {
       this.syncConfigDir(),
       this.gi,
       this.giReader,
-      this.optIn,
+      scope !== null && scope.open ? scope.optIn : null,
       this.pushPluginsDataJson(),
     );
   }
