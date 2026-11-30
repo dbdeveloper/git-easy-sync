@@ -72,6 +72,44 @@ describe.skipIf(!integrationEnabled())(
       expect(await readRemoteFile(branch, "note.md")).toBe(good);
     });
 
+    // Owner, 2026-11-30 (chapter 3): the guard puts back the version the
+    // Commit compares the note with. An edit committed but not yet sent is
+    // that version — putting back GitHub's older one made the NEXT Commit
+    // record the older text, and GitHub ended on it.
+    it("🔑 collapse while an edit waits in the queue → the queued edit is put back and stays on GitHub", async () => {
+      const c = await createSync2Client({ branch });
+      client = c;
+      await c.vault.adapter.write("note.md", "v1 on GitHub\n");
+      await sync2AllAndAssertNoErrors(c);
+      expect(await readRemoteFile(branch, "note.md")).toBe("v1 on GitHub\n");
+
+      await c.vault.adapter.write("note.md", "v2 committed, not sent\n");
+      await c.manager.commitOnly(); // queued, no drain
+      await c.vault.adapter.write("note.md", "");
+      await sync2AllAndAssertNoErrors(c);
+
+      expect(fs.readFileSync(path.join(c.vaultPath, "note.md"), "utf8")).toBe("v2 committed, not sent\n");
+      expect(await readRemoteFile(branch, "note.md")).toBe("v2 committed, not sent\n");
+      await sync2AllAndAssertNoErrors(c);
+      expect(fs.readFileSync(path.join(c.vaultPath, "note.md"), "utf8")).toBe("v2 committed, not sent\n");
+      expect(await readRemoteFile(branch, "note.md")).toBe("v2 committed, not sent\n");
+    });
+
+    // …and a note that exists only in the queue has that version too.
+    it("🔑 collapse of a new note that exists only in the queue → put back, never sent empty", async () => {
+      const c = await createSync2Client({ branch });
+      client = c;
+      await c.vault.adapter.write("fresh.md", "new, committed, not sent\n");
+      await c.manager.commitOnly(); // queued, no drain
+      await c.vault.adapter.write("fresh.md", "");
+      await sync2AllAndAssertNoErrors(c);
+
+      expect(fs.readFileSync(path.join(c.vaultPath, "fresh.md"), "utf8")).toBe("new, committed, not sent\n");
+      expect(await readRemoteFile(branch, "fresh.md")).toBe("new, committed, not sent\n");
+      await sync2AllAndAssertNoErrors(c);
+      expect(await readRemoteFile(branch, "fresh.md")).toBe("new, committed, not sent\n");
+    });
+
     it("brand-new empty file (no snapshot history) → pushed as a legitimate empty file", async () => {
       const c = await createSync2Client({ branch });
       client = c;

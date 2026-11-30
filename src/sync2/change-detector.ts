@@ -900,6 +900,19 @@ export default class ChangeDetector {
     return (await this.conflictBaseSha?.(path)) === null;
   }
 
+  // The version a change of this file is measured against, in checkOne's
+  // order: the queue's newest entry when there is one; else, while a
+  // conflict is in force, the conflict branch's; else the baseline. null =
+  // none to put back: never recorded, or recorded as deleted. The empty-note
+  // guard restores from it (owner, 2026-11-30, chapter 3).
+  async lastRecordedSha(path: string): Promise<string | null> {
+    const queued = this.queue ? await this.queue.peekLatestPathSha(path) : null;
+    if (queued !== null) return queued === DELETED_SHA_HASH ? null : queued;
+    const conflictRef = this.conflictBaseSha ? await this.conflictBaseSha(path) : undefined;
+    if (conflictRef !== undefined) return conflictRef;
+    return (await this.baselines.get(path))?.baselineSha ?? null;
+  }
+
   // Stage 2 for ONE planned candidate: read, hash, compare against the
   // file's last committed state, store a proven change. Returns the
   // change to emit, or null (unchanged, or vanished mid-walk). The

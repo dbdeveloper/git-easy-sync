@@ -59,7 +59,7 @@ import HotMetadataStore from "./hot-metadata";
 import FileBaselinesStore from "./file-baselines";
 import { freeNameFor, needsSanitization, sanitizeFilename } from "./cross-platform";
 import { ensureParentDir } from "./vault-file-reader";
-import { GITKEEP_TRUNCATED, isGitkeep } from "./text-normalize";
+import { GITKEEP_SHA as EMPTY_BLOB_SHA, GITKEEP_TRUNCATED, isGitkeep } from "./text-normalize";
 import FolderJournal from "./folder-journal";
 import { scanFolders } from "./folder-scan";
 import { planGitkeeps } from "./gitkeep-plan";
@@ -1845,12 +1845,19 @@ export class Sync2Manager {
 
   // Zero-byte restore guard (2.0.2-beta2 field fix, re-homed from the
   // old per-batch pre-flight to COMMIT time — earlier is better): a
-  // "modified to 0 bytes" change whose baseline was non-empty is the
-  // mobile zero-collapse corruption shape, not an edit. Restore the
-  // vault file from the last good bytes (sync_store by baseline sha,
-  // else GitHub) and drop the change — the restore write re-detects
-  // next pass if it truly differs. No bytes found → keep the 0-byte
-  // change (the lesser evil vs losing a REAL emptying) and warn.
+  // "modified to 0 bytes" change whose last recorded version was
+  // non-empty is the mobile zero-collapse corruption shape, not an edit.
+  // Restore the vault file from that version (sync_store, else GitHub)
+  // and drop the change — the restore write re-detects next pass if it
+  // truly differs. No bytes found → keep the 0-byte change (the lesser
+  // evil vs losing a REAL emptying) and warn; never an older version.
+  //
+  // "Last recorded" is the version the scan compared the note with
+  // (ChangeDetector.lastRecordedSha: the queue's newest, else the conflict
+  // branch's while a conflict is in force, else the baseline) — owner,
+  // 2026-11-30, chapter 3. The baseline alone put GitHub's older text back
+  // over an edit waiting in the queue, which the next Commit recorded;
+  // and a note that exists only in the queue was let through empty.
   private async applyZeroByteRestoreGuard(
     changes: FileChange[],
   ): Promise<void> {
@@ -1861,23 +1868,19 @@ export class Sync2Manager {
       // GITKEEP I7: empty by definition — "emptied" is never corruption
       // for it, and restoring would undo the truncation of I4.
       if (isGitkeep(c.path)) continue;
-      const baseline = await this.deps.baselines.get(c.path);
-      if (!baseline || baseline.size === 0) continue; // new OR was-empty
+      const ref = await this.deps.detector.lastRecordedSha(c.path);
+      // Never recorded, recorded as deleted (an empty note made where one
+      // was deleted is the person's own), or recorded empty.
+      if (ref === null || ref === EMPTY_BLOB_SHA) continue;
       let bytes: ArrayBuffer | null = null;
       let source = "";
       try {
-        bytes = await this.deps.syncStore.getBlobFromSyncStore(
-          baseline.baselineSha,
-          new Set(),
-        );
-        source = `sync_store:${baseline.baselineSha.slice(0, 7)}`;
+        bytes = await this.deps.syncStore.getBlobFromSyncStore(ref, new Set());
+        source = `sync_store:${ref.slice(0, 7)}`;
         if (bytes === null) {
-          const blob = await this.deps.client.getBlob({
-            sha: baseline.baselineSha,
-            retry: true,
-          });
+          const blob = await this.deps.client.getBlob({ sha: ref, retry: true });
           bytes = await this.deps.worker.decodeBase64(blob.content);
-          source = `github:${baseline.baselineSha.slice(0, 7)}`;
+          source = `github:${ref.slice(0, 7)}`;
         }
       } catch (err) {
         this.deps.logger.warn("Sync2 zero-byte restore: lookup failed", {
@@ -1888,13 +1891,13 @@ export class Sync2Manager {
       if (bytes === null) {
         this.deps.logger.warn(
           "Sync2 zero-byte restore: no good version found, leaving as-is",
-          { path: c.path, previousSize: baseline.size },
+          { path: c.path, version: ref.slice(0, 7) },
         );
         continue;
       }
       const { atomicWriteFile } = await import("./atomic-write");
       await atomicWriteFile(this.deps.vault, c.path, bytes);
-      changes.splice(i, 1); // restored == baseline → nothing to commit
+      changes.splice(i, 1); // restored == the last recorded version → nothing to commit
       this.deps.logger.warn(
         "Sync2 detected an unexpected zero-byte file — the last good version restored by the guard",
         { path: c.path, source },

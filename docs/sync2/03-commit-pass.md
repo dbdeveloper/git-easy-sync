@@ -510,26 +510,21 @@ drain accepts both forms as the version it wrote, so this never becomes a confli
 
 A lost write — a power loss, a phone's storage failing — can leave a note of zero
 bytes, which recorded as an edit would empty the note on every device. So before the
-batches are written, every change that makes a file empty is checked. When the file
-has a non-empty baseline and is not a `.gitkeep`, the Commit puts back the baseline's
-version instead of recording the change: from the sync store if it is there (its
+batches are written, every change that makes a file empty is checked. The guard
+looks at the version the Commit compared the file with (§3.3): the newest one in the
+queue, else the conflict branch's while a conflict is in force, else the baseline.
+When that version is not empty and the file is not a `.gitkeep`, the Commit puts it
+back instead of recording the change: from the sync store if it is there (its
 fingerprint checked), else from GitHub — one more request. It writes the version with
 the crash-safe write, drops the change, logs a warning, and tells the person:
 `"ideas.md" suddenly became empty — restored its last synced version.` If neither
 source can give the version — offline, say — the empty file is recorded as the
-change, and only a warning is logged.
+change, and only a warning is logged; an older version is never put back instead.
 
-The guard compares with the baseline only. It puts back the baseline's version even
-when a newer version of the note waits in the queue, and it lets an empty note through
-when the note exists only in the queue (it has no baseline). Both are current
-behaviour, listed in §3.12.
-
-The guard cannot tell a lost write from a person emptying a note on purpose. A new
-note and a note whose baseline was already empty pass through. To empty a note on
-purpose, delete it and Sync, then create the empty note and Sync again. A Commit
-alone between the two steps is not enough: the deleted note's baseline stays until a
-drain has sent the deletion, and the guard would put the old content back (inferred
-from the code; the test on real GitHub runs a full Sync between the steps).
+The guard cannot tell a lost write from a person emptying a note on purpose. A note
+never recorded and a note last recorded empty pass through. To empty a note on
+purpose, delete it and Commit, then create the empty note: the version the Commit
+compares it with is then "deleted", and nothing is put back.
 
 ### Files too large for GitHub
 
@@ -1002,10 +997,6 @@ decision:
 - **The set of opted-in dot-paths is shared** by a Commit and a drain and read again
   by whichever starts later (§3.4), so a scan can finish with a set read after it
   began.
-- **The empty-note guard compares with the baseline only** (§3.6): it puts back the
-  baseline's version even when a newer version of the note waits in the queue — that
-  newer version is then sent, and the next Commit records the older content again —
-  and it lets an empty note through when the note exists only in the queue.
 
 ## 3.13 Which part keeps which promise
 
@@ -1035,7 +1026,7 @@ decision:
 | Refresh of size and time | `FileBaselinesStore.refreshStatsIfUnchanged` (`src/sync2/file-baselines.ts`) |
 | Canonical form | `canonicalizeForPath`, `shouldCanonicalize` (`src/sync2/text-normalize.ts`). The detector and the writer must be given the same setting getter (`main.ts` passes one); their defaults when none is given differ — off in the detector, on in the writer — and only tests rely on them |
 | Fingerprints | `WorkerClient.hashGitBlob` (`src/worker/worker-client.ts`, `SHA_WORKER_THRESHOLD` = 100 KiB; `cancelCpuJobs` on the cancel signal); SHA-1 in WebAssembly in `src/worker/cpu-worker.ts` |
-| Empty-note guard | `applyZeroByteRestoreGuard` (manager) |
+| Empty-note guard | `applyZeroByteRestoreGuard` (manager), the version from `lastRecordedSha` (detector) |
 | `.gitkeep` step | `gitkeepPhase`, `ordinaryGitkeepRecords` (manager), `planGitkeeps` (`src/sync2/gitkeep-plan.ts`), `FolderJournal` |
 | Writing batches | `BatchWriter` (`src/sync2/batch-writer.ts`): `writeBatch` → `writeNewBatch`, `consolidateIntoTail` → `foldIntoTail`, `buildEntries`, `snapshotEntry`, `readCanonicalBytes`, `writeBlobs`, `releaseHandedOff`, `allocateUniqueId`; `MAX_BATCH_ENTRIES` (100); ids in `src/sync2/timestamp-id.ts`; the format in `src/sync2/batch-metafile.ts` |
 | Claim, repair, taking out | `BatchClaimer` (`src/sync2/get-batch.ts`): `getBatch`, `waitForCommitMarker` (300 ms / 5 s / 30 s), `recoverStaleCommitClaims` (`duringSession` for the repair after a failed Commit), `repairDir`, `restoreMetaFromStaging`; `takeBatchOutOfQueue` |
@@ -1253,7 +1244,12 @@ Sync's progress clock** (owner, 2026-10-06): a short Commit once left it running
 the next drain skipped its 700 ms delay.
 
 **The empty-note guard at Commit time.** It began as a check in the drain before each
-batch; at the Commit it acts before an empty version is in any batch.
+batch; at the Commit it acts before an empty version is in any batch. **It puts back
+the version the Commit compares with** (owner, 2026-11-30). With the baseline alone it
+put GitHub's older text back over an edit waiting in the queue — the edit was sent,
+then the next Commit recorded the older text — let a note that exists only in the
+queue through empty, and brought a deleted note's text back when an empty note was
+made in its place before the deletion was sent.
 
 **A file too large is decided by its size** (owner, 2026-10-11). A 204 MB video on a
 phone broke every Sync and cost 32 seconds a pass to read; the notice was silenced for

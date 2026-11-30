@@ -178,7 +178,7 @@ batch — in a queue on the device. It reads only local files and makes no netwo
 calls, so it is fast. (Two exceptions: on a device's first sync, and after the person
 changes the repository or branch in the settings, the Commit first asks GitHub
 whether that repository exists, and waits until it can — chapter 4, §4.14.1; and it
-downloads the last synced version of a note that suddenly became empty — chapter 6,
+may download the last synced version of a note that suddenly became empty — chapter 6,
 §6.8.) It is the only part the person waits for. In step 1 of the
 example, the moment Ann can keep typing is the moment the Commit has recorded her
 change. The Commit finds changes by walking the vault each time rather than by

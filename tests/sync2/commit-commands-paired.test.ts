@@ -337,3 +337,89 @@ describe("🔑 'Commit' and 'Commit active file' record the same", () => {
     expect(byFull, "and both record what is right").toEqual(await s.expected());
   });
 });
+
+// The empty-note guard puts back the version the Commit compares the note
+// with — the queue's newest, else the conflict branch's while a conflict is
+// in force, else GitHub's (owner, 2026-11-30, chapter 3). It used to put
+// back GitHub's version only: over an edit waiting in the queue, the next
+// Commit then recorded the older text again; a note that exists only in the
+// queue had nothing to restore and its empty version was recorded. A
+// reference that says "deleted" has nothing to put back either: an empty
+// note made where one was deleted is the person's own.
+describe("🔑 the empty-note guard puts back the version the Commit compares with", () => {
+  const commands = [
+    ["Commit", (w: World) => w.manager.commitOnly()],
+    ["Commit active file", (w: World) => w.manager.commitFile("a.md")],
+  ] as const;
+  const read = (w: World): string => fs.readFileSync(path.join(w.dir, "a.md"), "utf8");
+  const stored = async (w: World, content: string): Promise<void> =>
+    w.syncStore.saveBlobToSyncStore(await sha(content), enc(content));
+
+  it.each(commands)("%s: an edit waiting in the queue is put back, not GitHub's older version", async (_n, run) => {
+    const w = await world();
+    await onGitHub(w, "a.md", "v1\n");
+    await stored(w, "v1\n");
+    put(w, "a.md", "v2\n");
+    await w.manager.commitOnly();
+    put(w, "a.md", "");
+    const before = batchIds(w);
+    await run(w);
+    expect(read(w)).toBe("v2\n");
+    expect(recordedSince(w, before)).toEqual({});
+    await w.manager.commitOnly();
+    expect(recordedSince(w, before), "the next Commit finds nothing").toEqual({});
+    expect(await w.manager.peekLatestPathSha("a.md")).toBe(await sha("v2\n"));
+  });
+
+  it.each(commands)("%s: a note that exists only in the queue is put back", async (_n, run) => {
+    const w = await world();
+    put(w, "a.md", "new\n");
+    await w.manager.commitOnly();
+    put(w, "a.md", "");
+    const before = batchIds(w);
+    await run(w);
+    expect(read(w)).toBe("new\n");
+    expect(recordedSince(w, before)).toEqual({});
+    await w.manager.commitOnly();
+    expect(recordedSince(w, before), "the next Commit finds nothing").toEqual({});
+  });
+
+  it.each(commands)("%s: in conflict, the conflict branch's version is put back, not main's", async (_n, run) => {
+    const w = await world();
+    await onGitHub(w, "a.md", "main\n");
+    await stored(w, "main\n");
+    await stored(w, "theirs\n");
+    w.conflicts.set("a.md", await sha("theirs\n"));
+    put(w, "a.md", "");
+    const before = batchIds(w);
+    await run(w);
+    expect(read(w)).toBe("theirs\n");
+    expect(recordedSince(w, before)).toEqual({});
+    await w.manager.commitOnly();
+    expect(recordedSince(w, before), "the next Commit finds nothing").toEqual({});
+  });
+
+  it.each(commands)("%s: deleted and its deletion queued, then an empty note made there → stays empty", async (_n, run) => {
+    const w = await world();
+    await onGitHub(w, "a.md", "v1\n");
+    await stored(w, "v1\n");
+    await w.manager.commitOnly(); // the deletion is queued
+    put(w, "a.md", "");
+    const before = batchIds(w);
+    await run(w);
+    expect(read(w)).toBe("");
+    expect(recordedSince(w, before)).toEqual({ "a.md": await sha("") });
+  });
+
+  it.each(commands)("%s: in conflict and deleted on the conflict branch, an empty note → stays empty", async (_n, run) => {
+    const w = await world();
+    await onGitHub(w, "a.md", "main\n");
+    await stored(w, "main\n");
+    w.conflicts.set("a.md", null);
+    put(w, "a.md", "");
+    const before = batchIds(w);
+    await run(w);
+    expect(read(w)).toBe("");
+    expect(recordedSince(w, before)).toEqual({ "a.md": await sha("") });
+  });
+});
