@@ -41,6 +41,7 @@ import { normalizePath, TFile, type Vault } from "obsidian";
 import { atomicWriteFile, MODIFY_IN_PLACE_MAX_BYTES, stagingPathFor, withViewPreserve } from "../sync2/atomic-write";
 import { restoreEol } from "./eol";
 import { removeIfPresent, rmdirIfPresent, safeRename } from "../sync2/cross-platform";
+import { ensureParentDir } from "../sync2/vault-file-reader";
 import { isConflictPair } from "../sync2/conflict-siblings";
 import { buildSiblingFilePath } from "../sync2/conflict-siblings";
 import { calculateGitBlobSHA } from "../utils";
@@ -613,6 +614,9 @@ export async function commitToAlt(
     }
   }
 
+  // The typed name may name a folder that does not exist (owner, 2026-11-30):
+  // made first — the copy, if any, goes into the same folder.
+  await ensureParentDir(vault, target);
   // base FIRST — a crash leaves the named file, not an orphan sibling. bug-59 — restore
   // the session EOL (guardEmpty AFTER, so an emptied side stays a benign "\n" marker).
   await atomicWriteFile(vault, target, utf8(guardEmpty(restoreEol(resolved.base, eol))));

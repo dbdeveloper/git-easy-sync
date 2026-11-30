@@ -21,6 +21,7 @@ import {
   commitUnchangedSide,
 } from "../../src/diff2/exit-commit";
 import { buildSiblingFilePath } from "../../src/sync2/conflict-siblings";
+import { strictVault } from "../helpers/strict-adapter";
 
 const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 const dec = (b: ArrayBuffer) => new TextDecoder().decode(b);
@@ -99,6 +100,26 @@ describe("commitUnchangedSide — §5.0.e one-side-changed (silent)", () => {
 });
 
 describe("commitToAlt — §5.0.e both-changed save-to-alt", () => {
+  // Owner, 2026-11-30: the typed name may name a folder that does not exist;
+  // Obsidian makes no folder for a write, so it is made first.
+  it("🔑 a name in a folder that does not exist → the folder is made, the resolution and its copy saved there", async () => {
+    const vault = fixture();
+    await seed(vault, "EXT-BASE\n", "EXT-SIB\n");
+    const root = (vault as unknown as { rootPath: string }).rootPath;
+    const ts = 1_717_400_000_000;
+    const res = await commitToAlt(
+      strictVault(vault, root),
+      "cid",
+      "Archive/2026/resolved.md",
+      { base: "MINE\n", sibling: "THEIRS\n" },
+      "Phone",
+      ts,
+    );
+    expect(res.basePath).toBe("Archive/2026/resolved.md");
+    expect(dec(await vault.adapter.readBinary("Archive/2026/resolved.md"))).toBe("MINE\n");
+    expect(dec(await vault.adapter.readBinary(buildSiblingFilePath("Archive/2026/resolved.md", ts, "Phone")))).toBe("THEIRS\n");
+  });
+
   it("converged resolution → ONLY the new base file written (no sibling); originals untouched; dir gone", async () => {
     const vault = fixture();
     await seed(vault, "EXT-BASE\n", "EXT-SIB\n");
