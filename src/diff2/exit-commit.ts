@@ -40,7 +40,7 @@
 import { normalizePath, TFile, type Vault } from "obsidian";
 import { atomicWriteFile, MODIFY_IN_PLACE_MAX_BYTES, stagingPathFor, withViewPreserve } from "../sync2/atomic-write";
 import { restoreEol } from "./eol";
-import { removeIfPresent, safeRename } from "../sync2/cross-platform";
+import { removeIfPresent, rmdirIfPresent, safeRename } from "../sync2/cross-platform";
 import { isConflictPair } from "../sync2/conflict-siblings";
 import { buildSiblingFilePath } from "../sync2/conflict-siblings";
 import { calculateGitBlobSHA } from "../utils";
@@ -329,7 +329,8 @@ export async function commit7Step(
   }
 
   // Step 7 — tear down the autosave dir (meta + history + cursor + done.json).
-  await vault.adapter.rmdir(autosaveDir(autosaveId), true);
+  // The drain's forget of a replaced copy may have wiped it a moment ago.
+  await rmdirIfPresent(vault.adapter, autosaveDir(autosaveId));
 
   return {
     basePath: targetBase,
@@ -519,7 +520,7 @@ export async function commitUnchangedSide(
   await atomicWriteFile(vault, writtenPath, bytes);
   commitStepSink?.({ step: "commitUnchangedSide.atomicWrite", ms: Math.round(performance.now() - tWrite) });
   const tRm = performance.now();
-  await vault.adapter.rmdir(autosaveDir(autosaveId), true);
+  await rmdirIfPresent(vault.adapter, autosaveDir(autosaveId)); // wiped meanwhile = done
   commitStepSink?.({ step: "commitUnchangedSide.rmdir", ms: Math.round(performance.now() - tRm) });
   return { writtenPath };
 }
@@ -622,7 +623,8 @@ export async function commitToAlt(
       utf8(guardEmpty(restoreEol(resolved.sibling, eol))),
     );
   }
-  await vault.adapter.rmdir(autosaveDir(autosaveId), true);
+  // The window can stay open for minutes; a Sync may have wiped the folder.
+  await rmdirIfPresent(vault.adapter, autosaveDir(autosaveId));
   return { basePath: target, siblingPath };
 }
 

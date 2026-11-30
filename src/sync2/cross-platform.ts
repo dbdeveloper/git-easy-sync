@@ -30,6 +30,7 @@
 // here too.
 
 import type { DataAdapter } from "obsidian";
+import { refuseIfRetired } from "./live-drains";
 
 // ── 1. Filename character constraints ─────────────────────────────
 
@@ -194,6 +195,28 @@ export async function removeIfPresent(adapter: DataAdapter, p: string): Promise<
   if (!(await adapter.exists(p))) return false;
   try {
     await adapter.remove(p);
+    return true;
+  } catch (err) {
+    if (await adapter.exists(p)) throw err;
+    return false;
+  }
+}
+
+// The same for a folder (owner, 2026-11-30). The conflict editor's autosave
+// folder is wiped by more than one part — the editor's own exit, the
+// vanished-copy cleaner, the drain's forget of a replaced copy — so the one
+// that comes second finds it gone, and Obsidian's rmdir throws on a missing
+// folder (desktop: fs.rm without `force`, read from its 1.14.5 code). Gone is
+// the goal reached: true = removed here, false = already gone. A removal
+// that fails while the folder is still there throws.
+export async function rmdirIfPresent(
+  adapter: { exists(p: string): Promise<boolean>; rmdir(p: string, recursive: boolean): Promise<void> },
+  p: string,
+): Promise<boolean> {
+  refuseIfRetired();
+  if (!(await adapter.exists(p))) return false;
+  try {
+    await adapter.rmdir(p, true);
     return true;
   } catch (err) {
     if (await adapter.exists(p)) throw err;

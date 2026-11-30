@@ -24,6 +24,7 @@
 // says whether its copy was tracked or synthetic.
 
 import { autosaveDir, deriveAutosaveId } from "./autosave-store";
+import { rmdirIfPresent } from "../sync2/cross-platform";
 import { isConflictPair } from "../sync2/conflict-siblings";
 
 export interface VanishedCopyDeps {
@@ -74,10 +75,9 @@ export async function closeEditorsOfVanishedCopies(
     closedTabs++;
     for (const kind of ["tracked", "synthetic"] as const) {
       const dir = autosaveDir(deriveAutosaveId(kind, tab.basePath, tab.siblingPath));
-      if (await deps.adapter.exists(dir)) {
-        await deps.adapter.rmdir(dir, true);
-        wipedDirs++;
-      }
+      // The drain's forget of a replaced copy may wipe the same dir at the
+      // same moment: gone is done (owner, 2026-11-30).
+      if (await rmdirIfPresent(deps.adapter, dir)) wipedDirs++;
     }
   }
   return { closedTabs, wipedDirs };

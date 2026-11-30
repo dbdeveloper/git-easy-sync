@@ -38,6 +38,7 @@ import { writeNetworkErrorMark } from "../../src/sync2/network-boundary";
 import { removeResetMarker, wipeRuntimeDir } from "../../src/sync2/reset";
 import { discardStagedSelfUpdate } from "../../src/sync2/plugin-update-bootloader";
 import BatchClaimer, { takeBatchOutOfQueue } from "../../src/sync2/get-batch";
+import { rmdirIfPresent } from "../../src/sync2/cross-platform";
 import { atomicWriteFile } from "../../src/sync2/atomic-write";
 import { calculateGitBlobSHA } from "../../src/utils";
 
@@ -134,6 +135,7 @@ describe.each(["desktop", "mobile"] as const)("🔑 a retired copy's engine writ
     ["batch claimer: claim", () => new BatchClaimer({ vault: vault as never, selfPluginId: ID, syncStore: new SyncStore({ vault: vault as never, selfPluginId: ID }) } as never).getBatch()],
     ["batch claimer: start-up repair", () => new BatchClaimer({ vault: vault as never, selfPluginId: ID, syncStore: new SyncStore({ vault: vault as never, selfPluginId: ID }) } as never).recoverStaleCommitClaims()],
     ["batch queue: take a batch out", () => takeBatchOutOfQueue(vault as never, ID, `${PD}/.runtime/push-queue/20260101000000000`)],
+    ["a folder another part may remove too", () => rmdirIfPresent(vault.adapter as never, `${PD}/.runtime/push-queue/20260101000000000`)],
   ];
 
   it.each(cases)("%s → refused, the disk unchanged", async (_name, call) => {
@@ -178,6 +180,7 @@ describe("🔑 pin: every guarded write function starts with refuseIfRetired()",
     ["get-batch.ts", /async recoverStaleCommitClaims\(\): Promise<void> \{/],
     ["get-batch.ts", /private async repairDir\(dir: string\)/],
     ["get-batch.ts", /export async function takeBatchOutOfQueue\(/],
+    ["cross-platform.ts", /export async function rmdirIfPresent\(/],
     ["gitignore-migration.ts", /^async function finish\(/m],
     ["gitignore-migration.ts", /export async function runMigrationResume\(/],
     ["gitignore-migration.ts", /export async function runMigrationFull\(/],

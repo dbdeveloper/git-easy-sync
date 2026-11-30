@@ -469,6 +469,17 @@ that includes copies the drain has *announced* but not yet written, because ever
 copy the drain writes is *announced* to the ledger first (§5.4). A copy that vanishes while someone
 else is looking at it counts as gone, never as an error.
 
+The same holds for the moment of removal itself, and for the conflict editor's saved
+session of a copy (owner, 2026-11-30). Obsidian refuses to remove a file or a folder
+that is no longer there; it does not answer "already gone". The drain may remove a
+copy that the editor removed a moment earlier. The editor's session folder may be
+wiped at the same time by the editor's own exit, by the closing of tabs whose copy
+vanished, and by the drain when it replaces a copy. So each of these removals first
+looks, and on a refusal looks again: what is gone counts as removed, and only a
+removal that fails while the thing is still there is an error. Before this, the
+second remover's refusal stopped the Sync once. In the editor, after "Save under
+another name", the person saw "Failed to save" though everything had been saved.
+
 ## 5.8 Errors, limits and accepted risks
 
 **Network, token, rate limit, Cancel.** Any of these during conflict work in the

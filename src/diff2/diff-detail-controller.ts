@@ -39,6 +39,7 @@ import {
   type AutosaveMeta,
   type ResumeSession,
 } from "./autosave-store";
+import { rmdirIfPresent } from "../sync2/cross-platform";
 import { reopenAction } from "./reopen-action";
 import {
   EmptyDeleteModal,
@@ -1297,8 +1298,9 @@ export class DiffDetailController {
       if (!this.abortedForReset) new Notice(`Saved your resolution as ${res.basePath}${suffix}`);
       return true;
     }
-    // discard
-    await this.deps.vault.adapter.rmdir(autosaveDir(session.conflictId), true);
+    // discard — the window can stay open for minutes; a Sync may have wiped
+    // the folder meanwhile (owner, 2026-11-30): gone is done.
+    await rmdirIfPresent(this.deps.vault.adapter, autosaveDir(session.conflictId));
     this.deps.logger?.warn(
       "diff2 [←] exit: both inputs changed externally; user discarded resolution",
       { base: session.meta.basePath, sibling: session.meta.siblingPath },

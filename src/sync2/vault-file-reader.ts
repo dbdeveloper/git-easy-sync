@@ -37,6 +37,7 @@ import {
   stagingNameFor,
 } from "./plugin-update-bootloader";
 import { refuseIfRetired } from "./live-drains";
+import { removeIfPresent } from "./cross-platform";
 
 export interface VaultFileReaderDeps {
   vault: Vault;
@@ -318,7 +319,9 @@ export function makeVaultFileReader(
           });
         }
       }
-      await deps.vault.adapter.remove(normalized);
+      // [←] in the conflict editor may have removed the same copy a moment
+      // ago (owner, 2026-11-30): gone is the deletion applied.
+      await removeIfPresent(deps.vault.adapter, normalized);
       return true;
     },
   };

@@ -16,11 +16,12 @@ import {
   buildSiblingFilePath,
   readSiblingFileFromVault,
 } from "../../src/sync2/conflict-siblings";
-import { removeIfPresent } from "../../src/sync2/cross-platform";
+import { removeIfPresent, rmdirIfPresent } from "../../src/sync2/cross-platform";
+import { makeVaultFileReader } from "../../src/sync2/vault-file-reader";
 import { emptyFileInfo, type FileInfo } from "../../src/sync2/diff3";
 import { calculateGitBlobSHA } from "../../src/utils";
-import { startSession } from "../../src/diff2/autosave-store";
-import { commit7Step } from "../../src/diff2/exit-commit";
+import { autosaveDir, startSession } from "../../src/diff2/autosave-store";
+import { commit7Step, commitToAlt, commitUnchangedSide } from "../../src/diff2/exit-commit";
 
 // Three places remove conflict copies (owner, 2026-10-12): the drain, [←] in
 // the diff editor, and the synthetic-copy cleanup (plugin start, panel open).
@@ -177,5 +178,97 @@ describe("three deleters of conflict copies never break each other", () => {
     expect(removesOfCopy).toBe(2); // the race really happened at step 6.5
     expect(fs.existsSync(path.join(root, SIB))).toBe(false);
     expect(res.siblingRemoved).toBe(true);
+  });
+
+  // Owner, 2026-11-30: the same for a FOLDER. The conflict editor's autosave
+  // folder is wiped by more than one part — the editor's own exit, the
+  // vanished-copy cleaner, the drain's forget of a replaced copy — and
+  // Obsidian's rmdir throws on a missing folder (desktop fs.rm without force,
+  // read from its 1.14.5 code). `strictRmdir` makes the double real;
+  // `wipedJustBefore` lets the other part get there first.
+  const strictRmdir = () => {
+    const rmdir = adapter.rmdir.bind(adapter);
+    adapter.rmdir = async (p: unknown, r: unknown) => {
+      if (!fs.existsSync(path.join(root, String(p)))) throw new Error(`ENOENT: rm '${String(p)}'`);
+      return rmdir(p, r);
+    };
+  };
+  const wipedJustBefore = (dir: string) => {
+    const rmdir = adapter.rmdir.bind(adapter);
+    let wiped = 0;
+    adapter.rmdir = async (p: unknown, r: unknown) => {
+      if (p === dir) {
+        fs.rmSync(path.join(root, dir), { recursive: true, force: true });
+        wiped++;
+      }
+      return rmdir(p, r);
+    };
+    return () => wiped;
+  };
+
+  it("rmdirIfPresent: a folder already gone is done; a removal that fails while it is there still fails", async () => {
+    strictRmdir();
+    await expect(rmdirIfPresent(vault.adapter as never, "gone")).resolves.toBe(false);
+    fs.mkdirSync(path.join(root, "d/e"), { recursive: true });
+    expect(await rmdirIfPresent(vault.adapter as never, "d")).toBe(true);
+    expect(fs.existsSync(path.join(root, "d"))).toBe(false);
+    fs.mkdirSync(path.join(root, "f"));
+    adapter.rmdir = async () => {
+      throw new Error("EACCES");
+    };
+    await expect(rmdirIfPresent(vault.adapter as never, "f")).rejects.toThrow("EACCES");
+  });
+
+  it("🔑 [←]: its autosave folder wiped by another part just before step 7 → the commit completes", async () => {
+    strictRmdir();
+    const SIB = buildSiblingFilePath(BASE, 2000, "phone");
+    put(BASE, "ours\n");
+    put(SIB, "theirs\n");
+    const NOW = "2026-10-12T10:00:00.000Z";
+    const meta = await startSession(vault as unknown as Vault, "id1", BASE, SIB, NOW);
+    const wiped = wipedJustBefore(autosaveDir("id1"));
+    await commit7Step(vault as unknown as Vault, "id1", meta, { base: "mine\n", sibling: "theirs\n" }, { now: NOW });
+    expect(wiped()).toBe(1); // the race really happened at step 7
+    expect(fs.readFileSync(path.join(root, BASE), "utf8")).toBe("mine\n");
+    expect(fs.existsSync(path.join(root, autosaveDir("id1")))).toBe(false);
+  });
+
+  it("🔑 save under another name: the autosave folder wiped while the window was open → saved, no failure", async () => {
+    strictRmdir();
+    const SIB = buildSiblingFilePath(BASE, 2000, "phone");
+    put(BASE, "ours\n");
+    put(SIB, "theirs\n");
+    await startSession(vault as unknown as Vault, "id2", BASE, SIB, "2026-10-12T10:00:00.000Z");
+    const wiped = wipedJustBefore(autosaveDir("id2"));
+    const res = await commitToAlt(vault as unknown as Vault, "id2", "kept.md", { base: "M\n", sibling: "M\n" }, "phone", 1_717_400_000_000);
+    expect(wiped()).toBe(1);
+    expect(res.basePath).toBe("kept.md");
+    expect(fs.readFileSync(path.join(root, "kept.md"), "utf8")).toBe("M\n");
+  });
+
+  it("🔑 one side changed outside: the autosave folder wiped first → the unchanged side is written, no failure", async () => {
+    strictRmdir();
+    const SIB = buildSiblingFilePath(BASE, 2000, "phone");
+    put(BASE, "ours\n");
+    put(SIB, "theirs\n");
+    const meta = await startSession(vault as unknown as Vault, "id3", BASE, SIB, "2026-10-12T10:00:00.000Z");
+    const wiped = wipedJustBefore(autosaveDir("id3"));
+    const res = await commitUnchangedSide(vault as unknown as Vault, "id3", meta, { base: "R-BASE\n", sibling: "R-SIB\n" }, "base");
+    expect(wiped()).toBe(1);
+    expect(res.writtenPath).toBe(SIB);
+    expect(fs.readFileSync(path.join(root, SIB), "utf8")).toBe("R-SIB\n");
+  });
+
+  it("🔑 drain: a remote deletion of a copy [←] removed between the drain's look and its removal → applied, no failure", async () => {
+    const SIB = buildSiblingFilePath(BASE, 2000, "phone");
+    put(SIB, "theirs\n");
+    vanishBefore("remove", SIB);
+    const reader = makeVaultFileReader({
+      selfPluginId: "git-easy-sync",
+      vault: vault as never,
+      computeSha: calculateGitBlobSHA,
+    });
+    await expect(reader.remove(SIB)).resolves.toBe(true);
+    expect(fs.existsSync(path.join(root, SIB))).toBe(false);
   });
 });

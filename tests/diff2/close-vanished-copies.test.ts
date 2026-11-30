@@ -57,6 +57,29 @@ const conflictTab = (basePath = BASE, siblingPath = COPY): Tab => ({
 });
 
 describe("closeEditorsOfVanishedCopies", () => {
+  // Owner, 2026-11-30: the drain's forget of a replaced copy may wipe the same
+  // autosave dir between this pass's look and its removal; Obsidian's rmdir
+  // then throws on the missing folder. Gone is done: the pass goes on.
+  it("🔑 an autosave dir another part wiped between the look and the removal → the pass goes on, no failure", async () => {
+    const dirA = autosaveDir(deriveAutosaveId("tracked", BASE, COPY));
+    const dirB = autosaveDir(deriveAutosaveId("tracked", OTHER_BASE, OTHER_COPY));
+    const { deps, closed } = setup([conflictTab(), conflictTab(OTHER_BASE, OTHER_COPY)], [], [dirA, dirB]);
+    const present = new Set([dirA, dirB]);
+    deps.adapter = {
+      exists: async (p: string) => present.has(p),
+      rmdir: async (p: string) => {
+        if (p === dirA) {
+          present.delete(dirA); // wiped by the other part a moment ago…
+          throw new Error(`ENOENT: rm '${p}'`); // …so Obsidian's rmdir throws
+        }
+        present.delete(p);
+      },
+    };
+    await expect(closeEditorsOfVanishedCopies(deps as never)).resolves.toMatchObject({ closedTabs: 2 });
+    expect(closed).toEqual([0, 1]);
+    expect(present.has(dirB)).toBe(false);
+  });
+
   it("🔑 the copy is gone → its tab closes and both possible autosave dirs are wiped", async () => {
     const tracked = autosaveDir(deriveAutosaveId("tracked", BASE, COPY));
     const synthetic = autosaveDir(deriveAutosaveId("synthetic", BASE, COPY));
