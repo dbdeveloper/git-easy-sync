@@ -378,10 +378,11 @@ list, which GitHub answers with 404; the drain recognizes it and treats it as
 "no files", not as an error.
 
 Discovery works only with files that are synchronized at all (chapter 2); changes to
-other paths in the repository are ignored. The dot-paths it covers are read when the
-drain starts and kept to its end, whatever a Commit started meanwhile reads (owner,
-2026-11-30); the `.gitignore` rules and the settings are read as they are at each
-question (chapter 3, §3.4).
+other paths in the repository are ignored. The dot-paths it covers and the settings
+*Sync configs* and *Sync plugins data.json* are read when the drain starts and kept to
+its end, whatever a Commit started meanwhile reads or the person changes (owner,
+2026-11-30); the `.gitignore` rules are read as they are at each question (chapter 3,
+§3.4).
 
 ### Adding the answers to the tracked files
 

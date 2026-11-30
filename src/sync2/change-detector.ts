@@ -254,13 +254,14 @@ export interface ChangeDetectorDeps {
   configDir: string;
   selfPluginId: string;
   vaultRoot: string;
-  // Per-device gate for configDir paths. Read live from settings so
-  // toggling the UI checkbox takes effect on the very next syncAll.
+  // Per-device gate for configDir paths. Read from settings when an
+  // operation starts (beginScan) and kept in its scope to its end, so
+  // toggling the UI checkbox takes effect on the very next operation.
   // The getter pattern (vs. a fixed boolean) keeps the manager from
   // re-instantiating the detector on every settings change.
   syncConfigDir: () => boolean;
   // "Push plugins data.json" — the owner's unconditional rule 2 (see
-  // isSyncable), read live like syncConfigDir. Absent → off (safe).
+  // isSyncable), read like syncConfigDir. Absent → off (safe).
   pushPluginsDataJson?: () => boolean;
   // Optional: surfaces the dot-space warnings from readRootGitignore —
   // a `!`-rule that grants nothing is refused by design, and saying so
@@ -459,10 +460,13 @@ type FileLike = {
 };
 
 // One operation's scope (beginScan → endScan): the dot-space opt-in set
-// read when the operation started, kept to its end. Each operation holds
-// its own — a drain and a Commit may run at the same time (R3b).
+// and the two per-device settings, read when the operation started and
+// kept to its end. Each operation holds its own — a drain and a Commit
+// may run at the same time (R3b).
 export interface ScanScope {
   readonly optIn: OptInSet;
+  readonly syncConfigDir: boolean;
+  readonly pushPluginsDataJson: boolean;
   open: boolean;
 }
 
@@ -536,7 +540,16 @@ export default class ChangeDetector {
   // the scan never listed look deleted (D7) — and a Commit starting
   // during a drain changed the drain's discovery. An operation's scope is
   // now its own object, so no other operation can replace or end it.
+  //
+  // "Sync configs" and "Sync plugins data.json" are kept the same way
+  // (owner, 2026-11-30, chapter 3). Read live, "Sync configs" turned back
+  // on between a Commit's listing — made without the config folder — and
+  // its baseline pass made every config file with a baseline look
+  // deleted. Both are read once, here, and the walk target below takes
+  // the same value as the gate.
   async beginScan(): Promise<ScanScope> {
+    const syncConfigDir = this.syncConfigDir();
+    const pushPluginsDataJson = this.pushPluginsDataJson();
     // §5: drop the matcher's parse of the ROOT level first. The set is
     // read from that file directly (so it is always fresh), but `gi`
     // holds a level by mtime for up to 500 ms, and step 6 asks `gi`.
@@ -548,10 +561,10 @@ export default class ChangeDetector {
     const optIn = await readRootGitignore({
       vault: this.vault,
       configDir: this.configDir,
-      syncConfigDir: this.syncConfigDir,
+      syncConfigDir: () => syncConfigDir,
       logger: this.logger,
     });
-    return { optIn, open: true };
+    return { optIn, syncConfigDir, pushPluginsDataJson, open: true };
   }
 
   // End an operation's scope. Load-bearing for the fail-loud: a scope
@@ -573,7 +586,8 @@ export default class ChangeDetector {
   // even though the file existed on disk. Legacy used adapter.list()
   // recursively for the same reason.)
   //
-  // When syncConfigDir is ON, we additionally walk <configDir>/ via
+  // When syncConfigDir is ON (as read at this operation's start, in its
+  // scope), we additionally walk <configDir>/ via
   // adapter.list() so push-side picks up snippets, theme files, etc.
   // When OFF, we skip that walk entirely. The gate is symmetric:
   // OFF means configDir is fully off-limits on BOTH push and pull
@@ -1081,7 +1095,9 @@ export default class ChangeDetector {
   // findChangeForPath consult internally. `scope` is the asking
   // operation's own (beginScan); null — or one that has ended — answers
   // as no set at all: fine for a path that needs none, loud for a
-  // dot-path.
+  // dot-path. The two settings come from an open scope too; with none,
+  // from the settings of the moment (the `.gitkeep` phase asks only of
+  // ordinary folders, which neither setting touches).
   async checkSyncable(path: string, scope: ScanScope | null): Promise<boolean> {
     // PLUGIN-UPDATE-COMPAT §5.3 — a plugin update held back for this
     // Obsidian is invisible to sync in BOTH directions, and this one
@@ -1098,15 +1114,16 @@ export default class ChangeDetector {
     if (isHeldPath(path, this.configDir, this.hotMeta.getHeldPluginUpdates())) {
       return false;
     }
+    const kept = scope !== null && scope.open ? scope : null;
     return isSyncable(
       path,
       this.configDir,
       this.selfPluginId,
-      this.syncConfigDir(),
+      kept ? kept.syncConfigDir : this.syncConfigDir(),
       this.gi,
       this.giReader,
-      scope !== null && scope.open ? scope.optIn : null,
-      this.pushPluginsDataJson(),
+      kept ? kept.optIn : null,
+      kept ? kept.pushPluginsDataJson : this.pushPluginsDataJson(),
     );
   }
 

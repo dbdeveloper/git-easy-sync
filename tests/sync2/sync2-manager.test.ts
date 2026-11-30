@@ -74,6 +74,8 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
   let drainGate: Promise<void> | null;
   let findChangesResult: FileChange[];
   let detectorCalls: number;
+  // "Sync configs", read live by the detector as in the plugin.
+  let syncConfigsOn: boolean;
   let writtenBatches: FileChange[][];
   let notices: { committed: number[]; noChanges: number };
   let pluginReloads: string[][];
@@ -147,8 +149,9 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       configDir: CONFIG_DIR,
       selfPluginId: PLUGIN_ID,
       vaultRoot: dir,
-      syncConfigDir: () => true,
+      syncConfigDir: () => syncConfigsOn,
     });
+    syncConfigsOn = true;
     // The shell suite fakes findChanges — detector mechanics have
     // their own suite.
     detectorCalls = 0;
@@ -808,6 +811,30 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       return okResult();
     };
     await manager.syncAll();
+    expect(discovered).toEqual([]);
+  });
+
+  // …and the "Sync configs" read when it started (owner, 2026-11-30,
+  // chapter 3): turned back on during the drain, it does not let in a
+  // config file the drain began without.
+  it("🔑 the drain keeps the \"Sync configs\" it started with", async () => {
+    fs.writeFileSync(path.join(dir, ".gitignore"), "");
+    syncConfigsOn = false;
+    deps.isSyncable = (p, scope) => deps.detector.checkSyncable(p, scope);
+    deps.client = {
+      compare: async () => ({
+        status: "ahead",
+        files: [{ filename: `${CONFIG_DIR}/snippets/a.css`, status: "added", sha: "1".repeat(40) }],
+      }),
+    } as never;
+    manager = new Sync2Manager(deps);
+    let discovered: string[] | null = null;
+    deps.drainFn = async (d) => {
+      syncConfigsOn = true; // the person turns it back on
+      discovered = (await d.discoverChangedFiles("base", "head")).changes.map((c) => c.path);
+      return okResult();
+    };
+    await manager.resumeQueue();
     expect(discovered).toEqual([]);
   });
 

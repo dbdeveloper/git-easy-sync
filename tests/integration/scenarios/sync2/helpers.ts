@@ -136,6 +136,10 @@ export interface Sync2TestClient {
   // through. I-series tests mutate fields here (e.g. syncConfigDir,
   // deviceLabel) between syncs and the next syncAll picks them up.
   settings: GitHubSyncSettings;
+  // The managed .gitignore files' writer. The settings tab calls its
+  // enforce() right after "Sync configs" or "Sync plugins data.json"
+  // changes; a test that flips one does the same.
+  invariants: GitignoreInvariants;
   // The production HTTP path's client (present with `cancelSignal`):
   // onunload terminates it (unloadAsObsidianWould).
   worker?: WorkerClient;
@@ -416,6 +420,7 @@ export async function createSync2Client(
     deletedStore,
     branch: opts.branch,
     settings,
+    invariants,
     worker,
     cleanup() {
       conflictWatcher.stop();

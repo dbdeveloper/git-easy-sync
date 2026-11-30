@@ -345,16 +345,19 @@ Obsidian's settings folder syncs at all, the setting *Sync plugins data.json*, w
 decides whether other plugins' `data.json` files do, and fixed rules for the plugin's
 own folder.
 
-The set of opted-in dot-paths is read when the scan starts and kept to its end (Commit
-active file reads it once for its first check and again for the file). Each Commit and
-each drain has its own, so one starting meanwhile does not change the other's answers.
-A Commit whose set is narrower than that of a drain that ran meanwhile still forgets
-what the drain recorded for the newly covered files — listed in §3.12. The
-`.gitignore` rules and the two settings are read at each question, so a change made
-during the scan counts for the files judged after it. For the rules that is harmless:
-what they cover is listed anyway, and a file they take out is forgotten, not recorded
-as deleted. For *Sync configs* turned back on during the scan it is not — listed in
-§3.12.
+The set of opted-in dot-paths and the two settings are read when the scan starts and
+kept to its end (Commit active file reads them once for its first check and again for
+the file). Each Commit and each drain has its own, so one starting meanwhile, or a
+setting changed meanwhile, does not change its answers: a changed setting counts from
+the next Commit or drain. Otherwise *Sync configs* turned back on during a scan would
+make the files of Obsidian's settings folder look deleted: the listing skipped that
+folder, and the check of the baselines would judge its files synchronized. A Commit
+whose set is narrower than that of a drain that ran meanwhile still forgets what the
+drain recorded for the newly covered files — listed in §3.12. The `.gitignore` rules
+are read at each question, so a change made during the scan counts for the files
+judged after it — the settings tab rewriting the managed rules when a setting changes
+included. That is harmless: what the rules cover is listed anyway, and a file they
+take out is forgotten, not recorded as deleted.
 
 When the walk of an opted-in dot-folder fails half-way, nothing is concluded about the
 files it did not reach — none taken for deleted, none forgotten — and the next Commit
@@ -1005,17 +1008,6 @@ Limits and accepted risks:
   line down, so later "Checking N of M files" updates are not shown until the result
   line (read from the code). Appearance only.
 
-Current behaviour that the owner is deciding about; this chapter will follow the
-decision:
-
-- ***Sync configs* turned back on during a Commit's scan** (§3.4). The first Commit
-  after the setting is turned off forgets the files of Obsidian's settings folder. If
-  the setting is turned back on between that Commit's listing and its check of those
-  files, they are judged synchronized but were never listed, and their deletion is
-  recorded (a throwaway probe, 2026-11-30, not kept). Inferred from the code: a drain
-  sends it and other devices delete them too; they stay on this device, and its next
-  Commit records them again.
-
 ## 3.13 Which part keeps which promise
 
 | Promise (§0.7) | Kept by |
@@ -1039,7 +1031,7 @@ decision:
 | The commands, the checks before a Commit, the notices | `src/main.ts`: `commit()`, `commitFile()`, `connectionGate`, `gitignoreGate` (`ANALYSIS_QUIET_MS` = 3000), `queuedForReload`; `reportCommitStarted`, `reportCommitPlan`, `reportCommitChecked`, `reportCommitDone`, `reportNothingToCommit`, `reportTooLarge` (`tooLargeQuiet`), the `onZeroByteRestored` notice; constants `COMMIT_FORECAST_MS` (1500), `NO_STATS_COUNTER_MIN_FILES` (500), `NO_STATS_COUNTER_MIN_BYTES` (100 MiB), `NO_STATS_LINE_MIN_VISIBLE_FILES` (50), `NOTHING_TO_COMMIT_IN_SYNC_MS` (10 000). Texts: `src/sync-progress-model.ts` (`commitWaitsNoticeText`, `syncFailedNoticeText`, `checkingNoticeText`, `commitDoneNoticeText`) |
 | One Commit at a time; the steps | `src/sync2/sync2-manager.ts`: `commitOnly`, `commitFile`, `runCommitPass`, `runCommitPassInner` (the bell), `doOneCommitPass`, `commitWithGitkeeps`, `replayProgressLog`, `reconcileRemoteIdentity`, `confirmRepository`, `hasRepoState`, `holdForReset`, `commitShouldStop`, `claimSync`, `fireQueueDepth`, `logCommitTiming` |
 | Forbidden names | `sanitizeOne`, `removeEmptiedFolders` (manager); `sanitizeFilename`, `needsSanitization`, `freeNameFor` (`src/sync2/cross-platform.ts`); `ensureParentDir` (`src/sync2/vault-file-reader.ts`) |
-| The scan | `ChangeDetector` (`src/sync2/change-detector.ts`): `findChanges` → `scan` → `enumerate`, `renameForbiddenNames`, `planFor`, `checkOne`, `changeForGone`, `deletionAlreadyRecorded`, `hashCandidate`, `storeProven`, `readBinaryOrSkip`; `beginScan` / `endScan` (one opted-in set per operation, `ScanScope`); one file: `findChangeForPath` → `changeForPath`; `MAX_SYNC_FILE_BYTES` (40 000 000) |
+| The scan | `ChangeDetector` (`src/sync2/change-detector.ts`): `findChanges` → `scan` → `enumerate`, `renameForbiddenNames`, `planFor`, `checkOne`, `changeForGone`, `deletionAlreadyRecorded`, `hashCandidate`, `storeProven`, `readBinaryOrSkip`; `beginScan` / `endScan` (one opted-in set and the two settings per operation, `ScanScope`); one file: `findChangeForPath` → `changeForPath`; `MAX_SYNC_FILE_BYTES` (40 000 000) |
 | The references | the queue: `buildQueueShaIndex` (`src/sync2/queue-sha-index.ts`), served by the manager's `peekLatestPathSha` and `queuedPaths`; the conflict branch: `ConflictAnalyzer.conflictBaseShaFor` (`src/sync2/conflict-analyzer.ts`) |
 | Refresh of size and time | `FileBaselinesStore.refreshStatsIfUnchanged` (`src/sync2/file-baselines.ts`) |
 | Canonical form | `canonicalizeForPath`, `shouldCanonicalize` (`src/sync2/text-normalize.ts`). The detector and the writer must be given the same setting getter (`main.ts` passes one); their defaults when none is given differ — off in the detector, on in the writer — and only tests rely on them |
@@ -1105,7 +1097,8 @@ full Commit adds the scan's breakdown and the statistics summary.
   like the full Commit", the conditional refresh, a vanished file, an unfinished walk,
   the plan before any read, the size limit, storing at fingerprinting; "scope belongs
   to the OPERATION" (each operation's own set, a drain starting mid-scan with a wider
-  one).
+  one); "the two settings belong to the OPERATION too" (*Sync configs* turned back on
+  mid-scan, each setting kept both ways, no scope reading the setting of the moment).
   `tests/sync2/queue-sha-index.test.ts`: the newest batch wins; a queued deletion
   answers "deleted".
 - **Both commands side by side.** `tests/sync2/commit-commands-paired.test.ts` runs
@@ -1133,7 +1126,7 @@ full Commit adds the scan's breakdown and the statistics summary.
   instance stopping a standalone Commit, the Sync/drain guard, "'Committed N files'
   counts what was really written", the 100-file slices, the empty-note guard, the
   `.gitkeep` step, the repository check, forbidden names, the drain keeping its own
-  dot-path set when a Commit starts during it.
+  dot-path set when a Commit starts during it and the *Sync configs* it started with.
 - **Notices.** `tests/main-sync-notice.test.ts`, `tests/main-sync-failed-notice.test.ts`
   (both commands use the same words), `tests/main-too-large.test.ts`,
   `tests/sync2/commit-stats.test.ts`. **Two instances:**
@@ -1143,11 +1136,13 @@ full Commit adds the scan's breakdown and the statistics summary.
   batch out); `edges/F-special-chars-and-content`, `edges/F-forbidden-folder-name`;
   `corruption/zero-byte-restore` (also a queued edit and a note only in the queue);
   `gitignore/dot-scope-per-operation` (drains pulling an opt-in and its file during a
-  Commit's scan); `normalization/`; `crash-safety/two-copies` (a
+  Commit's scan); `settings-lifecycle/I10-sync-configs-on-mid-commit` (*Sync configs*
+  turned back on, as the settings tab does it, between a Commit's listing and its
+  check of the baselines; a drain alone then sends); `normalization/`;
+  `crash-safety/two-copies` (a
   reload in the middle of a Commit). The suite also runs with every Sync split into a
   Commit and a drain on its own.
-- **Not tested.** A full disk; *Sync configs* turned back on during a scan (§3.12);
-  rules that cannot be restored stopping a Commit; the drain's write into a vanished
+- **Not tested.** A full disk; rules that cannot be restored stopping a Commit; the drain's write into a vanished
   batch folder on a real phone.
 
 ### 3.14.4 Design decisions
@@ -1300,3 +1295,10 @@ did not drop it under the other. Whichever started later replaced it for both: a
 that widened between a scan's listing and its baseline pass made a file the scan never
 listed look deleted, and a Commit starting during a drain changed what the drain's
 discovery kept.
+
+**The two settings are kept per operation too** (owner, 2026-11-30). *Sync configs*
+and *Sync plugins data.json* were read at each question. Turned back on between a
+Commit's listing and its check of the baselines, *Sync configs* made every file of the
+settings folder with a baseline look deleted, and a drain sent the deletions to GitHub
+(shown on real GitHub, I10). The `.gitignore` rules stay read at each question: they
+only take files out.

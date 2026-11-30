@@ -36,7 +36,14 @@ import {
 const CONFIG_DIR = ".obsidian";
 const SELF_PLUGIN_ID = "git-easy-sync";
 
-function fixture(): {
+// The two per-device settings, read live by the detector as in the plugin.
+// A test that flips one mid-operation passes its own object.
+interface Settings {
+  syncConfigDir: boolean;
+  pushPluginsDataJson: boolean;
+}
+
+function fixture(settings?: Settings): {
   root: string;
   vault: Vault;
   hot: HotMetadataStore;
@@ -67,7 +74,8 @@ function fixture(): {
     configDir: CONFIG_DIR,
     selfPluginId: SELF_PLUGIN_ID,
     vaultRoot: root,
-    syncConfigDir: () => true,
+    syncConfigDir: () => settings?.syncConfigDir ?? true,
+    pushPluginsDataJson: () => settings?.pushPluginsDataJson ?? false,
   });
   return { root, vault, hot, store, gi, detector };
 }
@@ -1862,6 +1870,82 @@ describe("scope belongs to the OPERATION, not to the detector", () => {
     expect((await f.detector.findChanges()).map((c) => c.path)).toContain(
       ".editorconfig",
     );
+  });
+});
+
+// Owner, 2026-11-30 (chapter 3): "Sync configs" and "Sync plugins
+// data.json" are read when an operation starts and kept to its end, like
+// the dot-path set. Read live, "Sync configs" turned back on between a
+// Commit's listing (which skipped the config folder) and its baseline
+// pass made every config file with a baseline look deleted.
+describe("the two settings belong to the OPERATION too", () => {
+  let f: ReturnType<typeof fixture>;
+  let settings: Settings;
+  beforeEach(() => {
+    settings = { syncConfigDir: true, pushPluginsDataJson: false };
+    f = fixture(settings);
+  });
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+
+  it("🔑 \"Sync configs\" turned on mid-scan → no deletion of a config file the scan did not list", async () => {
+    settings.syncConfigDir = false;
+    writeFile(f.root, ".gitignore", "");
+    writeFile(f.root, "note.md", "n\n");
+    writeFile(f.root, ".obsidian/snippets/a.css", "p { }\n");
+    await f.store.setMany([
+      { path: ".obsidian/snippets/a.css", baselineSha: "1".repeat(40), mtime: 1, size: 7 },
+    ]);
+    const check = f.detector.checkSyncable.bind(f.detector);
+    f.detector.checkSyncable = async (p, scope) => {
+      settings.syncConfigDir = true; // the person turns it back on
+      return check(p, scope);
+    };
+    const changes = await f.detector.findChanges();
+    expect(changes.filter((c) => c.path === ".obsidian/snippets/a.css")).toEqual([]);
+  });
+
+  it("🔑 a scope keeps the \"Sync configs\" it started with, both ways", async () => {
+    const file = ".obsidian/snippets/a.css";
+    settings.syncConfigDir = true;
+    const on = await f.detector.beginScan();
+    settings.syncConfigDir = false;
+    const off = await f.detector.beginScan();
+    settings.syncConfigDir = true;
+    expect(await f.detector.checkSyncable(file, off)).toBe(false);
+    settings.syncConfigDir = false;
+    expect(await f.detector.checkSyncable(file, on)).toBe(true);
+    f.detector.endScan(on);
+    f.detector.endScan(off);
+  });
+
+  it("🔑 a scope keeps the \"Sync plugins data.json\" it started with, both ways", async () => {
+    const file = ".obsidian/plugins/other/data.json";
+    settings.pushPluginsDataJson = false;
+    const off = await f.detector.beginScan();
+    settings.pushPluginsDataJson = true;
+    const on = await f.detector.beginScan();
+    expect(await f.detector.checkSyncable(file, off)).toBe(false);
+    settings.pushPluginsDataJson = false;
+    expect(await f.detector.checkSyncable(file, on)).toBe(true);
+    f.detector.endScan(off);
+    f.detector.endScan(on);
+  });
+
+  // The `.gitkeep` phase asks with no scope (ordinary folders only, which
+  // neither setting touches); without a scope nothing is kept, and the
+  // answer follows the setting of the moment.
+  it("no scope, or an ended one, reads the setting of the moment", async () => {
+    const file = ".obsidian/snippets/a.css";
+    settings.syncConfigDir = false;
+    const scope = await f.detector.beginScan();
+    f.detector.endScan(scope);
+    expect(await f.detector.checkSyncable(file, null)).toBe(false);
+    expect(await f.detector.checkSyncable(file, scope)).toBe(false);
+    settings.syncConfigDir = true; // past the setting: a dot-path with no set
+    await expect(f.detector.checkSyncable(file, null)).rejects.toThrow(/beginScan/);
+    await expect(f.detector.checkSyncable(file, scope)).rejects.toThrow(/beginScan/);
   });
 });
 
