@@ -502,19 +502,21 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       return queueDirs().filter((d) => fs.existsSync(path.join(q, d, ATTEMPTED_COMMIT_MARKER)));
     };
 
-    it("the hash of a NEW file refused mid-write (as the cancel signal does): no claim is left, and the next drain claims the healthy batch at once", async () => {
-      // A writer whose worker refuses the hash once, as a Cancel does.
-      let cancelOnce = true;
+    // The writer reads a change without a fingerprint twice: once to build
+    // the entry (before the batch folder exists) and once to store the
+    // bytes (the folder in the queue, its claim up). Refusing the SECOND
+    // hash is what leaves a claim behind; refusing the first leaves nothing
+    // to repair (it stopped pinning the repair when the entries moved ahead
+    // of the folder, 1280991 — caught by a review, 2026-11-30).
+    const refusingSecondHash = () => {
+      let calls = 0;
       const worker = new WorkerClient();
       const realHash = worker.hashGitBlob.bind(worker);
       worker.hashGitBlob = async (b: ArrayBuffer) => {
-        if (cancelOnce) {
-          cancelOnce = false;
-          throw new CancelledError();
-        }
+        if (++calls === 2) throw new CancelledError(); // as the cancel signal does
         return realHash(b);
       };
-      deps.batchWriter = new BatchWriter({
+      return new BatchWriter({
         workerClient: worker,
         vault: vault as never,
         selfPluginId: PLUGIN_ID,
@@ -522,6 +524,20 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
         autoCanonicalize: () => false,
         logger: { info: () => {}, warn: () => {} },
       });
+    };
+
+    it("without the repair, the stop below WOULD leave the claim up (the stop lands where the repair is needed)", async () => {
+      deps.batchWriter = refusingSecondHash();
+      deps.recoverStaleCommitClaims = undefined;
+      manager = new Sync2Manager(deps);
+      fs.writeFileSync(path.join(dir, "big.bin"), Buffer.alloc(120 * 1024, 7));
+      findChangesResult = [{ kind: "added", path: "big.bin", size: 120 * 1024, mtime: 1 }];
+      await manager.commitOnly().catch(() => {});
+      expect(markersLeft()).toHaveLength(1);
+    });
+
+    it("the hash of a NEW file refused mid-write (as the cancel signal does): no claim is left, and the next drain claims the healthy batch at once", async () => {
+      deps.batchWriter = refusingSecondHash();
       deps.recoverStaleCommitClaims = () =>
         new BatchClaimer({
           vault: vault as never,

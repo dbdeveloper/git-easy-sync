@@ -70,7 +70,12 @@ async function treeAt(
 
 // Plant every secret-bearing shape a real vault carries.
 async function plantSecrets(c: Sync2TestClient): Promise<void> {
-  const w = (p: string, content: string) => c.vault.adapter.write(p, content);
+  // Each file's folder first, as Obsidian (or the plugin that owns it) makes
+  // it; Obsidian makes no folder for a write (1.14.5 code).
+  const w = async (p: string, content: string) => {
+    if (p.includes("/")) await c.vault.adapter.mkdir(p.slice(0, p.lastIndexOf("/")));
+    await c.vault.adapter.write(p, content);
+  };
   // A real note, so the sync has legitimate work to do.
   await w("note.md", "hello from S1\n");
   // (1) our own settings file — the live GitHub token.
