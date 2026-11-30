@@ -121,10 +121,12 @@ describe.skipIf(!integrationEnabled())(
           "line one\nline two\nline three\n",
         );
         await client.vault.adapter.mkdir("Folder");
+        await client.vault.adapter.mkdir("Folder"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "Folder/with-bom.md",
           "unicode header\nbody\n",
         );
+        await client.vault.adapter.mkdir("Folder"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "Folder/plain.md",
           "already canonical\n",

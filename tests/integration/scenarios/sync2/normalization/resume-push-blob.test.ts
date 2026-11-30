@@ -124,6 +124,7 @@ describe.skipIf(!integrationEnabled())(
           "root.png",
         ];
         for (const p of paths) {
+          if (p.includes("/")) await client.vault.adapter.mkdir(p.slice(0, p.lastIndexOf("/"))); // as Obsidian does for a new file
           await client.vault.adapter.writeBinary(
             p,
             bytesFor(p).buffer.slice(

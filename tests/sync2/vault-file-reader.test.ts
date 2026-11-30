@@ -42,6 +42,14 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
         logger: { warn: (m) => warnings.push(m) },
       });
 
+    // Test files are put in place with their folders made first: Obsidian
+    // makes no folder for a write (1.14.5 code), and neither does the mock.
+    const put = async (p: string, data: string) => {
+      const slash = p.lastIndexOf("/");
+      if (slash > 0) await vault.adapter.mkdir(p.slice(0, slash));
+      await vault.adapter.write(p, data);
+    };
+
     beforeEach(() => {
       dir = mkdtempSync(path.join(tmpdir(), "vfr-test-"));
       vault = new Vault(dir);
@@ -152,14 +160,14 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     });
 
     it("GITKEEP: the pull lands the empty file OVER a non-empty local one (no gate refuses 0 bytes)", async () => {
-      await vault.adapter.write("notes/.gitkeep", "a user wrote here");
+      await put("notes/.gitkeep", "a user wrote here");
       await reader().write("notes/.gitkeep", enc("junk from GitHub"));
       expect((await vault.adapter.readBinary("notes/.gitkeep")).byteLength).toBe(0);
     });
 
     it("🔑 GITKEEP I38: a .gitkeep removed by the drain is NOT captured into the Deleted bin", async () => {
-      await vault.adapter.write("notes/.gitkeep", "");
-      await vault.adapter.write("notes/a.md", "a");
+      await put("notes/.gitkeep", "");
+      await put("notes/a.md", "a");
       const r = reader();
       await r.remove("notes/.gitkeep");
       await r.remove("notes/a.md");
@@ -183,7 +191,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     });
 
     it("🔑 GITKEEP I29: listFolder sees dot-files (a .DS_Store keeps its folder); removeFolderIfEmpty never empties one", async () => {
-      await vault.adapter.write("a/.DS_Store", "finder");
+      await put("a/.DS_Store", "finder");
       await vault.adapter.mkdir("a/sub");
       await vault.adapter.mkdir("empty");
       const r = reader();
@@ -196,7 +204,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     });
 
     it("🔑 GITKEEP I5a: a .gitkeep READS as empty, whatever is on disk", async () => {
-      await vault.adapter.write("notes/.gitkeep", "text a user put here");
+      await put("notes/.gitkeep", "text a user put here");
       const got = await reader().read("notes/.gitkeep");
       expect(got?.sha).toBe("e69de29bb2d1d6434b8b29ae775ad8c2e48c5391");
       expect(got?.blob.byteLength).toBe(0);
@@ -212,7 +220,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     it("🔑 remove: OUR plugin's files are kept — no removal, no trash capture, a warning", async () => {
       const dir = ".obsidian/plugins/git-easy-sync";
       for (const f of ["main.js", "manifest.json", "styles.css", ".gitignore"]) {
-        await vault.adapter.write(`${dir}/${f}`, "x");
+        await put(`${dir}/${f}`, "x");
       }
       const r = reader();
       for (const f of ["main.js", "manifest.json", "styles.css", ".gitignore"]) {
@@ -239,7 +247,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
         ".obsidian/plugins/.gitignore",
         ".obsidian/plugins/git-easy-sync/.gitignore",
       ];
-      for (const g of all) await vault.adapter.write(g, "*.log\n");
+      for (const g of all) await put(g, "*.log\n");
       const r = reader();
       for (const g of all) {
         expect(await r.remove(g), g).toBe(false);
@@ -253,7 +261,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       // Owner, 2026-10-05: the user may delete it on purpose; restoring
       // the old one on every device would undo that decision.
       const f = ".obsidian/plugins/templater/.gitignore";
-      await vault.adapter.write(f, "*.log\n");
+      await put(f, "*.log\n");
       expect(await reader().remove(f)).toBe(true); // and it says so
       expect(await vault.adapter.exists(f)).toBe(false);
       expect(await reader().remove(f)).toBe(false); // already gone: nothing removed
@@ -261,7 +269,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
 
     it("remove: a file merely NAMED like it (notes.gitignore.md, .gitignore.bak) is removed as before", async () => {
       for (const f of ["notes.gitignore.md", "Actual-projects/private/.gitignore.bak"]) {
-        await vault.adapter.write(f, "x");
+        await put(f, "x");
         await reader().remove(f);
         expect(await vault.adapter.exists(f), f).toBe(false);
       }
@@ -275,7 +283,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     // purpose — their deletions still propagate.
     it("🔑 remove: a file DIRECTLY in .obsidian/ is kept — no removal, a warning", async () => {
       const core = [".obsidian/app.json", ".obsidian/appearance.json", ".obsidian/hotkeys.json"];
-      for (const f of core) await vault.adapter.write(f, "{}");
+      for (const f of core) await put(f, "{}");
       const r = reader();
       for (const f of core) {
         expect(await r.remove(f), f).toBe(false);
@@ -291,20 +299,20 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
         ".obsidian/snippets/wide.css",
         ".obsidian/plugins/dataview/main.js",
       ]) {
-        await vault.adapter.write(f, "x");
+        await put(f, "x");
         await reader().remove(f);
         expect(await vault.adapter.exists(f), f).toBe(false);
       }
     });
 
     it("remove: ANOTHER plugin's files are removed as before (the guard is ours only)", async () => {
-      await vault.adapter.write(".obsidian/plugins/templater/main.js", "x");
+      await put(".obsidian/plugins/templater/main.js", "x");
       await reader().remove(".obsidian/plugins/templater/main.js");
       expect(await vault.adapter.exists(".obsidian/plugins/templater/main.js")).toBe(false);
     });
 
     it("remove: a sibling folder that merely STARTS with our id is not ours", async () => {
-      await vault.adapter.write(".obsidian/plugins/git-easy-sync-reload-probe/main.js", "x");
+      await put(".obsidian/plugins/git-easy-sync-reload-probe/main.js", "x");
       await reader().remove(".obsidian/plugins/git-easy-sync-reload-probe/main.js");
       expect(
         await vault.adapter.exists(".obsidian/plugins/git-easy-sync-reload-probe/main.js"),
@@ -312,7 +320,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     });
 
     it("remove: trash capture fires BEFORE removal; already-gone is success; a FAILING capture never blocks the removal", async () => {
-      await vault.adapter.write("del.md", "x");
+      await put("del.md", "x");
       const r = reader();
       await r.remove("del.md");
       expect(captured).toEqual(["del.md"]);
@@ -321,7 +329,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       await r.remove("del.md"); // already gone — no throw, no capture
       expect(captured).toEqual(["del.md"]);
 
-      await vault.adapter.write("del2.md", "y");
+      await put("del2.md", "y");
       await reader({ explodingCapture: true }).remove("del2.md");
       expect(await vault.adapter.exists("del2.md")).toBe(false); // still removed
       expect(warnings.length).toBeGreaterThan(0); // ...but loudly

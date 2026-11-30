@@ -508,6 +508,9 @@ describe("SiblingTx (§II.11 / §VIII C.14-22)", () => {
     expect(SIBLING_TX_MARKER).toBe(".sibling-tx-mark");
     const oldSib = await sibling("old\n", 1000);
     const newSib = await sibling("merged\n", 2000);
+    // A replacement runs only for a tracked conflict, so the ledger — and
+    // with it the .runtime folder — exists (Obsidian makes no folder for a write).
+    await vault.adapter.mkdir(path.dirname(path.relative(dir, markAbs())));
     await (tx as never as { writeMark: (m: unknown) => Promise<void> })[
       "writeMark"
     ]({ guid: "guid-test", path: BASE, oldSibling: oldSib, newSibling: newSib });

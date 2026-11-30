@@ -100,8 +100,11 @@ describe.skipIf(!integrationEnabled())(
           },
         };
         fs.mkdirSync(path.join(vaultPath, "lost"), { recursive: true });
+        if (p.includes("/")) await first.vault.adapter.mkdir(p.slice(0, p.lastIndexOf("/"))); // as Obsidian does for a new file
         await first.vault.adapter.write(p, "p local\n");
+        if (q.includes("/")) await first.vault.adapter.mkdir(q.slice(0, q.lastIndexOf("/"))); // as Obsidian does for a new file
         await first.vault.adapter.write(q, "q same\n");
+        if (r.includes("/")) await first.vault.adapter.mkdir(r.slice(0, r.lastIndexOf("/"))); // as Obsidian does for a new file
         await first.vault.adapter.write(r, "r base\n");
         await sync2AllAndAssertNoErrors(first);
         expect(await readRemoteFile(branch, p)).toBe("p local\n");

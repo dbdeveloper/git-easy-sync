@@ -1007,8 +1007,9 @@ more Reset.
   and on the mock's lenient one, and pins that a discarded batch leaves the queue by
   one rename, on both platforms. `batch-writer.test.ts` empties a new batch and a fold,
   with and without a staging folder, and pins that the marker is never taken down in
-  place; `sync2-manager.test.ts` pins that nothing then waits to be sent. Proven in
-  unit tests only: the integration fixture's write makes missing folders, as the mock does.
+  place; `sync2-manager.test.ts` pins that nothing then waits to be sent. The test
+  double refuses what Obsidian refuses since 2026-11-30, so the integration fixture runs
+  on the same rules.
 - **Real GitHub.** `tests/integration/scenarios/sync2/crash-safety/crash-safety.test.ts`
   runs seven cases on the desktop and the phone shape: a failed in-place write during
   a pull, a kill inside it, a torn staged copy, a kill inside the canonical rewrite,

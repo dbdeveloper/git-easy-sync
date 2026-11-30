@@ -59,6 +59,7 @@ describe.skipIf(!integrationEnabled())(
         client = await createSync2Client({ branch });
         const filePath = "Замітки/нотатка.md";
         const content = "Українська мова\nрядок два\n";
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -79,6 +80,7 @@ describe.skipIf(!integrationEnabled())(
         client = await createSync2Client({ branch });
         const filePath = "Notes/My Note (draft).md";
         const content = "title with spaces and punctuation\n";
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -102,6 +104,7 @@ describe.skipIf(!integrationEnabled())(
         const forbidden = `Notes/Штрихи до "святої" книги "Віра в Лад".md`;
         const canonical = `Notes/Штрихи до “святої“ книги “Віра в Лад“.md`;
         const content = `body with "quoted" word\n`;
+        if (forbidden.includes("/")) await client.vault.adapter.mkdir(forbidden.slice(0, forbidden.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(forbidden, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -133,6 +136,7 @@ describe.skipIf(!integrationEnabled())(
         const forbidden = ".obsidian/snippets/my#style.css";
         const canonical = ".obsidian/snippets/my＃style.css";
         const content = "body { color: red; }\n";
+        if (forbidden.includes("/")) await client.vault.adapter.mkdir(forbidden.slice(0, forbidden.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(forbidden, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -159,6 +163,7 @@ describe.skipIf(!integrationEnabled())(
         const forbidden = `Notes/all<>:|?*"#^[].md`;
         const canonical = `Notes/all＜＞꞉｜？＊“＃＾［］.md`;
         const content = "stress test\n";
+        if (forbidden.includes("/")) await client.vault.adapter.mkdir(forbidden.slice(0, forbidden.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(forbidden, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -221,6 +226,7 @@ describe.skipIf(!integrationEnabled())(
         // same sanitize logic.
         const seed = "Notes/seed.md";
         client = await createSync2Client({ branch });
+        if (seed.includes("/")) await client.vault.adapter.mkdir(seed.slice(0, seed.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(seed, "anchor\n");
         await sync2AllAndAssertNoErrors(client);
 
@@ -258,6 +264,7 @@ describe.skipIf(!integrationEnabled())(
         client = await createSync2Client({ branch });
         const filePath = `Notes/Don't worry it's fine.md`;
         const content = `body with 'apostrophes' inside\n`;
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -330,6 +337,7 @@ describe.skipIf(!integrationEnabled())(
         const longSegment = "a".repeat(150);
         const filePath = `Notes/${longSegment}.md`;
         client = await createSync2Client({ branch });
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, "long name body\n");
         await sync2AllAndAssertNoErrors(client);
 
@@ -365,6 +373,7 @@ describe.skipIf(!integrationEnabled())(
         //       snapshot row, push is skipped. No 422.
         client = await createSync2Client({ branch });
         const targetPath = "Notes/regular.md";
+        if (targetPath.includes("/")) await client.vault.adapter.mkdir(targetPath.slice(0, targetPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(targetPath, "v1\n");
         await sync2AllAndAssertNoErrors(client);
         expect(await readRemoteFile(branch, targetPath)).toBe("v1\n");

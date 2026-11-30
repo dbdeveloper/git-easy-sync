@@ -72,10 +72,12 @@ describe.skipIf(!integrationEnabled())(
       "both sides at 1.0.0, local mtime in the future → local main.js wins",
       async () => {
         client = await createSync2Client({ branch });
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           manifestPath,
           manifestWithVersion("1.0.0"),
         );
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs("prime"));
         await sync2AllAndAssertNoErrors(client);
 
@@ -89,6 +91,7 @@ describe.skipIf(!integrationEnabled())(
 
         // Local: also hand-tweak, force mtime into the future so
         // local wins the tie-break.
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           mainJsPath,
           minifiedJs("local-edit"),
@@ -114,10 +117,12 @@ describe.skipIf(!integrationEnabled())(
       "both sides at 1.0.0, local mtime in the past → remote main.js overwrites local",
       async () => {
         client = await createSync2Client({ branch });
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           manifestPath,
           manifestWithVersion("1.0.0"),
         );
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs("prime"));
         await sync2AllAndAssertNoErrors(client);
 
@@ -128,6 +133,7 @@ describe.skipIf(!integrationEnabled())(
           "[other] hand-tweak main.js without bumping version",
         );
 
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           mainJsPath,
           minifiedJs("local-edit"),
@@ -150,10 +156,12 @@ describe.skipIf(!integrationEnabled())(
       "remote manifest missing/malformed → falls back to mtime regardless of local version",
       async () => {
         client = await createSync2Client({ branch });
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           manifestPath,
           manifestWithVersion("5.0.0"),
         );
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs("prime"));
         await sync2AllAndAssertNoErrors(client);
 
@@ -167,6 +175,7 @@ describe.skipIf(!integrationEnabled())(
           "[other] change main.js, leave manifest stale at 5.0.0",
         );
 
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           mainJsPath,
           minifiedJs("local-newer"),

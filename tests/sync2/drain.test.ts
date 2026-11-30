@@ -178,6 +178,9 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       });
     }
     const id = `b${++batchSeq}`;
+    // The claimed batch's folder exists while the drain sends it (the
+    // upload records go into it); Obsidian makes no folder for a write.
+    await vault.adapter.mkdir(`queue/${id}`);
     batches.push({
       claimed: {
         id,

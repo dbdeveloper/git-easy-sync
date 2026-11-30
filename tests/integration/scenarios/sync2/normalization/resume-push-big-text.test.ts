@@ -93,6 +93,7 @@ describe.skipIf(!integrationEnabled())(
         };
         const localSha: Record<string, string> = {};
         for (const [p, text] of Object.entries(notes)) {
+          if (p.includes("/")) await client.vault.adapter.mkdir(p.slice(0, p.lastIndexOf("/"))); // as Obsidian does for a new file
           await client.vault.adapter.write(p, text);
           const pushed = canonicalize ? normalizeText(text).content : text;
           expect(Buffer.byteLength(pushed)).toBeGreaterThanOrEqual(MAX_INLINE_BYTES);

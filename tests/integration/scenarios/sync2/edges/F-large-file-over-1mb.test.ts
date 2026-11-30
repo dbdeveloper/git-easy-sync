@@ -92,6 +92,7 @@ describe.skipIf(!integrationEnabled())(
         const content = makeLargeMarkdown(1_500_000);
         expect(content.length).toBeGreaterThan(1_048_576); // > 1 MB
 
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, content);
         await sync2AllAndAssertNoErrors(client);
 
@@ -129,6 +130,7 @@ describe.skipIf(!integrationEnabled())(
         const original = makeLargeMarkdown(1_500_000);
 
         // Seed: push original 1.5 MB file.
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, original);
         await sync2AllAndAssertNoErrors(client);
 
@@ -139,6 +141,7 @@ describe.skipIf(!integrationEnabled())(
         // push. The reconcile pre-flight fetch (getContentsAtRef of
         // base) is the exact call path that was broken.
         const appended = original + "\nAppended after first sync\n";
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, appended);
         await sync2AllAndAssertNoErrors(client);
 

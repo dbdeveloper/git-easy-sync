@@ -131,8 +131,13 @@ describe("the recheck note", () => {
         },
       } as unknown as DataAdapter;
       await dropRecheckPath(adapter, PLUGIN_DIR, "a.md");
-      expect(renames).toHaveLength(1);
-      expect(renames[0][1]).toBe(recheckMarkerPath(PLUGIN_DIR));
+      // Obsidian's rename refuses an existing target on both platforms
+      // (1.14.5 code), so the first try is refused and the note is removed,
+      // then the rewrite renamed in — never written over in place. A stop
+      // between the two loses nothing: the reader reads the rewrite file too
+      // (the test below).
+      expect(renames.every(([from]) => from.endsWith(".rewriting"))).toBe(true);
+      expect(renames.at(-1)?.[1]).toBe(recheckMarkerPath(PLUGIN_DIR));
       expect(
         (await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths,
       ).toEqual(["b.md"]);
@@ -176,6 +181,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
         await addRecheckPaths(f.adapter, PLUGIN_DIR, ["a.md", "b.md", "c.md"]);
         // The state a stop between the two steps leaves: no note, the
         // rewrite file holding what was still owed.
+        await f.adapter.mkdir(REWRITE.slice(0, REWRITE.lastIndexOf("/")));
         await f.adapter.write(REWRITE, "b.md\nc.md\n");
         await f.adapter.remove(recheckMarkerPath(PLUGIN_DIR));
         expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths.sort()).toEqual(["b.md", "c.md"]);
@@ -189,6 +195,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       setMockPlatform(platform);
       const f = fixture();
       try {
+        await f.adapter.mkdir(REWRITE.slice(0, REWRITE.lastIndexOf("/")));
         await f.adapter.write(REWRITE, "b.md\nc.md\n");
         await addRecheckPaths(f.adapter, PLUGIN_DIR, ["d.md"]);
         expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths.sort()).toEqual(["b.md", "c.md", "d.md"]);
@@ -207,6 +214,7 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       const f = fixture();
       try {
         await addRecheckPaths(f.adapter, PLUGIN_DIR, ["a.md"]);
+        await f.adapter.mkdir(REWRITE.slice(0, REWRITE.lastIndexOf("/")));
         await f.adapter.write(REWRITE, "b.md\n");
         await clearRecheckPaths(f.adapter, PLUGIN_DIR);
         expect((await readRecheckPaths(f.adapter, PLUGIN_DIR, PLUGIN_DIR)).paths).toEqual([]);

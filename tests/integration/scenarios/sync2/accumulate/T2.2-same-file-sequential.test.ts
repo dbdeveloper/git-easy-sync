@@ -75,6 +75,7 @@ describe.skipIf(!integrationEnabled())(
         if (!headAfterPrime) throw new Error("branch head missing");
 
         for (let i = 1; i <= N; i++) {
+          if (FILE.includes("/")) await client.vault.adapter.mkdir(FILE.slice(0, FILE.lastIndexOf("/"))); // as Obsidian does for a new file
           await client.vault.adapter.write(FILE, version(i));
           await client.manager.commitOnly();
         }

@@ -91,6 +91,7 @@ describe("TokenExpiredFlag — in-memory authoritative + file mirror", () => {
 
   it("init seeds expired=true when the marker file is present", async () => {
     const vault = fixture();
+    await vault.adapter.mkdir(`${PLUGIN_DIR}/.runtime`);
     await vault.adapter.write(MARKER, "2026-01-01T00:00:00.000Z");
     const f = new TokenExpiredFlag(vault, PLUGIN_DIR);
     await f.init();
@@ -110,6 +111,7 @@ describe("TokenExpiredFlag — in-memory authoritative + file mirror", () => {
 
   it("clear() flips memory synchronously, then removes the marker", async () => {
     const vault = fixture();
+    await vault.adapter.mkdir(`${PLUGIN_DIR}/.runtime`);
     await vault.adapter.write(MARKER, "x");
     const f = new TokenExpiredFlag(vault, PLUGIN_DIR);
     await f.init();
@@ -186,6 +188,7 @@ describe("TokenExpiredFlag — in-memory authoritative + file mirror", () => {
 
   it("a legacy marker (ISO-timestamp content) restores as 'invalid'", async () => {
     const vault = fixture();
+    await vault.adapter.mkdir(`${PLUGIN_DIR}/.runtime`);
     await vault.adapter.write(MARKER, "2026-01-01T00:00:00.000Z");
     const f = new TokenExpiredFlag(vault, PLUGIN_DIR);
     await f.init();

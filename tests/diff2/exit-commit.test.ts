@@ -39,6 +39,8 @@ it("GIT_EMPTY_BLOB_SHA equals a live calculateGitBlobSHA of 0 bytes", async () =
 function fixture() {
   const root = path.join(os.tmpdir(), `exit-commit-${crypto.randomBytes(4).toString("hex")}`);
   fs.mkdirSync(root, { recursive: true });
+  // The notes' folder: Obsidian makes no folder for a write (1.14.5 code).
+  fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
   return { root, vault: new MockVault(root) as unknown as Vault };
 }
 
@@ -573,6 +575,7 @@ describe("commit7Step — config-dir (.obsidian/) conflict paths (dot-dir)", () 
   });
 
   async function seedCfg(base: string, sib: string) {
+    await fx.vault.adapter.mkdir(".obsidian/plugins/foo");
     await fx.vault.adapter.writeBinary(CBASE, enc(base));
     await fx.vault.adapter.writeBinary(CSIB, enc(sib));
     return startSession(fx.vault, ID, CBASE, CSIB, NOW);

@@ -80,6 +80,7 @@ describe.skipIf(!integrationEnabled())(
         client = await createSync2Client({ branch });
         await client.vault.adapter.write("shared.md", "shared content\n");
         await client.vault.adapter.mkdir("Notes");
+        await client.vault.adapter.mkdir("Notes"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "Notes/local-only.md",
           "private journal\n",

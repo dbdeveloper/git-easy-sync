@@ -89,7 +89,9 @@ describe(
       async () => {
         client = await createSync2Client({ branch });
         // Prime: local plugin at 1.0.0.
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(manifestPath, manifestWithVersion("1.0.0"));
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs(1));
         await sync2AllAndAssertNoErrors(client);
 
@@ -109,6 +111,7 @@ describe(
 
         // Local: user edits main.js too (broken hand-tweak). It
         // doesn't matter — remote semver is higher and wins.
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(
           mainJsPath,
           minifiedJs(9999), // local-edit marker
@@ -133,7 +136,9 @@ describe(
       async () => {
         client = await createSync2Client({ branch });
         // Prime: local + remote both at 1.0.0.
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(manifestPath, manifestWithVersion("1.0.0"));
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs(1));
         await sync2AllAndAssertNoErrors(client);
 
@@ -153,7 +158,9 @@ describe(
 
         // Local: user pulled a 3.0.0 manually (e.g. via Community
         // Plugins) — both manifest and main.js bumped.
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(manifestPath, manifestWithVersion("3.0.0"));
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs(3));
 
         await sync2AllAndAssertNoErrors(client);
@@ -182,6 +189,7 @@ describe(
         client = await createSync2Client({ branch });
         // Prime with a multi-line script — the merge needs distinct
         // anchor lines to cleanly resolve disjoint edits.
+        await client.vault.adapter.mkdir("scripts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "scripts/build.js",
           "const a = 1;\nconst b = 2;\nconst c = 3;\n",
@@ -197,6 +205,7 @@ describe(
         );
 
         // Local: edit the LAST line.
+        await client.vault.adapter.mkdir("scripts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "scripts/build.js",
           "const a = 1;\nconst b = 2;\nconst c = 777;\n",

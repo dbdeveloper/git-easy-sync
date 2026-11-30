@@ -98,6 +98,9 @@ describe("atomicWriteFile", () => {
   });
 
   it("brand-new file: writes bytes; .ges-tmp and .ges-bak are gone afterwards", async () => {
+    // atomicWriteFile makes no folder — Obsidian's write does not either
+    // (1.14.5 code); every caller makes it first (ensureParentDir).
+    fs.mkdirSync(path.join(f.root, "Notes"), { recursive: true });
     await atomicWriteFile(
       f.vault as unknown as import("obsidian").Vault,
       "Notes/note.md",

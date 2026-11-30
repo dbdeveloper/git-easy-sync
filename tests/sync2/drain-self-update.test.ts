@@ -14,7 +14,7 @@
 // complete". Nothing else.
 
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, rmSync, existsSync, readFileSync } from "fs";
+import { mkdtempSync, mkdirSync, rmSync, existsSync, readFileSync } from "fs";
 import * as os from "os";
 import * as path from "path";
 import { Vault as MockVault } from "../../mock-obsidian";
@@ -26,6 +26,9 @@ const DIR = `.obsidian/plugins/${PLUGIN_ID}`;
 
 function fixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), "self-update-"));
+  // The plugin's folder exists wherever the plugin runs; Obsidian makes no
+  // folder for a write (1.14.5 code).
+  mkdirSync(path.join(root, DIR), { recursive: true });
   const vault = new MockVault(root);
   const files = makeVaultFileReader({
     vault: vault as never,

@@ -64,6 +64,7 @@ describe.skipIf(!integrationEnabled())(
         client = await createSync2Client({ branch, syncConfigDir: false });
         await client.vault.adapter.write("note.md", "n1\n");
         await client.vault.adapter.mkdir(".obsidian/snippets");
+        await client.vault.adapter.mkdir(".obsidian/snippets"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/snippets/dark.css",
           ".dark { color: white; }\n",
@@ -84,6 +85,7 @@ describe.skipIf(!integrationEnabled())(
         expect(remoteSnippet).toBeNull();
 
         // Edit the snippet again while still OFF — still not pushed.
+        await client.vault.adapter.mkdir(".obsidian/snippets"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/snippets/dark.css",
           ".dark { color: black; }\n",

@@ -55,10 +55,13 @@ describe.skipIf(!integrationEnabled())(
         const PATH = "History/note.md";
 
         // Three commits that touch PATH (each syncAll = one commit).
+        if (PATH.includes("/")) await client.vault.adapter.mkdir(PATH.slice(0, PATH.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(PATH, "v1\n");
         await sync2AllAndAssertNoErrors(client);
+        if (PATH.includes("/")) await client.vault.adapter.mkdir(PATH.slice(0, PATH.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(PATH, "v1\nv2\n");
         await sync2AllAndAssertNoErrors(client);
+        if (PATH.includes("/")) await client.vault.adapter.mkdir(PATH.slice(0, PATH.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(PATH, "v1\nv2\nv3\n");
         await sync2AllAndAssertNoErrors(client);
 

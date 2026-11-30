@@ -10,6 +10,14 @@
 // MOCK_PLATFORM lets tests simulate Capacitor's stricter rename so
 // production code's mobile-safe pattern (explicit remove + rename) is
 // covered by unit tests.
+//
+// ⚠️ 2026-11-30 (owner: "make the mock strict"): Obsidian's DESKTOP rename
+// refuses an existing destination too — its FileSystemAdapter checks the
+// target before calling fs.rename (read from its 1.14.5 code). The mock
+// used to overwrite there, and the self-update swap and the recheck note
+// went untested on the path every computer takes. Since then the mock's
+// adapter refuses what Obsidian refuses, on both platforms; each rule is
+// pinned below ("Obsidian-shaped adapter").
 
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as fs from "fs";
@@ -38,16 +46,15 @@ describe("MOCK_PLATFORM", () => {
     expect(getMockPlatform()).toBe("desktop");
   });
 
-  it("desktop: rename overwrites existing destination (POSIX semantics)", async () => {
+  it("desktop: rename REFUSES an existing destination too — Obsidian's adapter checks first (1.14.5 code)", async () => {
     await vault.adapter.write("a.txt", "from-a");
     await vault.adapter.write("b.txt", "from-b");
 
-    // Should NOT throw — POSIX rename overwrites
-    await vault.adapter.rename("a.txt", "b.txt");
-
-    expect(await vault.adapter.exists("a.txt")).toBe(false);
-    expect(await vault.adapter.exists("b.txt")).toBe(true);
-    expect(await vault.adapter.read("b.txt")).toBe("from-a");
+    await expect(vault.adapter.rename("a.txt", "b.txt")).rejects.toThrow(
+      "Destination file already exists",
+    );
+    expect(await vault.adapter.read("a.txt")).toBe("from-a");
+    expect(await vault.adapter.read("b.txt")).toBe("from-b");
   });
 
   it("mobile: rename throws when destination exists (Capacitor semantics)", async () => {
@@ -123,7 +130,12 @@ describe("MOCK_PLATFORM", () => {
   describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
     "ASCII quote/apostrophe in filename (under $platform)",
     ({ platform }) => {
-      beforeEach(() => setMockPlatform(platform));
+      beforeEach(async () => {
+        setMockPlatform(platform);
+        // Obsidian makes no folder for a write (1.14.5 code).
+        await vault.adapter.mkdir("Notes");
+        await vault.adapter.mkdir("assets");
+      });
 
       it("write + read + exists round-trip for path with double quotes", async () => {
         const filePath = `Notes/Штрихи до "святої" книги "Віра в Лад".md`;
@@ -178,6 +190,68 @@ describe("MOCK_PLATFORM", () => {
       });
     },
   );
+  // ── Obsidian-shaped adapter (owner, 2026-11-30) ─────────────────────
+  // Each rule is what Obsidian 1.14.5's own adapter does, read from its
+  // code: the desktop FileSystemAdapter on Node fs; the phone's
+  // CapacitorAdapter makes the same calls without `recursive` (inferred —
+  // not tried on a device). Production code must not lean on anything
+  // more lenient; these pins keep the mock from drifting back.
+  describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }])(
+    "Obsidian-shaped adapter ($platform)",
+    ({ platform }) => {
+      beforeEach(() => setMockPlatform(platform));
+
+      it("write / writeBinary / append into a folder that does not exist → ENOENT, nothing made", async () => {
+        await expect(vault.adapter.write("no/such/a.md", "x")).rejects.toThrow("ENOENT");
+        await expect(vault.adapter.writeBinary("no/b.bin", new ArrayBuffer(1))).rejects.toThrow("ENOENT");
+        await expect(vault.adapter.append("no/c.log", "x")).rejects.toThrow("ENOENT");
+        expect(fs.existsSync(path.join(tmp, "no"))).toBe(false);
+      });
+
+      it("mkdir makes the whole chain and accepts a folder that exists", async () => {
+        await vault.adapter.mkdir("x/y/z");
+        await vault.adapter.mkdir("x/y/z");
+        await vault.adapter.write("x/y/z/a.md", "a");
+        expect(await vault.adapter.read("x/y/z/a.md")).toBe("a");
+      });
+
+      it("remove / rmdir / list of what is not there → ENOENT", async () => {
+        await expect(vault.adapter.remove("gone.md")).rejects.toThrow("ENOENT");
+        await expect(vault.adapter.rmdir("gone", true)).rejects.toThrow("ENOENT");
+        await expect(vault.adapter.list("gone")).rejects.toThrow("ENOENT");
+      });
+
+      it("rename: a missing source or a missing target folder → ENOENT", async () => {
+        await vault.adapter.write("a.md", "a");
+        await expect(vault.adapter.rename("gone.md", "b.md")).rejects.toThrow("ENOENT");
+        await expect(vault.adapter.rename("a.md", "no/b.md")).rejects.toThrow("ENOENT");
+        expect(await vault.adapter.read("a.md")).toBe("a");
+      });
+
+      it("copy: an existing target is refused, a missing target folder is not made", async () => {
+        await vault.adapter.write("a.md", "a");
+        await vault.adapter.write("b.md", "b");
+        await expect(vault.adapter.copy("a.md", "b.md")).rejects.toThrow();
+        await expect(vault.adapter.copy("a.md", "no/b.md")).rejects.toThrow("ENOENT");
+        expect(await vault.adapter.read("b.md")).toBe("b");
+      });
+    },
+  );
+
+  it("desktop: a non-recursive rmdir of a folder is refused even when empty (fs.rm without recursive)", async () => {
+    await vault.adapter.mkdir("empty");
+    await expect(vault.adapter.rmdir("empty", false)).rejects.toThrow();
+    expect(fs.existsSync(path.join(tmp, "empty"))).toBe(true);
+  });
+
+  it("mobile: rmdir is always recursive (Capacitor's rmdir is called with recursive: true)", async () => {
+    await vault.adapter.mkdir("full");
+    await vault.adapter.write("full/a.md", "a");
+    setMockPlatform("mobile");
+    await vault.adapter.rmdir("full", false);
+    expect(fs.existsSync(path.join(tmp, "full"))).toBe(false);
+  });
+
 });
 
 // (The v1 ConflictStore.create staging-flow describe died at THE

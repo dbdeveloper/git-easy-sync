@@ -61,10 +61,12 @@ import {
         // unaffected by the toggle.
         await client.vault.adapter.write("Welcome.md", "welcome\n");
         await client.vault.adapter.mkdir(".obsidian/snippets");
+        await client.vault.adapter.mkdir(".obsidian/snippets"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/snippets/dark.css",
           ".dark { color: white; }\n",
         );
+        await client.vault.adapter.mkdir(".obsidian"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/app.json",
           JSON.stringify({ promptDelete: false }) + "\n",

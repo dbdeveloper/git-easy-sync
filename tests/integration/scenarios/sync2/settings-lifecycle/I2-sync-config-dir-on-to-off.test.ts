@@ -61,11 +61,13 @@ describe.skipIf(!integrationEnabled())(
         // user note. All three land on remote.
         client = await createSync2Client({ branch, syncConfigDir: true });
         await client.vault.adapter.mkdir(".obsidian/snippets");
+        await client.vault.adapter.mkdir(".obsidian/snippets"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/snippets/dark.css",
           ".dark { color: white; }\n",
         );
         await client.vault.adapter.mkdir(".obsidian/plugins/example");
+        await client.vault.adapter.mkdir(".obsidian/plugins/example"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/plugins/example/main.js",
           "console.log('example')\n",
@@ -82,6 +84,7 @@ describe.skipIf(!integrationEnabled())(
         client.settings.syncConfigDir = false;
 
         // Edit BOTH a configDir file and a user note.
+        await client.vault.adapter.mkdir(".obsidian/snippets"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           ".obsidian/snippets/dark.css",
           ".dark { color: black; }\n", // changed
@@ -132,6 +135,7 @@ describe.skipIf(!integrationEnabled())(
         const cdGitignore = ".obsidian/.gitignore";
         const before = await client.vault.adapter.read(cdGitignore);
         const tampered = before + "\n# user tail\n*.tmp\n";
+        if (cdGitignore.includes("/")) await client.vault.adapter.mkdir(cdGitignore.slice(0, cdGitignore.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(cdGitignore, tampered);
 
         await sync2AllAndAssertNoErrors(client);

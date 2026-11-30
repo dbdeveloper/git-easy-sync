@@ -404,9 +404,10 @@ describe("BatchClaimer (§VIII H)", () => {
   // the computer a write into a folder that is gone throws (fs writeFile),
   // and so does removing a folder that is gone (fs rm, no force); on the
   // phone the write is Capacitor's writeFile without `recursive`.
-  // mock-obsidian's write makes the missing folders instead and its rmdir
-  // of a missing folder returns quietly — that hid the defect. The lenient
-  // shape is run as well, in case a phone behaves like it.
+  // mock-obsidian used to make the missing folders and to ignore an rmdir of
+  // a missing folder — that hid the defect; it refuses both since
+  // 2026-11-30. The lenient shape (it makes the folder, ignores the
+  // missing one) is run as well, in case a phone behaves like that.
   describe.each([
     ["strict, as Obsidian", true],
     ["lenient, as the mock", false],
@@ -420,11 +421,18 @@ describe("BatchClaimer (§VIII H)", () => {
         ...real,
         write: async (p: string, data: string) => {
           if (p.endsWith(`/${ATTEMPTED_MARKER}`)) hooks.beforeClaim?.();
-          if (strict && !fs.existsSync(path.dirname(path.join(dir, p)))) throw enoent(p);
+          const parent = path.dirname(path.join(dir, p));
+          if (!fs.existsSync(parent)) {
+            if (strict) throw enoent(p);
+            fs.mkdirSync(parent, { recursive: true });
+          }
           return real.write(p, data);
         },
         rmdir: async (p: string, recursive?: boolean) => {
-          if (strict && !fs.existsSync(path.join(dir, p))) throw enoent(p);
+          if (!fs.existsSync(path.join(dir, p))) {
+            if (strict) throw enoent(p);
+            return;
+          }
           return real.rmdir(p, recursive);
         },
       };

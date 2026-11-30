@@ -86,6 +86,7 @@ describe.skipIf(!integrationEnabled())(
           "alpha line one\nalpha line two\n",
         );
         await client.vault.adapter.mkdir("Folder");
+        await client.vault.adapter.mkdir("Folder"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "Folder/beta.md",
           "beta line one\nbeta line two\n",

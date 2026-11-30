@@ -62,11 +62,13 @@ describe.skipIf(!integrationEnabled())(
 
         const beforeCommit = await client.client.getBranchHeadSha({});
         // Add a file under the ignored prefix and edit it.
+        await client.vault.adapter.mkdir("secret"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "secret/diary.md",
           "personal stuff",
         );
         await sync2AllAndAssertNoErrors(client);
+        await client.vault.adapter.mkdir("secret"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "secret/diary.md",
           "more personal",
@@ -92,6 +94,7 @@ describe.skipIf(!integrationEnabled())(
 
         await client.vault.adapter.write(".gitignore", "secret/\n");
         await client.vault.adapter.mkdir("secret");
+        await client.vault.adapter.mkdir("secret"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("secret/diary.md", "private");
         await sync2AllAndAssertNoErrors(client);
 
@@ -122,6 +125,7 @@ describe.skipIf(!integrationEnabled())(
           "[web] add",
         );
         await client.vault.adapter.mkdir("shared");
+        await client.vault.adapter.mkdir("shared"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "shared/note.md",
           "shared content\n",
@@ -161,6 +165,7 @@ describe.skipIf(!integrationEnabled())(
           "[web] add",
         );
         await client.vault.adapter.mkdir("shared");
+        await client.vault.adapter.mkdir("shared"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("shared/note.md", "v1");
         await client.vault.adapter.write(".gitignore", "shared/\n");
         await sync2AllAndAssertNoErrors(client);
@@ -219,6 +224,7 @@ describe.skipIf(!integrationEnabled())(
         await sync2AllAndAssertNoErrors(client);
 
         // Track a file normally.
+        await client.vault.adapter.mkdir("notes"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("notes/draft.md", "draft");
         await sync2AllAndAssertNoErrors(client);
         expect(await listRemoteFiles(branch)).toContain("notes/draft.md");
@@ -246,6 +252,7 @@ describe.skipIf(!integrationEnabled())(
         // sync2 nor remote.
         await client.vault.adapter.write(".gitignore", "drafts/\n");
         await client.vault.adapter.mkdir("drafts");
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "drafts/idea.md",
           "private idea\n",
@@ -301,6 +308,7 @@ describe.skipIf(!integrationEnabled())(
 
         await client.vault.adapter.write(".gitignore", "archive/\n");
         await client.vault.adapter.mkdir("drafts");
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("drafts/note.md", "content\n");
         await sync2AllAndAssertNoErrors(client);
         expect(await listRemoteFiles(branch)).toContain("drafts/note.md");
@@ -308,6 +316,7 @@ describe.skipIf(!integrationEnabled())(
         // Move into ignored zone.
         await client.vault.adapter.mkdir("archive");
         const content = await client.vault.adapter.read("drafts/note.md");
+        await client.vault.adapter.mkdir("archive"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("archive/note.md", content);
         await client.vault.adapter.remove("drafts/note.md");
         await sync2AllAndAssertNoErrors(client);
@@ -336,6 +345,7 @@ describe.skipIf(!integrationEnabled())(
 
         await client.vault.adapter.write(".gitignore", "archive/\n");
         await client.vault.adapter.mkdir("archive");
+        await client.vault.adapter.mkdir("archive"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "archive/note.md",
           "from-archive\n",
@@ -347,6 +357,7 @@ describe.skipIf(!integrationEnabled())(
 
         // Move into syncable zone.
         await client.vault.adapter.mkdir("drafts");
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write(
           "drafts/note.md",
           "from-archive\n",
@@ -371,11 +382,13 @@ describe.skipIf(!integrationEnabled())(
         await sync2AllAndAssertNoErrors(client);
 
         await client.vault.adapter.mkdir("drafts");
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("drafts/a.md", "content\n");
         await sync2AllAndAssertNoErrors(client);
         expect(await listRemoteFiles(branch)).toContain("drafts/a.md");
 
         // Rename a.md → b.md within the syncable zone.
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("drafts/b.md", "content\n");
         await client.vault.adapter.remove("drafts/a.md");
         await sync2AllAndAssertNoErrors(client);
@@ -397,11 +410,13 @@ describe.skipIf(!integrationEnabled())(
 
         await client.vault.adapter.write(".gitignore", "archive/\n");
         await client.vault.adapter.mkdir("drafts");
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("drafts/note.md", "content\n");
         await sync2AllAndAssertNoErrors(client);
 
         // Rename into ignored zone.
         await client.vault.adapter.mkdir("archive");
+        await client.vault.adapter.mkdir("archive"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("archive/note.md", "content\n");
         await client.vault.adapter.remove("drafts/note.md");
         await sync2AllAndAssertNoErrors(client);
@@ -413,6 +428,7 @@ describe.skipIf(!integrationEnabled())(
         );
 
         // Rename back into syncable zone.
+        await client.vault.adapter.mkdir("drafts"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("drafts/note.md", "content\n");
         await client.vault.adapter.remove("archive/note.md");
         await sync2AllAndAssertNoErrors(client);

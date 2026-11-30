@@ -117,7 +117,9 @@ import {
 
         await client.vault.adapter.write("a.md", "first");
         await client.vault.adapter.mkdir("Folder");
+        await client.vault.adapter.mkdir("Folder"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("Folder/b.md", "second");
+        await client.vault.adapter.mkdir("Folder"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("Folder/c.md", "third");
 
         await sync2AllAndAssertNoErrors(client);

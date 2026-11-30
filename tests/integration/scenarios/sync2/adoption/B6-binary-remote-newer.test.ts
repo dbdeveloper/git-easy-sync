@@ -75,6 +75,7 @@ describe.skipIf(!integrationEnabled())(
           0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
           0xaa, 0xbb, 0xcc, 0xdd,
         ]);
+        await client.vault.adapter.mkdir("attachments"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.writeBinary(
           "attachments/img.png",
           localBytes.buffer.slice(

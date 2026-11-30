@@ -52,6 +52,10 @@ const enc = (s: string) => new TextEncoder().encode(s).buffer as ArrayBuffer;
 function fixture() {
   const root = path.join(os.tmpdir(), `recover-${crypto.randomBytes(4).toString("hex")}`);
   fs.mkdirSync(root, { recursive: true });
+  // The folders of both path pairs below: Obsidian makes no folder for a
+  // write (1.14.5 code).
+  fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".obsidian/plugins/p"), { recursive: true });
   return { root, vault: new MockVault(root) as unknown as Vault };
 }
 

@@ -61,6 +61,7 @@ describe.skipIf(!integrationEnabled())(
 
         // Edit alpha, add beta.
         await client.vault.adapter.write("alpha.md", "alpha v2\n");
+        await client.vault.adapter.mkdir("Notes"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.write("Notes/beta.md", "beta v1\n");
 
         await sync2AllAndAssertNoErrors(client);

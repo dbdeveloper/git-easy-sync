@@ -64,6 +64,7 @@ describe.skipIf(!integrationEnabled())(
       async () => {
         client = await createSync2Client({ branch });
         const filePath = "Notes/idea.md";
+        if (filePath.includes("/")) await client.vault.adapter.mkdir(filePath.slice(0, filePath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(filePath, "content\n");
         await sync2AllAndAssertNoErrors(client);
         expect(await listRemoteFiles(branch)).toContain(filePath);

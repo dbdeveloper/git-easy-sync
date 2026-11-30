@@ -184,9 +184,10 @@ export async function dropRecheckPath(
     }
     const tmp = `${file}${REWRITE_SUFFIX}`;
     await adapter.write(tmp, left.map((p) => `${p}\n`).join(""));
-    // Capacitor refuses an existing destination; POSIX overwrites
-    // atomically. The refusal — not a platform check — selects the
-    // fallback, exactly as the self-update swap does.
+    // Obsidian's rename refuses an existing destination on the computer as
+    // on the phone (read from its 1.14.5 code), so this is remove, then
+    // rename. A stop between the two loses nothing: the reader reads the
+    // rewrite file too.
     try {
       await adapter.rename(tmp, file);
     } catch {

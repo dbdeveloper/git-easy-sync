@@ -6,6 +6,7 @@ import {
   statSync,
   appendFileSync,
   promises as fs,
+  constants as fsConstants,
 } from "fs";
 import * as path from "path";
 
@@ -13,18 +14,32 @@ import * as path from "path";
 // Tests can set the simulated platform to expose Capacitor-vs-POSIX
 // divergences that would otherwise be invisible under Node fs.
 //
-// Real Obsidian on iOS / Android wraps Capacitor's Filesystem plugin,
-// whose `rename(from, to)` THROWS `"Destination file already exists!"`
-// when `to` already exists. POSIX `fs.rename` (Node, desktop Obsidian)
-// silently overwrites.
+// ⚠️ THE ADAPTER IS OBSIDIAN-SHAPED ON BOTH PLATFORMS (owner, 2026-11-30).
+// Read from Obsidian 1.14.5's own adapters — the desktop FileSystemAdapter
+// on Node fs, the phone's CapacitorAdapter (the phone is inferred from the
+// calls it makes, not tried on a device):
+//   - write / writeBinary / append make no folder: a missing parent → ENOENT;
+//   - remove, rmdir, list of what is not there → ENOENT;
+//   - rename refuses an existing target — "Destination file already
+//     exists!" — on the computer too (its adapter checks first), unless only
+//     the letter case differs; a missing source or target folder → ENOENT;
+//   - copy refuses an existing target (COPYFILE_EXCL) and makes no folder;
+//   - mkdir makes the whole chain and accepts an existing folder;
+//   - rmdir on the computer is fs.rm: non-recursive on a folder is refused
+//     even when it is empty; on the phone it is always recursive.
+// The mock used to be lenient on every one of these (it made folders,
+// ignored what was missing, overwrote on rename), and production code that
+// leaned on that passed every test and failed on a device. Pinned in
+// tests/mock-obsidian-platform.test.ts.
 //
-// 2026-05-21 mobile incident: production code that worked on desktop
-// crashed on mobile because of this exact assumption. Pairing tests
-// under both platforms catches that class of bug at unit-test time.
+// What MOCK_PLATFORM still switches is what differs between the two:
+// the phone's rmdir is always recursive. (2026-05-21 mobile incident: code
+// that assumed the computer's rename overwrites crashed on the phone — and,
+// it turned out on 2026-11-30, would have on the computer as well.)
 //
 // Usage:
-//   setMockPlatform("mobile")   // adapter.rename throws if to exists
-//   setMockPlatform("desktop")  // POSIX behavior (default)
+//   setMockPlatform("mobile")
+//   setMockPlatform("desktop")  // default
 //
 // Tests should reset to "desktop" in afterEach to avoid cross-test
 // leak. A test that exercises both should use describe.each with the
@@ -260,6 +275,7 @@ export class Vault {
   }
 
   get adapter() {
+    const enoent = (op: string, p: string) => Object.assign(new Error(`ENOENT: no such file or directory, ${op} '${p}'`), { code: "ENOENT" });
     return {
       read: async (filePath: string) => {
         const fullPath = path.join(this.rootPath, filePath);
@@ -268,10 +284,7 @@ export class Vault {
 
       write: async (filePath: string, data: string) => {
         const fullPath = path.join(this.rootPath, filePath);
-        const dir = path.dirname(fullPath);
-        if (!existsSync(dir)) {
-          mkdirSync(dir, { recursive: true });
-        }
+        if (!existsSync(path.dirname(fullPath))) throw enoent("open", filePath);
         writeFileSync(fullPath, data);
       },
 
@@ -291,19 +304,13 @@ export class Vault {
 
       writeBinary: async (filePath: string, data: ArrayBuffer) => {
         const fullPath = path.join(this.rootPath, filePath);
-        const dir = path.dirname(fullPath);
-        if (!existsSync(dir)) {
-          mkdirSync(dir, { recursive: true });
-        }
+        if (!existsSync(path.dirname(fullPath))) throw enoent("open", filePath);
         writeFileSync(fullPath, Buffer.from(data));
       },
 
       append: async (filePath: string, data: string) => {
         const fullPath = path.join(this.rootPath, filePath);
-        const dir = path.dirname(fullPath);
-        if (!existsSync(dir)) {
-          mkdirSync(dir, { recursive: true });
-        }
+        if (!existsSync(path.dirname(fullPath))) throw enoent("open", filePath);
         appendFileSync(fullPath, data);
       },
 
@@ -321,28 +328,20 @@ export class Vault {
 
       remove: async (filePath: string) => {
         const fullPath = path.join(this.rootPath, filePath);
-        if (existsSync(fullPath)) {
-          await fs.unlink(fullPath);
-        }
+        if (!existsSync(fullPath)) throw enoent("unlink", filePath);
+        await fs.unlink(fullPath);
       },
 
-      // Mirrors Obsidian's adapter.rename(oldPath, newPath). On
-      // POSIX (desktop), fs.rename is atomic when both paths live
-      // on the same filesystem — which they do here (both under
-      // rootPath) — so the 3-step ConflictStore protocol gets a
-      // real OS-level atomic transition between `meta.json.tmp`
-      // and `meta.json`.
-      //
-      // Under MOCK_PLATFORM="mobile" we simulate Capacitor's
-      // Filesystem.rename: throws "Destination file already exists!"
-      // if `newPath` already exists. Mobile code must explicitly
-      // remove(newPath) before rename() when overwriting. Without
-      // this divergence, mock tests pass on CI but production breaks
-      // on user phones (2026-05-21 incident).
+      // Mirrors Obsidian's adapter.rename(oldPath, newPath) on BOTH
+      // platforms: an existing `newPath` is refused with "Destination
+      // file already exists!" (Obsidian's desktop adapter checks before
+      // fs.rename; Capacitor refuses too). Code that replaces a file must
+      // remove(newPath) first — or, for our own main.js on the computer,
+      // use the system rename (plugin-update-bootloader.ts).
       rename: async (oldPath: string, newPath: string) => {
         const fromAbs = path.join(this.rootPath, oldPath);
         const toAbs = path.join(this.rootPath, newPath);
-        if (currentPlatform === "mobile" && existsSync(toAbs)) {
+        if (existsSync(toAbs) && fromAbs.toLowerCase() !== toAbs.toLowerCase()) {
           throw new Error("Destination file already exists!");
         }
         await fs.rename(fromAbs, toAbs);
@@ -358,17 +357,17 @@ export class Vault {
       copy: async (src: string, dst: string) => {
         const fromAbs = path.join(this.rootPath, src);
         const toAbs = path.join(this.rootPath, dst);
-        mkdirSync(path.dirname(toAbs), { recursive: true });
-        await fs.copyFile(fromAbs, toAbs);
+        await fs.copyFile(fromAbs, toAbs, fsConstants.COPYFILE_EXCL);
       },
 
-      // Mirrors Obsidian's adapter.rmdir(path, recursive). Recursive
-      // mode (the only mode sync2 uses) removes the directory and
-      // everything beneath it.
+      // Mirrors Obsidian's adapter.rmdir(path, recursive): a missing
+      // folder → ENOENT; on the computer fs.rm, which refuses a
+      // non-recursive removal of a folder even when it is empty; on the
+      // phone always recursive.
       rmdir: async (dirPath: string, recursive?: boolean) => {
         const fullPath = path.join(this.rootPath, dirPath);
-        if (!existsSync(fullPath)) return;
-        await fs.rm(fullPath, { recursive: !!recursive, force: true });
+        if (!existsSync(fullPath)) throw enoent("rm", dirPath);
+        await fs.rm(fullPath, { recursive: currentPlatform === "mobile" ? true : !!recursive });
       },
 
       // Returns an object shaped like Obsidian's Stat. We populate the
@@ -390,9 +389,7 @@ export class Vault {
 
       list: async (dirPath: string) => {
         const fullPath = path.join(this.rootPath, dirPath);
-        if (!existsSync(fullPath)) {
-          return { files: [], folders: [] };
-        }
+        if (!existsSync(fullPath)) throw enoent("scandir", dirPath);
 
         const entries = await fs.readdir(fullPath, { withFileTypes: true });
         // Match Obsidian's behaviour: paths returned are relative to

@@ -42,6 +42,9 @@ async function setup(
   pluginDir: string,
   files: Record<string, string>,
 ): Promise<void> {
+  // The plugin's folder exists, as it does wherever the plugin runs;
+  // Obsidian makes no folder for a write (1.14.5 code).
+  await adapter.mkdir(pluginDir);
   for (const [name, content] of Object.entries(files)) {
     await adapter.write(`${pluginDir}/${name}`, content);
   }

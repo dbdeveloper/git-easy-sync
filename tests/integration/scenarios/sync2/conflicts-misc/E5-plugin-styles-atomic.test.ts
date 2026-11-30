@@ -105,8 +105,11 @@ describe(
       async () => {
         client = await createSync2Client({ branch });
         // Prime the plugin at 1.0.0 and push it.
+        if (manifestPath.includes("/")) await client.vault.adapter.mkdir(manifestPath.slice(0, manifestPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(manifestPath, manifestWithVersion("1.0.0"));
+        if (mainJsPath.includes("/")) await client.vault.adapter.mkdir(mainJsPath.slice(0, mainJsPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(mainJsPath, minifiedJs("prime"));
+        if (stylesPath.includes("/")) await client.vault.adapter.mkdir(stylesPath.slice(0, stylesPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(stylesPath, ".prime{color:black}");
         await sync2AllAndAssertNoErrors(client);
 
@@ -116,6 +119,7 @@ describe(
         await writeRemoteFile(branch, stylesPath, ".v2{color:red}", "[other] new styles.css");
 
         // This device: an unrelated local styles.css edit (no version bump).
+        if (stylesPath.includes("/")) await client.vault.adapter.mkdir(stylesPath.slice(0, stylesPath.lastIndexOf("/"))); // as Obsidian does for a new file
         await client.vault.adapter.write(stylesPath, ".local{color:green}");
 
         await sync2AllAndAssertNoErrors(client);

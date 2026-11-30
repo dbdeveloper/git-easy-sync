@@ -76,6 +76,8 @@ if (!proto.createEl) {
 function fixture() {
   const root = path.join(os.tmpdir(), `ctrl-${crypto.randomBytes(4).toString("hex")}`);
   fs.mkdirSync(root, { recursive: true });
+  // The notes' folder: Obsidian makes no folder for a write (1.14.5 code).
+  fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
   return { root, vault: new MockVault(root) as unknown as Vault };
 }
 

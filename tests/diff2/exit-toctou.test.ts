@@ -33,6 +33,8 @@ function fixture(): Vault {
     `exit-toctou-${crypto.randomBytes(4).toString("hex")}`,
   );
   fs.mkdirSync(root, { recursive: true });
+  // The notes' folder: Obsidian makes no folder for a write (1.14.5 code).
+  fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
   tmpdirs.push(root);
   return new MockVault(root) as unknown as Vault;
 }

@@ -83,6 +83,8 @@ describe("🔑 a Reset kills a diff editor's [←]", () => {
   beforeEach(async () => {
     root = path.join(os.tmpdir(), `reset-kill-${crypto.randomBytes(4).toString("hex")}`);
     fs.mkdirSync(root, { recursive: true });
+    // The notes' folder: Obsidian makes no folder for a write (1.14.5 code).
+    fs.mkdirSync(path.join(root, "Notes"), { recursive: true });
     vault = new MockVault(root) as unknown as Vault;
     await vault.adapter.writeBinary(BASE, enc("a\nMINE\nc\n"));
     await vault.adapter.writeBinary(COPY, enc("a\nTHEIRS\nc\n"));

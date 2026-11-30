@@ -94,6 +94,9 @@ describe("tree accumulator (§VIII Q)", () => {
     dir = mkdtempSync(path.join(tmpdir(), "tree-acc-test-"));
     vault = new Vault(dir);
     batchDir = ".obsidian/plugins/git-easy-sync/.runtime/push-queue/1234";
+    // The claimed batch's folder exists while the drain sends it; Obsidian
+    // makes no folder for a write (1.14.5 code).
+    await vault.adapter.mkdir(batchDir);
     treeCalls = [];
     blobCalls = [];
     blobEncodings = [];

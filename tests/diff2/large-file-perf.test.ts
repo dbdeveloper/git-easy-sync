@@ -24,6 +24,7 @@ const CONFIG = { localLabel: "Local", remoteLabel: "Phone", date: "", isMarkdown
 function fixture() {
   const root = path.join(os.tmpdir(), `lfp-${crypto.randomBytes(4).toString("hex")}`);
   fs.mkdirSync(path.join(root, ".obsidian"), { recursive: true });
+  fs.mkdirSync(path.join(root, "Notes"), { recursive: true }); // Obsidian makes no folder for a write
   return { root, vault: new MockVault(root) as unknown as Vault };
 }
 

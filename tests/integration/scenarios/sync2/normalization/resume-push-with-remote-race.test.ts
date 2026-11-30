@@ -100,16 +100,19 @@ describe.skipIf(!integrationEnabled())(
           "notes.md",
           "line one\nlocal middle\nline two\nline three\n",
         );
+        await client.vault.adapter.mkdir("attachments"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.writeBinary(
           "attachments/a.png",
           Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x11, 0x22, 0x33, 0x44])
             .buffer as ArrayBuffer,
         );
+        await client.vault.adapter.mkdir("attachments"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.writeBinary(
           "attachments/b.png",
           Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x55, 0x66, 0x77, 0x88])
             .buffer as ArrayBuffer,
         );
+        await client.vault.adapter.mkdir("attachments"); // Obsidian makes the folder a person creates a file in
         await client.vault.adapter.writeBinary(
           "attachments/c.png",
           Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xaa, 0xbb, 0xcc, 0xdd])
