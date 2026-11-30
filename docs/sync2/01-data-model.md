@@ -51,11 +51,16 @@ A few smaller files exist as well; they are listed in §1.5.7.
 A file under synchronization exists in up to three places:
 
 - **The Vault** — Obsidian's folder on this device. It is the only place the
-  person edits. The engine treats it as the person's property. It writes there only
-  what a decision produced — a version received from GitHub, a merge result, a
-  conflict copy — and deletes there only for a reason it can name: another device
-  deleted a file this device had not changed, or a conflict copy has become
-  identical to its note.
+  person edits. The engine treats it as the person's property. The drain writes
+  there only what a decision produced — a version received from GitHub, a merge
+  result, a conflict copy — and deletes there only for a reason it can name: another
+  device deleted a file this device had not changed, or a conflict copy has become
+  identical to its note. The Commit writes there too, but only to keep the vault
+  fit to sync, each case named in chapter 3: it renames a file whose name some
+  platform cannot hold (making its new folder, and removing the old folder once it
+  is empty), rewrites a note in canonical form when that setting is on, puts back a
+  note that suddenly became empty, writes `.gitkeep` files into empty folders, and
+  restores the plugin's managed `.gitignore` files.
 - **The Repo** — one branch of one GitHub repository, identified by the triple
   *(owner, repository, branch)*. It is the shared truth all devices converge on,
   and the engine reaches it only through GitHub's web API. Each device may also own
@@ -88,10 +93,13 @@ Four conventions follow:
   so a deletion can travel through the same fields as a SHA. The one exception is
   the batch, where a deletion is written as an empty SHA (`null`), because that is
   what GitHub's own API uses for deletions.
-- **Size first, fingerprint second.** When two versions are compared and both sizes
-  are known, the sizes are compared first. Different sizes prove a change without
-  reading the file; equal sizes alone prove nothing and only lead to the
-  fingerprint.
+- **Size proves a difference, never sameness.** Different sizes prove that two
+  versions differ; equal sizes prove nothing and only lead to the fingerprint. The
+  size is compared first only where it can save the whole read: when a batch is
+  repaired from the vault (chapter 6), a vault file whose size differs from the
+  entry is not read at all. The Commit does not take this shortcut. A file whose
+  size or time moved is read and fingerprinted anyway, because its bytes are what
+  the batch records (chapter 3).
 - **One shortcut is trusted.** A vault file whose size *and* modification time are
   exactly those recorded when this device last agreed on it is taken as unchanged,
   without reading it — unless a newer version of it, or its deletion, already waits

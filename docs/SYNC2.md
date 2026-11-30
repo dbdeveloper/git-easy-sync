@@ -172,7 +172,7 @@ never blocks the others.
 
 Synchronization is split into two separate steps with a queue between them.
 
-**Commit** looks at the vault, finds what changed since the last sync, and records
+**Commit** looks at the vault, finds what changed since the last Commit, and records
 those changes as **batches** — up to 100 files each, one future GitHub commit per
 batch — in a queue on the device. It reads only local files and makes no network
 calls, so it is fast. (Two exceptions: on a device's first sync, and after the person
@@ -202,8 +202,9 @@ The split is what makes the rest possible:
   editing; it works from what the Commit recorded.
 - **Offline work is kept.** A Commit made without a network stays in the queue and
   is sent by a later drain.
-- **One button or two.** **Sync** runs a Commit and then a drain. **Commit** alone
-  only records the changes; a later Sync sends them.
+- **One button or two.** **Sync** runs a Commit and then a drain (unless *Sync starts
+  with commit* is turned off — then it only drains). **Commit** alone only records the
+  changes; a later Sync sends them.
 
 To decide what to do with a file, the drain compares three versions of it:
 
@@ -330,7 +331,7 @@ two terms in the table above that this overview does not use — *blob SHA* and
 |---|---|---|---|
 | 1 | [Data Model](./sync2/01-data-model.md) | What the engine stores on the device and why | written, owner review |
 | 2 | [Scope: What Is Synchronized](./sync2/02-scope.md) | Which files sync, `.gitignore`, Obsidian's settings folder | not yet written |
-| 3 | [The Commit Pass](./sync2/03-commit-pass.md) | How changes are found and recorded quickly | not yet written |
+| 3 | [The Commit Pass](./sync2/03-commit-pass.md) | How changes are found and recorded quickly | written, owner review |
 | 4 | [The Drain](./sync2/04-drain.md) | Receiving, merging and sending | written, owner review |
 | 5 | [Conflicts](./sync2/05-conflicts.md) | Conflict copies, the conflict branch, resolution | written, owner review |
 | 6 | [Crash Safety and Recovery](./sync2/06-crash-safety.md) | Why an interruption at any point is harmless | written, owner review |

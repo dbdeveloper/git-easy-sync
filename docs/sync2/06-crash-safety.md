@@ -486,11 +486,14 @@ almost every stop inside it harmless:
   Commit finds it again.
 
 The Commit does write files the person can see in five places: managed `.gitignore`
-files, files whose names are not allowed on GitHub (renamed through Obsidian, which
-also rewrites the links to them), `.gitkeep` files in empty folders, a note restored
-because it suddenly became empty, and the canonical rewrite of a text file when that
-setting is on. Each goes through the crash-safe write, except the renames, which are
-Obsidian's own, and `.gitkeep`, which is empty.
+files, files whose names some platform cannot hold (renamed through Obsidian, which
+also rewrites the links to them — a file in a folder whose name starts with a dot is
+renamed plainly, since Obsidian does not index it; when a folder's name is the unsafe
+part, the safe folder is made first and the old one removed once it is empty, chapter
+3), `.gitkeep` files in empty folders, a note restored because it suddenly became
+empty, and the canonical rewrite of a text file when that setting is on. Each goes
+through the crash-safe write, except the renames, which are one rename each, and
+`.gitkeep`, which is empty.
 
 | Stop | Left on disk | Who notices, and how | Lost or repeated | Test |
 |---|---|---|---|---|
@@ -508,7 +511,7 @@ Obsidian's own, and `.gitkeep`, which is empty.
 | Batch complete, marker still up | marker | start: the marker is removed | nothing | `get-batch.test.ts` |
 | Inside a fold into the last batch | the metafile's staged copy or backup, marker up | the start (or the same Commit after an error) puts a whole metafile back — `meta.json` itself if it reads, else the new staged copy, else the old backup | at worst the fold is lost, and its changes are found again | `batch-writer.test.ts` |
 | Inside the rewrite of a metafile after an entry was dropped (a file changed between the Commit's hashing and its storing of contents) | the metafile's staged copy or backup, marker up | the same as for a fold: a whole metafile is put back (the owner's 2026-11-22 decision, applied here 2026-11-27 — until then a plain write, a site the decision missed) | nothing; the dropped file is recorded by the next Commit. With the plain write, a torn metafile lost the batch, and with it the copies the Deleted bin had already handed to it | `batch-writer.test.ts` (both platforms, a new batch and a fold, killed at every write) |
-| An error inside a batch write while the plugin runs (a full disk, an I/O error) | marker up | the same Commit repairs the batch at once, with the start-up repair (owner, 2026-11-20); before that, every drain waited 30 seconds on the batch and took nothing from it or behind it until a restart | as the three rows above | `batch-writer.test.ts` (every write point), `sync2-manager.test.ts` |
+| An error inside a batch write while the plugin runs (an I/O error; a full disk) | marker up | the same Commit repairs the batch at once, with the start-up repair (owner, 2026-11-20); before that, every drain waited 30 seconds on the batch and took nothing from it or behind it until a restart. On a full disk the repair may fail too — putting a missing content back writes to the sync store again — and then the marker stays up until the next start, with the 30-second waits back (inferred from the code; there is no design for a full disk, chapter 3) | as the three rows above | `batch-writer.test.ts` (every write point), `sync2-manager.test.ts` |
 
 Only one Commit runs at a time; a request that arrives meanwhile makes it run once
 more, an error never restarts it, and none of this outlives the process, so a restart
