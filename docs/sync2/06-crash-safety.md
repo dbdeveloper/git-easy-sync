@@ -880,15 +880,27 @@ every read and costs a download each time. Removing it on detection was rejected
 a write would remove a good content that exists only on this device (owner,
 2026-11-24).
 
-**The plugin's own update on a phone.** A phone cannot move a file over an existing
-one, so installing the new `main.js` removes the old one first (a copy of it is made
-beforehand, `main.ges-bak.js`). A kill between the two steps, or a failure of the move
-that repeats at every attempt, leaves no `main.js`: Obsidian cannot load the plugin,
-so nothing of it runs to repair this, and the plugin has to be installed again —
-after a kill, renaming the copy back by hand also works. A single failed install is finished by the same
-start's sweep, which checks the fingerprints; only the record of the update is
-missing then, so the own files look changed once and the drain settles them.
-Accepted (owner, 2026-11-24; chapter 7).
+**The plugin's own update on a phone.** Obsidian never moves a file over an existing
+one — not on the phone, and not on the computer either: its rename checks the target
+first and refuses (read from its 1.14.5 code). Through Obsidian, then, installing the
+new `main.js` removes the old one first (a copy of it is made beforehand,
+`main.ges-bak.js`). A kill between the two steps, or a failure of the move that
+repeats at every attempt, leaves no `main.js`: Obsidian cannot load the plugin, so
+nothing of it runs to repair this, and the plugin has to be installed again — after a
+kill, renaming the copy back by hand also works. A single failed install is finished
+by the same start's sweep, which checks the fingerprints; only the record of the
+update is missing then, so the own files look changed once and the drain settles
+them. Accepted for the phone (owner, 2026-11-24; chapter 7).
+
+On the computer the window is closed (owner, 2026-11-30). The plugin moves the new
+`main.js` over the old one with the system's own rename, which replaces a file in one
+step, so `main.js` is never missing. Only the desktop app has that rename next to
+Obsidian; the phone has none. Until then the code assumed the computer's rename
+overwrites. The test double did, and Obsidian does not, so on a computer every
+update had gone the phone's way. If the system's rename fails (on Windows, a file
+another program holds open is refused), the update goes the phone's way as before.
+Obsidian reads `main.js` from disk each time it loads the plugin, so a file replaced
+this way is what it loads.
 
 **Restoring a deleted branch whose answer was lost.** When the drain puts a branch
 deleted on GitHub back at the anchor and the answer is lost, the retry hears "already

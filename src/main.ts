@@ -198,6 +198,7 @@ import { CreateBranchModal } from "./ui/create-branch-modal";
 import { TokenExpiredFlag } from "./token-expired-flag";
 import {
   runSelfUpdateBootloader,
+  systemReplaceFile,
   extractAffectedPluginId,
   discardStagedSelfUpdate,
   hasStagedSelfUpdate,
@@ -706,6 +707,9 @@ export default class GitHubSyncPlugin extends Plugin {
           computeSha: calculateGitBlobSHA,
           reloadPlugin: () => this.reloadAfterBootloaderApplied(),
           notice: (msg, durationMs) => new Notice(msg, durationMs),
+          // The computer's own rename: main.js replaced in one step, never
+          // removed first (owner, 2026-11-30). Undefined on the phone.
+          replaceFile: systemReplaceFile(this.app.vault.adapter),
         });
         if (bootloaderResult.action === "applied") {
           // Reload is scheduled. Don't continue onload — old code

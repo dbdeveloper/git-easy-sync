@@ -96,6 +96,10 @@ export interface BootloaderDeps {
   // Defaults to setTimeout. Tests pass a synchronous shim that
   // captures the scheduled callback.
   scheduleReload?: (cb: () => void, delayMs: number) => void;
+  // Replaces `to` with `from` in ONE step (owner, 2026-11-30): the
+  // computer's own rename (systemReplaceFile, below). Absent on the phone,
+  // which has no such call — the swap then goes the adapter's way.
+  replaceFile?: (from: string, to: string) => Promise<void>;
 }
 
 // Per-file recovery outcome. Aggregated into BootloaderResult below.
@@ -212,19 +216,35 @@ async function recoverOneFile(
         }
         await copyOrRename(adapter, finalPath, bakPath);
       }
-      // ONE call on desktop: POSIX rename overwrites atomically, so
-      // there is no instant in which the path is empty. Capacitor
-      // REFUSES an existing destination (iOS/Android), and that
-      // refusal — not a platform check — is what selects the fallback:
-      // one code path, the platform decides which branch it takes.
-      // The mobile window is one syscall wide and cannot be removed
-      // through the adapter; `.ges-bak` beside the file is what a
-      // human can act on if it ever fires.
-      try {
-        await adapter.rename(tmpPath, finalPath);
-      } catch {
-        await adapter.remove(finalPath);
-        await adapter.rename(tmpPath, finalPath);
+      // ONE step where the platform has one (owner, 2026-11-30). Obsidian's
+      // own rename refuses an existing target on the computer as on the
+      // phone (read from its 1.14.5 code: it checks first), so through the
+      // adapter the swap is "remove main.js, then rename" — a stop between
+      // the two leaves no main.js, and nothing of ours runs to put it back.
+      // On the computer `replaceFile` is the system's rename, which replaces
+      // the file in one step. The phone has none: there the window is one
+      // call wide and accepted (chapter 6), and `.ges-bak` beside the file
+      // is what a human can act on if it ever fires. A system rename that
+      // fails (on Windows a file another program holds open is refused)
+      // falls back to the adapter's way, as before.
+      let replaced = false;
+      if (deps.replaceFile) {
+        try {
+          await deps.replaceFile(tmpPath, finalPath);
+          replaced = true;
+        } catch (err) {
+          log?.(`Self-update bootloader: ${fileName} system rename failed, using the adapter`, {
+            err: `${err}`,
+          });
+        }
+      }
+      if (!replaced) {
+        try {
+          await adapter.rename(tmpPath, finalPath);
+        } catch {
+          await adapter.remove(finalPath);
+          await adapter.rename(tmpPath, finalPath);
+        }
       }
       try {
         await adapter.remove(markerPath);
@@ -450,6 +470,26 @@ async function shaOfFile(
   } catch {
     return null;
   }
+}
+
+// The computer's own rename, for the one swap that must not leave a moment
+// without the file (owner, 2026-11-30): Node's fs.rename replaces the target
+// in one step, where Obsidian's adapter refuses an existing one. Only the
+// desktop app has Node beside it (`window.require`), so the phone gets
+// undefined and keeps the adapter's way. `require` stays inside the function:
+// a top-level one would stop the plugin from loading on the phone.
+export function systemReplaceFile(
+  adapter: DataAdapter,
+): ((from: string, to: string) => Promise<void>) | undefined {
+  const fullPath = (adapter as { getFullPath?: (p: string) => string }).getFullPath;
+  const req =
+    typeof window === "undefined" ? undefined : (window as { require?: (m: string) => unknown }).require;
+  if (typeof fullPath !== "function" || typeof req !== "function") return undefined;
+  const fs = req("fs") as { promises: { rename(a: string, b: string): Promise<void> } };
+  return async (from: string, to: string) => {
+    refuseIfRetired();
+    await fs.promises.rename(fullPath.call(adapter, from), fullPath.call(adapter, to));
+  };
 }
 
 // `copy` is the Obsidian DataAdapter API we want; a runtime that does

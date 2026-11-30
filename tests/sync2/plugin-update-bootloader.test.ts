@@ -7,8 +7,11 @@ import { mkdtempSync, rmSync } from "fs";
 import * as os from "os";
 import * as path from "path";
 import { Vault as MockVault } from "../../mock-obsidian";
+import * as fs from "fs";
+import { strictVault } from "../helpers/strict-adapter";
 import {
   runSelfUpdateBootloader,
+  systemReplaceFile,
   extractAffectedPluginId,
   isOwnPluginRecoverableFile,
 } from "../../src/sync2/plugin-update-bootloader";
@@ -644,15 +647,15 @@ describe("isOwnPluginRecoverableFile — write-side bootloader routing", () => {
 //
 // The apply used to be `rename(main.js → bak)` then
 // `rename(tmp → main.js)`. Between those two calls the plugin does not
-// exist on disk. On DESKTOP that window is removable outright: POSIX
-// `rename` OVERWRITES, so the backup can be taken with a COPY — which
-// leaves the live file in place — and the swap becomes ONE atomic call.
-//
-// On mobile it is not removable: Capacitor's rename refuses an
-// existing destination, so the live file must be removed first. The
-// fallback below is that path, entered by catching the refusal rather
-// than by asking the platform — one code path, and the platform
-// decides which branch it takes.
+// exist on disk. The backup is now a COPY, which leaves the live file in
+// place. The swap itself was believed to be ONE call on desktop because
+// POSIX `rename` overwrites — but Obsidian's adapter rename does not: it
+// checks the target and refuses, on the computer as on the phone (read
+// from its 1.14.5 code; the mock overwrote, which hid it). So the swap
+// through the adapter is "remove main.js, then rename", and on the
+// computer the system's own rename (`replaceFile`) now does it in one step
+// (owner, 2026-11-30). The phone has no such call; there the remove-then-
+// rename window is the accepted limit (chapter 6).
 describe("the apply never takes the live file away first (owner, 2026-10-01)", () => {
   it("🔑 desktop: main.js is NEVER absent — the backup is a copy, the swap one rename", async () => {
     const f = makeFixture();
@@ -692,6 +695,108 @@ describe("the apply never takes the live file away first (owner, 2026-10-01)", (
         renames.filter(([from]) => from.endsWith(`/${FILES.main.final}`)),
       ).toEqual([]);
     } finally {
+      f.cleanup();
+    }
+  });
+
+  // Owner, 2026-11-30 (option б). The test above relied on the mock's desktop
+  // rename overwriting. Obsidian's own does not (read from its 1.14.5 code: it
+  // checks the target first and refuses, on the computer as on the phone), so
+  // through the adapter the swap was always "remove main.js, then rename" —
+  // the window this block exists to close. On the computer the system's own
+  // rename replaces the file in one step: `replaceFile`.
+  const asObsidianIs = async (root: string) => {
+    const adapter = strictVault(new MockVault(root), root).adapter as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>;
+    const live = path.join(root, ".obsidian/plugins/git-easy-sync", FILES.main.final);
+    const absentAfter: string[] = [];
+    const watched: Record<string, (...a: unknown[]) => Promise<unknown>> = { ...adapter };
+    for (const m of ["write", "writeBinary", "remove", "rename", "copy", "rmdir"]) {
+      watched[m] = async (...a: unknown[]) => {
+        const out = await adapter[m](...a);
+        if (!fs.existsSync(live)) absentAfter.push(`${m} ${String(a[0])}`);
+        return out;
+      };
+    }
+    return { adapter: watched as unknown as DataAdapter, absentAfter };
+  };
+
+  it("🔑 desktop as Obsidian is: main.js is never absent — the system's rename replaces it in one step", async () => {
+    const f = makeFixture();
+    try {
+      await setup(f.adapter, f.pluginDir, {
+        [FILES.main.final]: "OLD",
+        [FILES.main.tmp]: "NEW",
+        [FILES.main.marker]: await shaOf("NEW"),
+      });
+      const { adapter, absentAfter } = await asObsidianIs(f.root);
+      const r = captureReload();
+      const out = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
+        adapter,
+        pluginDir: f.pluginDir,
+        reloadPlugin: r.reloadPlugin,
+        scheduleReload: r.scheduleReload,
+        replaceFile: (from: string, to: string) => fs.promises.rename(path.join(f.root, from), path.join(f.root, to)),
+      });
+      expect(out.action).toBe("applied");
+      expect(fs.readFileSync(path.join(f.root, f.pluginDir, FILES.main.final), "utf8")).toBe("NEW");
+      expect(absentAfter).toEqual([]);
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  it("desktop: a system rename that fails (Windows: the file held open elsewhere) → the adapter's way still lands it", async () => {
+    const f = makeFixture();
+    try {
+      await setup(f.adapter, f.pluginDir, {
+        [FILES.main.final]: "OLD",
+        [FILES.main.tmp]: "NEW",
+        [FILES.main.marker]: await shaOf("NEW"),
+      });
+      const { adapter } = await asObsidianIs(f.root);
+      const r = captureReload();
+      const out = await runSelfUpdateBootloader({
+        computeSha: calculateGitBlobSHA,
+        adapter,
+        pluginDir: f.pluginDir,
+        reloadPlugin: r.reloadPlugin,
+        scheduleReload: r.scheduleReload,
+        replaceFile: async () => {
+          throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+        },
+      });
+      expect(out.action).toBe("applied");
+      expect(fs.readFileSync(path.join(f.root, f.pluginDir, FILES.main.final), "utf8")).toBe("NEW");
+    } finally {
+      f.cleanup();
+    }
+  });
+
+  // Which platform gets the one-step rename: only where Node sits beside the
+  // adapter — the desktop app's `window.require`. The phone's adapter has a
+  // full path too, but no Node.
+  it("systemReplaceFile: the desktop app (window.require + a full path) replaces an existing file in one step; elsewhere none", async () => {
+    const f = makeFixture();
+    const g = globalThis as { window?: unknown };
+    const hadWindow = "window" in g;
+    const before = g.window;
+    try {
+      await setup(f.adapter, f.pluginDir, { [FILES.main.final]: "OLD", [FILES.main.tmp]: "NEW" });
+      const withPath = Object.assign(Object.create(f.adapter as object), {
+        getFullPath: (p: string) => path.join(f.root, p),
+      }) as DataAdapter;
+      g.window = {};
+      expect(systemReplaceFile(withPath), "no Node (the phone)").toBeUndefined();
+      g.window = { require: (m: string) => (m === "fs" ? fs : undefined) };
+      expect(systemReplaceFile(f.adapter), "no full path").toBeUndefined();
+      const replace = systemReplaceFile(withPath)!;
+      await replace(`${f.pluginDir}/${FILES.main.tmp}`, `${f.pluginDir}/${FILES.main.final}`);
+      expect(fs.readFileSync(path.join(f.root, f.pluginDir, FILES.main.final), "utf8")).toBe("NEW");
+      expect(fs.existsSync(path.join(f.root, f.pluginDir, FILES.main.tmp))).toBe(false);
+    } finally {
+      if (hadWindow) g.window = before;
+      else delete g.window;
       f.cleanup();
     }
   });
