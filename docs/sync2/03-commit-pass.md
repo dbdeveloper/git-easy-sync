@@ -348,16 +348,18 @@ own folder.
 The set of opted-in dot-paths and the two settings are read when the scan starts and
 kept to its end (Commit active file reads them once for its first check and again for
 the file). Each Commit and each drain has its own, so one starting meanwhile, or a
-setting changed meanwhile, does not change its answers: a changed setting counts from
-the next Commit or drain. Otherwise *Sync configs* turned back on during a scan would
+setting changed meanwhile, does not change its answers: a changed setting itself
+counts from the next Commit or drain. Otherwise *Sync configs* turned back on during a scan would
 make the files of Obsidian's settings folder look deleted: the listing skipped that
 folder, and the check of the baselines would judge its files synchronized. A Commit
 whose set is narrower than that of a drain that ran meanwhile still forgets what the
 drain recorded for the newly covered files — listed in §3.12. The `.gitignore` rules
 are read at each question, so a change made during the scan counts for the files
-judged after it — the settings tab rewriting the managed rules when a setting changes
-included. That is harmless: what the rules cover is listed anyway, and a file they
-take out is forgotten, not recorded as deleted.
+judged after it. That includes the managed rules the settings tab rewrites when a
+setting changes: turning *Sync configs* off during a scan takes the settings folder's
+files judged after it out at once (read from the code). That is harmless: what the
+rules cover is listed anyway, and a file they take out is forgotten, not recorded as
+deleted.
 
 When the walk of an opted-in dot-folder fails half-way, nothing is concluded about the
 files it did not reach — none taken for deleted, none forgotten — and the next Commit
@@ -395,7 +397,8 @@ Every baseline whose path was not seen as synchronized is looked at, except a
 `.gitkeep` in an ordinary folder:
 
 - **the file is on disk but now excluded** → its baseline is forgotten, silently: a
-  file that leaves the synchronized set is not deleted on GitHub (chapter 2);
+  file that leaves the synchronized set is not deleted on GitHub (chapter 2); when it
+  comes back, the next Commit records it as new (§3.12);
 - **under an opted-in dot-folder whose walk did not finish** → nothing is concluded;
 - **the file is gone, and its path is now excluded** → forgotten, silently;
 - **the file is gone** → its **deletion is recorded**, unless its last recorded state
@@ -1000,6 +1003,12 @@ Limits and accepted risks:
   changed one before that, the drain finds two versions and no common base — a
   conflict, never a loss (chapter 4, §4.3, row 5; inferred from the code — the test on
   real GitHub covers only the unchanged case).
+- **A file that leaves the synchronized set and comes back has no baseline** (§3.4)
+  — *Sync configs* turned off and on again, say. The next Commit records it as new and
+  sends its unchanged content once more; if another device changed it in between, the
+  drain finds two versions and no common base — a conflict, never a loss (chapter 4,
+  §4.3, row 5; inferred from the code — the test on real GitHub, I10, covers only the
+  unchanged case).
 - **A stopped scan leaves small traces** (§3.4), which the next scan and sweep clear.
 - **The counter has three cosmetic gaps.** A fold does not advance it by the
   deletions it records. The extra run after a bell does not repeat the opening line.
