@@ -67,7 +67,13 @@ export interface VaultFileReaderDeps {
   gitkeepsBeingRemoved?: Set<string>;
 }
 
-async function ensureParentDir(vault: Vault, filePath: string): Promise<void> {
+// Makes the folders a file's path needs. Obsidian's write makes none (read
+// from its 1.14.5 code: desktop fs.writeFile, the phone's Capacitor writeFile
+// without `recursive`), so every write into a folder that may be gone calls
+// this first: a pulled file, a conflict copy (conflict-siblings.ts), a
+// resolution saved under another name (diff2 exit-commit.ts).
+export async function ensureParentDir(vault: Vault, filePath: string): Promise<void> {
+  refuseIfRetired();
   const slash = filePath.lastIndexOf("/");
   if (slash <= 0) return;
   const parent = filePath.substring(0, slash);

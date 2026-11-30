@@ -4,6 +4,7 @@ import * as path from "path";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
+import { strictVault } from "../helpers/strict-adapter";
 import {
   buildSiblingFilePath,
   saveConflictSiblingFile,
@@ -114,6 +115,18 @@ describe("sibling IO helpers", () => {
 
     const bytes = await readSiblingFileFromVault(vault as never, info);
     expect(dec(bytes!)).toBe("theirs content\n");
+  });
+
+  // Owner, 2026-11-30: the note's folder was deleted or renamed here while
+  // another device edited the note — the drain writes the server's version
+  // as a copy where the note was. Obsidian makes no folder for a write (read
+  // from its 1.14.5 code), so the copy's folder is made first.
+  it("🔑 the note's folder is gone → it is made again and the copy written into it", async () => {
+    const info = { path: "Gone/idea.md", timeLabel: TS, deviceLabel: "Phone", blob: enc("theirs content\n") };
+    await saveConflictSiblingFile(strictVault(vault, dir) as never, info, NO_LEDGER);
+    expect(
+      fs.readFileSync(path.join(dir, "Gone", "idea.conflict-from-Phone-2026-05-08T15-30-00Z.md"), "utf8"),
+    ).toBe("theirs content\n");
   });
 
   it("read of a missing sibling → null (caller decides, STEP3-style)", async () => {

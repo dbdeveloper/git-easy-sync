@@ -28,6 +28,7 @@ import { sanitizeFilename } from "./cross-platform";
 import { calculateGitBlobSHA } from "../utils";
 import { highestVersionIn, restampVersionLines } from "./gitignore-markers";
 import { utf8RoundTrip } from "./text-normalize";
+import { ensureParentDir } from "./vault-file-reader";
 
 // Deep-defense fallback only: every conflict birth site (§III STEP1 /
 // pull-folding-refresh / Vault-step-born) lazily fetches the device
@@ -252,6 +253,10 @@ export async function saveConflictSiblingFile(
       return sameBytes(existing, fileInfo.blob) ? "kept-same" : "kept-different";
     }
   }
+  // The base's folder may be gone (owner, 2026-11-30): deleted or renamed
+  // here while another device edited the note. The copy goes where the note
+  // was, so its folder is made again (and with it its .gitkeep goes back).
+  await ensureParentDir(vault, normalizePath(siblingPath));
   // AtomicWrite — the same crash protocol as every vault write
   // (§II.11 relies on it for the STEP3 replace transaction).
   await atomicWriteFile(vault, normalizePath(siblingPath), fileInfo.blob);

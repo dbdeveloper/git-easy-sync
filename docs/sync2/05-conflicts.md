@@ -228,6 +228,16 @@ accepted limits). Only the replacement of a copy (§5.5) writes over a file unde
 new name — normally there is none, and when the new name equals the old one the new
 file is the old copy merged with the new version.
 
+A copy goes next to the person's file, in the same folder, and that folder may be
+gone (owner, 2026-11-30). This happens when the person deleted or renamed it on this
+device while another device changed a note inside. Obsidian makes no folder for a
+write, so the drain makes the folder again first. Before this the copy's write
+failed, and so did every Sync after it, since each one tried the same write again.
+The folder that comes back holds only the copy. Its `.gitkeep` goes back to GitHub
+with the next Commit, so the folder is there on the other devices too. The other
+device's version of the note keeps it there anyway, until the person resolves the
+conflict and removes the folder.
+
 **A newer version from GitHub.** While a conflict is open, every version the other
 side sends replaces what the drain knows of the remote side of the file (the
 *remote half* of its tracked record, §4.2); its content is downloaded only in the
