@@ -58,6 +58,7 @@ import SiblingTx from "./sibling-tx";
 import HotMetadataStore from "./hot-metadata";
 import FileBaselinesStore from "./file-baselines";
 import { freeNameFor, needsSanitization, sanitizeFilename } from "./cross-platform";
+import { ensureParentDir } from "./vault-file-reader";
 import { GITKEEP_TRUNCATED, isGitkeep } from "./text-normalize";
 import FolderJournal from "./folder-journal";
 import { scanFolders } from "./folder-scan";
@@ -1800,6 +1801,13 @@ export class Sync2Manager {
     } else {
       this.deps.logger.warn("Sync2 sanitize-filename: renaming", { from: path, to });
     }
+    // A forbidden char in a FOLDER's name (owner, 2026-11-30, option б):
+    // the safe path lies in a folder that does not exist yet, and Obsidian's
+    // rename makes none (read from its 1.14.5 code). Only this file moves —
+    // a file .gitignore keeps out of sync stays where it is, under the rule
+    // that names it — so the safe folder is made here, and the old one goes
+    // once nothing is left in it (below).
+    await ensureParentDir(this.deps.vault, to);
     // Obsidian indexes no path with a segment starting with "." — its
     // link-aware rename cannot reach a synced dot-path (owner, 2026-11-29,
     // chapter 3), and nothing links to one. Renamed plainly; `to` is free
@@ -1809,7 +1817,26 @@ export class Sync2Manager {
     } else {
       await this.deps.renameFile(path, to);
     }
+    await this.removeEmptiedFolders(path);
     return to;
+  }
+
+  // The folders a forbidden-name move left empty (owner, 2026-11-30): only
+  // a folder whose own path is unsafe — one the safe folder replaces — and
+  // only when nothing at all is left in it, hidden files included; bottom-up.
+  // Obsidian has no "remove only if empty" on either platform, so it is a
+  // look, then a removal, as in the drain's folder sweep.
+  private async removeEmptiedFolders(oldPath: string): Promise<void> {
+    refuseIfRetired();
+    const adapter = this.deps.vault.adapter;
+    let folder = oldPath.slice(0, Math.max(0, oldPath.lastIndexOf("/")));
+    while (folder !== "" && needsSanitization(folder)) {
+      if (!(await adapter.exists(folder))) break;
+      const { files, folders } = await adapter.list(folder);
+      if (files.length + folders.length > 0) break;
+      await adapter.rmdir(folder, true);
+      folder = folder.slice(0, Math.max(0, folder.lastIndexOf("/")));
+    }
   }
 
   // Zero-byte restore guard (2.0.2-beta2 field fix, re-homed from the

@@ -2012,6 +2012,44 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(warns.some((w) => w.includes("taken"))).toBe(true);
     });
 
+    // Owner, 2026-11-30 (option б): a forbidden char in a FOLDER's name. The
+    // test's rename is a plain fs rename, which — like Obsidian's (read from
+    // its 1.14.5 code) — makes no folder. Only the files that sync move, into
+    // the safe folder made for them; a file .gitignore keeps out stays under
+    // the rule that names it, and the old folder goes only once it is empty.
+    const committed = () => writtenBatches.flat().map((c) => c.path).filter((p) => p !== ".gitignore").sort();
+    it("🔑 a folder with a forbidden name: its synced files move into the safe folder, the emptied old folder goes", async () => {
+      wireFullScan();
+      put("Проєкти [2024]/a.md", "a");
+      put("Проєкти [2024]/sub/b.md", "b");
+      await manager.commitOnly();
+      expect(fs.readFileSync(path.join(dir, "Проєкти ［2024］/a.md"), "utf8")).toBe("a");
+      expect(fs.readFileSync(path.join(dir, "Проєкти ［2024］/sub/b.md"), "utf8")).toBe("b");
+      expect(fs.existsSync(path.join(dir, "Проєкти [2024]"))).toBe(false);
+      expect(committed()).toEqual(["Проєкти ［2024］/a.md", "Проєкти ［2024］/sub/b.md"]);
+    });
+
+    it("🔑 … a file .gitignore keeps out of sync stays where it is, and so does its folder", async () => {
+      wireFullScan();
+      put(".gitignore", "secret.md\n");
+      put("Проєкти [2024]/a.md", "a");
+      put("Проєкти [2024]/secret.md", "s");
+      await manager.commitOnly();
+      expect(fs.existsSync(path.join(dir, "Проєкти ［2024］/a.md"))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, "Проєкти [2024]/secret.md"), "utf8")).toBe("s");
+      expect(committed()).toEqual(["Проєкти ［2024］/a.md"]);
+    });
+
+    it("… and on the one-file path: the active file moves, the rest of its folder waits", async () => {
+      wire();
+      put("Проєкти [2024]/a.md", "a");
+      put("Проєкти [2024]/b.md", "b");
+      await manager.commitFile("Проєкти [2024]/a.md");
+      expect(renames).toEqual([["Проєкти [2024]/a.md", "Проєкти ［2024］/a.md"]]);
+      expect(fs.existsSync(path.join(dir, "Проєкти [2024]/b.md"))).toBe(true);
+      expect(committed()).toEqual(["Проєкти ［2024］/a.md"]);
+    });
+
     it("the full pass uses the same rule (a taken safe name → \" (2)\", not a skip)", async () => {
       wireFullScan();
       put("c:d.md", "x");
