@@ -2184,7 +2184,9 @@ export default class GitHubSyncPlugin extends Plugin {
         new Notice(
           // Not "from GitHub" (owner, 2026-11-25): the bytes usually come
           // from the plugin's own store, from GitHub only when missing there.
-          `"${name}" suddenly became empty — restored its last synced version.`,
+          // "Committed" (owner, 2026-11-30): the version put back may be a
+          // committed edit that has not reached GitHub yet.
+          `"${name}" suddenly became empty — restored its last committed version.`,
           6000,
         );
       },

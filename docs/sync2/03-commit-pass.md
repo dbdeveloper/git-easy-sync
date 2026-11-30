@@ -523,7 +523,7 @@ When that version is not empty and the file is not a `.gitkeep`, the Commit puts
 back instead of recording the change: from the sync store if it is there (its
 fingerprint checked), else from GitHub — one more request. It writes the version with
 the crash-safe write, drops the change, logs a warning, and tells the person:
-`"ideas.md" suddenly became empty — restored its last synced version.` If neither
+`"ideas.md" suddenly became empty — restored its last committed version.` If neither
 source can give the version — offline, say — the empty file is recorded as the
 change, and only a warning is logged; an older version is never put back instead.
 
@@ -1274,7 +1274,9 @@ the version the Commit compares with** (owner, 2026-11-30). With the baseline al
 put GitHub's older text back over an edit waiting in the queue — the edit was sent,
 then the next Commit recorded the older text — let a note that exists only in the
 queue through empty, and brought a deleted note's text back when an empty note was
-made in its place before the deletion was sent.
+made in its place before the deletion was sent. The notice says "its last committed
+version" (owner, 2026-11-30): it was "last synced", and the version put back may be a
+committed edit that has not reached GitHub yet.
 
 **A file too large is decided by its size** (owner, 2026-10-11). A 204 MB video on a
 phone broke every Sync and cost 32 seconds a pass to read; the notice was silenced for

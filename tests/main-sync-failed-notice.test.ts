@@ -166,15 +166,18 @@ describe("the create-branch question", () => {
   });
 });
 
-// Owner, 2026-11-25: the zero-byte guard restores the last synced version
-// from the plugin's own store first, from GitHub only when it is missing
-// there — the notice no longer says "from GitHub".
+// Owner, 2026-11-25: the zero-byte guard restores from the plugin's own
+// store first, from GitHub only when it is missing there — the notice no
+// longer says "from GitHub". Owner, 2026-11-30 (chapter 3): it puts back
+// the version the Commit compares with, which may be a committed edit not
+// yet sent — so "committed", not "synced".
 describe("the zero-byte restore notice", () => {
   it("names what was restored without naming a source", async () => {
     const fs = await import("fs");
     const path = await import("path");
     const main = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
-    expect(main).toContain('`"${name}" suddenly became empty — restored its last synced version.`');
+    expect(main).toContain('`"${name}" suddenly became empty — restored its last committed version.`');
+    expect(main).not.toContain("restored its last synced version");
     expect(main).not.toContain("restored the previous version from GitHub");
   });
 });
