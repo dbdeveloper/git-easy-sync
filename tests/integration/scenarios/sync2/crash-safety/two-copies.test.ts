@@ -282,6 +282,37 @@ describe.skipIf(!integrationEnabled()).each(["desktop", "mobile"] as const)("syn
     },
   );
 
+  // Owner, 2026-11-30: a sent batch leaves the queue in one step — renamed
+  // into the staging area, removed there. A reload at that step: the old
+  // copy's drain finishes the step it began, the new copy waits for that
+  // drain, and the batch is not sent a second time.
+  it("🔑 reload while the drain takes its sent batch out of the queue → exactly one commit on GitHub, the new copy finishes", async () => {
+    const a = await firstCopy();
+    const files = ["s1.md", "s2.md"];
+    for (const f of files) write(a, f, `sent ${f}\n`);
+    const headBefore = (await getBranchHead(branch))!;
+    const hold = holdDiskWrite(a, (m, p) => m === "rename" && /\/\.runtime\/push-queue\/\d{17}$/.test(p));
+    const run1 = a.manager.syncAll().then(
+      () => "settled",
+      () => "settled",
+    );
+    await waitFor(() => hold.state.held !== null);
+
+    const r = await reload(a);
+    await sleep(500);
+    expect(r.started(), "the new copy waits for the old copy's drain").toBe(false);
+    hold.release();
+    expect(await run1).toBe("settled");
+    const b = await r.start;
+
+    await r.next.h.sync2AllAndAssertNoErrors(b);
+    const head = (await getBranchHead(branch))!;
+    expect(await parentsOf(head), "exactly one commit on top of the old head").toEqual([headBefore]);
+    for (const f of files) expect(await readRemoteFile(branch, f)).toBe(`sent ${f}\n`);
+    await r.next.h.sync2AllAndAssertNoErrors(b);
+    expect(await getBranchHead(branch), "the next sync sends nothing").toBe(head);
+  });
+
   // Two moments of a Commit's batch: its list being written (the claim
   // marker already there, the list not yet), and its last step — the copy
   // pass done, the claim marker being removed. (The copy pass itself often
