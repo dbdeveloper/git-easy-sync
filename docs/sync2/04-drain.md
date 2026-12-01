@@ -25,7 +25,7 @@ How to read it:
 - §4.12 covers errors, limits and Cancel; §4.13 shows which phase keeps which of
   the promises I1–I7.
 - §4.14 holds implementation notes — code locations, constants and the design
-  decisions with the alternatives they replaced. It can be skipped on a first
+  decisions with their reasons. It can be skipped on a first
   reading.
 
 Conflicts appear here only as far as the drain decides that one exists and where
@@ -380,8 +380,7 @@ list, which GitHub answers with 404; the drain recognizes it and treats it as
 Discovery works only with files that are synchronized at all (chapter 2); changes to
 other paths in the repository are ignored. The dot-paths it covers and the settings
 *Sync configs* and *Sync plugins data.json* are read when the drain starts and kept to
-its end, whatever a Commit started meanwhile reads or the person changes (owner,
-2026-11-30); the `.gitignore` rules are read as they are at each question (chapter 3,
+its end, whatever a Commit started meanwhile reads or the person changes; the `.gitignore` rules are read as they are at each question (chapter 3,
 §3.4).
 
 ### Adding the answers to the tracked files
@@ -630,16 +629,16 @@ exactly the versions the drain itself sent. Uploads already made are kept and re
 (§4.7); only the trees built for the refused attempt are thrown away, because they
 were built on the old head.
 
-**Why the whole range, and not only the refused batch's files.** An earlier design
-did the natural thing: on a refusal, it looked again only at the files of the refused
-batch, then pushed the remaining batches on top of the new head. Those pushes were
-accepted — they were ordinary updates on top of the current head — and every file
-the other device had changed that appeared in a *later* batch was silently
-overwritten. Rereading the whole range from the anchor gives every remaining batch a
-complete picture, and layer 2 (§4.6) checks each of their files again before
-sending. A useful rule of thumb from that failure: moving the drain's idea of "the
-head" forward is a claim that it knows what changed up to that head; code that moves
-it without that knowledge must not open a path that sends without checking.
+**Why the whole range, and not only the refused batch's files.** Looking again only
+at the files of the refused batch, then pushing the remaining batches on top of the
+new head, would not be safe: those pushes would be accepted — they are ordinary
+updates on top of the current head — and every file the other device had changed that
+appears in a *later* batch would be silently overwritten. Rereading the whole range
+from the anchor gives every remaining batch a complete picture, and layer 2 (§4.6)
+checks each of their files again before sending. The rule behind it: moving the
+drain's idea of "the head" forward is a claim that it knows what changed up to that
+head; code that moves it without that knowledge must not open a path that sends
+without checking.
 
 **Stale head reads.** A head read made just after a push can return the head from
 before the push (§4.1). After a restart that would make the drain see its own
@@ -920,9 +919,8 @@ attempts are used up, the drain stops and leaves its records for the next attemp
 batch, before sending a batch, before finalize, and before each file of the vault
 phase; a Cancel also stops a request or a merge that is in progress. That stop is
 one shared signal for every request to GitHub, and it is lowered again when the drain
-ends, however it ends — until 2026-11-20 only the next drain's start lowered it, and
-in between every request outside a sync (the History list of versions, a Commit's
-repository check) was refused as "Sync cancelled". A cancelled
+ends, however it ends; otherwise every request outside a sync (the History list of
+versions, a Commit's repository check) would be refused as "Sync cancelled". A cancelled
 drain saves nothing extra: what it has already completed — batches on GitHub and their
 saved records, files already written to the vault — stays, and the journal tells the
 next drain to repeat the rest. Chapter 6 explains why stopping at any of these points
@@ -1000,11 +998,10 @@ Commit messages are built in `src/sync2/commit-message.ts`: `Sync at …` for a 
 
 ### 4.14.3 Design decisions
 
-**Why the whole drain, not each batch, is the unit of work.** The natural design
-treats one batch as one transaction: decide, send, write the merged files back into
-the vault, next batch. Writing the vault after every batch writes intermediate
-versions, writes files the person may be editing at that moment, and on a crash
-leaves the vault in a state that belongs to no single point of the history. Keeping
+**Why the whole drain, not each batch, is the unit of work.** Writing the merged
+files back into the vault after every batch would write intermediate versions, write
+files the person may be editing at that moment, and on a crash leave the vault in a
+state that belongs to no single point of the history. Keeping
 tracked files across all batches and writing the vault once, at the end, removes all
 three problems. What the vault phase needs to know is in the tracked files, and the
 drain journal keeps them across a crash.
@@ -1013,12 +1010,10 @@ drain journal keeps them across a crash.
 for every batch made offline, so a person editing the same line twice conflicts with
 themselves.
 
-**Why not decide all batches in advance.** A design that worked out the result of
-every batch at the start (and then only sent them) gives the same merges as the
-rolling base — measured with the same merge library. It was rejected
-for crash safety alone: an interruption in the middle of sending leaves a plan
-computed against a head that no longer holds, half of it applied. Deciding each batch
-when it is reached has no such state.
+**Why each batch is decided when it is reached.** A plan for every batch worked out
+at the start would, after an interruption in the middle of sending, be computed
+against a head that no longer holds, half of it applied. Deciding each batch when it
+is reached leaves no such state.
 
 **Why files are processed one at a time.** Processing several files of a batch in
 parallel would need a limit on how many run at once and a way to share a download
@@ -1045,10 +1040,9 @@ would be a conflict (row 5). Comparing with the device's own baselines keeps a r
 base for every file the device has synced before, so a rewritten history costs
 nothing more than one larger request.
 
-**Why no directory-by-directory reading of a very large repository.** Reading the
-file list one folder at a time would avoid the 7 MB limit, at the cost of a request
-per folder. The plugin is built for vaults of up to about 20 000 files; beyond that it
-stops with a clear message rather than syncing part of the vault.
+**Why a very large repository stops the drain.** The full file list is one request,
+limited to about 7 MB. The plugin is built for vaults of up to about 20 000 files; beyond
+that it stops with a clear message rather than syncing part of the vault.
 
 **Why finalize does not read the head again.** A fresh read would let the merge
 commit sit on top of whatever another device had just pushed, and the anchor would

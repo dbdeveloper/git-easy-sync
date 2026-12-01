@@ -298,7 +298,7 @@ repository looks exactly like a repository in which every file was deleted — a
 pulling that "deletion" would empty the vault. Only the identity tells the two
 apart.
 
-**No change on the fly (owner, 2026-11-21).** Owner, repository and branch are the
+**No change on the fly.** Owner, repository and branch are the
 cornerstone of a vault's link to its Repo: changing them is in effect a Reset, meant
 to be rare and conscious, and the plugin's job is to keep the harm smallest. So the
 engine never reads them from the Settings fields while an identity is recorded: every
@@ -310,7 +310,7 @@ nothing by itself: a sync already running goes on with the recorded Repo, and th
 change is decided by the person in a window, "Repository settings changed", which every
 Commit and Sync opens first — a click or the timer alike (the one window a background
 run may open), one at a time, and never while the fields are being typed. Its text is one
-line that fits a phone screen (owner, 2026-11-23): "New settings (owner: …, repo: …,
+line that fits a phone screen: "New settings (owner: …, repo: …,
 branch: …) need a full re-initialization from GitHub." — the NEW values, as GitHub will be
 asked about them; an emptied field reads "(empty)", an empty branch "main".
 
@@ -326,7 +326,7 @@ asked about them; an emptied field reads "(empty)", an empty branch "main".
 - **X, Esc, the phone's back** — this Commit or Sync does not run; nothing changes. The
   timer asks again on its next tick.
 
-The Reset in the settings offers both ways (owner, 2026-11-23): **Reset all data** — the
+The Reset in the settings offers both ways: **Reset all data** — the
 settings go too, the token included (`resetPluginState`) — and **Reinit plugin using
 Settings** — the same wipe as the window's Continue, the settings stay
 (`resetKeepingSettings`).
@@ -334,8 +334,7 @@ Settings** — the same wipe as the window's Continue, the settings stay
 Every Reset — this one and the ones in the settings — closes every open diff editor (a
 conflict, a History version, any origin) and every History list, without saving: their
 autosave sessions, the History caches and the conflict ledger go with `.runtime/`, and an
-editor left open would lose its later edits without a word. A Reset is "a tsunami" (owner,
-2026-11-22): it kills what runs and asks nothing, because from that moment none of it
+editor left open would lose its later edits without a word. A Reset kills what runs and asks nothing, because from that moment none of it
 matters. It cancels every sync and commit and waits until they have stopped; then, at the
 moment it is certain, it closes every window a diff editor opened (each closed one means
 "do nothing") and kills every editor — a `[←]` in flight stops before it writes the vault,
@@ -352,15 +351,14 @@ after a drain that ended ok, and only while the fields still match the recorded
 identity and are not being edited — a sync that began before a field was retyped
 still ends ok against the old Repo and must not copy values GitHub never confirmed.
 
-Why this matters, found by probe against real GitHub (2026-11-21): the client used
-to read the fields live. Editing Branch while a sync ran — no click needed — sent the
-rest of that sync elsewhere: with another existing branch the edits landed there and
-the vault lost every file that branch lacks (read as "deleted on GitHub"); with a
-name that did not exist the engine created that branch on GitHub with the whole
-vault, unasked. The older automatic switch (wipe the records on a mismatch, then
-record the new identity) could also run under a sync still in progress.
+Why this matters (probed against real GitHub): a client that read the fields live
+would send the rest of a running sync elsewhere as soon as Branch was edited — no
+click needed: with another existing branch the edits would land there and the vault
+would lose every file that branch lacks (read as "deleted on GitHub"); with a name
+that does not exist the engine would create that branch on GitHub with the whole
+vault, unasked.
 
-**Plugin data damaged (owner, 2026-11-23).** Nothing recorded normally means the first
+**Plugin data damaged.** Nothing recorded normally means the first
 sync of a device or the first after a Reset, with no sync state either; the fields are
 then recorded, nothing is wiped. But the record lives in the two hot metadata slots
 (§1.5.7), and one damaged slot is covered by the other. If both are damaged or removed
@@ -368,12 +366,11 @@ while the rest stays — baselines, a drain journal, a queued batch, the progres
 taking the fields
 would run the old Repo's state against whatever they name now: with another branch,
 every file that branch lacks reads as "deleted on GitHub" and leaves the vault (probed
-against real GitHub, 2026-11-22). In normal operation, and after a kill, the plugin
+against real GitHub). In normal operation, and after a kill, the plugin
 should not get there by itself: the writers of that state check the record first, and
 an interrupted Reset is finished at the next start. One writer does not check — the
-start that records a self-update's baselines — and a Reset in the seconds before the
-plugin's own reload used to reach it; since 2026-11-28 a Reset throws the staged build
-away, so that start has nothing to record (chapter 6, §6.9). After a power loss it can, because
+start that records a self-update's baselines — but a Reset throws a staged build of
+the plugin away, so that start has nothing to record (chapter 6, §6.9). After a power loss it can, because
 neither platform forces writes onto storage (chapter 6, §6.1): the write that recorded
 the Repo on the first sync may be lost while later state survives, or a Reset cut off in the middle may
 lose its marker but keep part of the wipe (inferred from the write order, not
@@ -384,9 +381,7 @@ is refused before GitHub is asked, whatever the fields say (`isDataDamaged`,
 `PluginDataDamagedError`), and the person reads "Plugin data damaged. Please open
 Settings and press [Reset] to recreate all needed data." — in a window at start and on
 every Commit or Sync (one at a time), and as the failure text. While it stands the
-timer and the start-up sync do not run. Either way of the Settings Reset clears it. The
-former exception — an update from a build that did not record the identity records the
-fields silently — is gone (no legacy paths).
+timer and the start-up sync do not run. Either way of the Settings Reset clears it.
 
 
 **Not while the fields are being typed.** A change of the token, owner, repository or
@@ -617,8 +612,7 @@ own files, whose new version is installed only at the next start (chapter 7).
 
 **Written by** the drain. **Read by** the next Commit, which first replays the lines
 into the baselines and only then looks for changes, and by the next drain, which
-does the same when it starts. A line the disk has undone is not replayed (owner,
-2026-11-23, chapter 6): when the file holds the OLD version again (its baseline) or is
+does the same when it starts. A line the disk has undone is not replayed (chapter 6): when the file holds the OLD version again (its baseline) or is
 gone — for a deletion, when the file is still there. A power loss can keep a
 line while losing the write it describes; the start-up recovery then puts the old note
 back, and a blind replay would call it new, so the next Commit would send the old note
@@ -814,8 +808,8 @@ interface FileBaseline {
 - **One operation at a time.** The Commit and a drain use the same store, often at
   the same moment. Every operation, reads included, waits until the one before it has
   finished: a read can push a bucket out of the cache, and pushing it out can write
-  it. Without this order, two writes into one bucket collided and the bucket file
-  could disappear from disk (found 2026-11-20). `forEachBucket` copies one bucket at a
+  it. Without this order, two writes into one bucket can collide and the bucket file
+  can disappear from disk. `forEachBucket` copies one bucket at a
   time inside that order and calls its function outside it, so the function may use
   the store itself. Each bucket it sees is whole, but two buckets may come from
   different moments.
@@ -868,9 +862,9 @@ interface BatchEntry {
   (`atomicWriteFile`): a stop inside it leaves the whole old file or the whole new one
   in its staging copies, and the batch repair puts one back before deciding anything;
   the sweep reads those staging copies too, since the metafile is absent for a moment.
-  A plain write used to truncate first, so a process killed inside it left the
-  metafile torn, the batch was discarded, and the Deleted-bin copies it alone referred
-  to were removed (found 2026-11-22).
+  A plain write truncates first: a process killed inside it would leave the
+  metafile torn, the batch would be discarded, and the Deleted-bin copies it alone
+  refers to would be removed.
 - The sync store names each file by its fingerprint. A Commit in progress *pins*
   the versions it has written but not yet listed, so a sweep running at the same
   time does not remove them.

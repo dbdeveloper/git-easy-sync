@@ -119,7 +119,7 @@ refuses, as a second line.
   stops with "Sync plugin not configured" while the token, owner, repository or branch
   is empty; the full Commit has no such check.
 - **The `.gitignore` rules.** After an upgrade, the plugin once looks through the
-  vault for `.gitignore` files in subfolders — which it no longer obeys — and offers
+  vault for `.gitignore` files in subfolders — which it does not obey — and offers
   their rules for the vault's top `.gitignore`. While that one-time analysis runs, a
   Commit the person started waits: quietly for three seconds, then in a window whose
   [Back] cancels it. It runs when the analysis ends without a proposal, and not when
@@ -1128,8 +1128,8 @@ full Commit adds the scan's breakdown and the statistics summary.
   never skips, both markers up at once, the 30-second ceiling, the repair, the
   in-session repair leaving a batch being taken out alone, and a batch that leaves the
   queue at each point where the drain waits — in two adapter shapes, one as strict as
-  Obsidian and one lenient. The one-step discard runs on both platforms. Since
-  2026-11-30 the shared test double refuses what Obsidian refuses.
+  Obsidian and one lenient. The one-step discard runs on both platforms. The shared
+  test double refuses what Obsidian refuses.
 - **The manager.** `tests/sync2/sync2-manager.test.ts`: the order of the steps, the
   bell, the Reset's hold (also before a fold), Cancel in a Sync's commit part, a retired
   instance stopping a standalone Commit, the Sync/drain guard, "'Committed N files'
@@ -1156,158 +1156,136 @@ full Commit adds the scan's breakdown and the statistics summary.
 
 ### 3.14.4 Design decisions
 
-Each entry names the decision, its reason in brief and the alternative it replaced; a
-date is given where the record of the decision has one.
+Each entry names a decision and its reason.
 
-**The newest queued version as the reference, with no watermark.** Rejected: the
-baseline, under which a device that could not send recorded the same edit on every
-Sync and lost a revert (field reports); the oldest queued version, under which
-duplicates kept coming; a "newer than the last Commit" watermark, which depends on the
-direction of the clock.
+**The newest queued version is the reference while the queue holds the file.** A
+device that cannot send keeps its edits in the queue; compared with the baseline, it
+would record the same edit on every Sync and miss a revert to the baseline. The
+reference does not depend on the direction of the clock.
 
-**The shortcut is not trusted while the queue holds the file** (owner, 2026-11-29).
-A file put back with its old date was missed until one Sync later. The look-up costs
-nothing measurable on 20 000 unchanged files.
+**The shortcut is not trusted while the queue holds the file.** Otherwise a file put
+back with its old date would be missed until one Sync later. The look-up costs nothing
+measurable on 20 000 unchanged files.
 
-**A version is stored when it is fingerprinted** (owner, 2026-10-04), **so a file
-whose size changed is still read.** Rejected: the writer reading the file itself —
-three reads per changed file, and other bytes than the scan saw; and skipping the read
-on a different size (proposed by the owner, 2026-08-01), which now saves nothing,
-together with a stored size of the conflict-branch version, which can drift.
+**A version is stored when it is fingerprinted, so a file whose size changed is still
+read.** A changed file has to be read to be stored, so its size saves no read; the
+writer stores exactly the bytes the scan fingerprinted, and the file is read once.
 
-**Pins and a lock per removal** (owner, 2026-10-04). Rejected: one lock for a whole
-sweep, under which a file deletion would wait 5 to 67 seconds; per removal the wait
-measured 1–15 ms at the 99th percentile.
+**Pins, and a lock per removal.** A file deletion waits for one removal at most:
+1–15 ms at the 99th percentile, measured.
 
-**The conflict branch as the reference while the conflict is in force** (owner,
-2026-10-11). Rejected: `main`'s version, which recorded the untouched file on every
-timer tick, and the branch for good, which would delay a resolution by one Sync.
+**The conflict branch is the reference while the conflict is in force.** Compared
+with `main`'s version, the untouched file would be recorded on every timer tick. Once
+the conflict is resolved, `main` is the reference again, so the resolution is not
+delayed by one Sync.
 
-**The progress log, not the drain journal** (the journal ruled out 2026-08-31; the
-replay, owner, 2026-10-10). Before the replay, a device recorded 345 files as "added"
-after an interrupted drain (field report).
+**The Commit replays the progress log before its scan.** Otherwise the files an
+interrupted drain had already settled with GitHub would be recorded as the person's
+own edits — hundreds of files as "added" (§3.2).
 
 **A deletion already queued is not recorded again; a new file's deletion is found
-from the queue** (owner, 2026-11-29). Before, each Commit before the next drain wrote
-one more batch for the same deletion — with *Consolidate commits* on, also dropping
-the Deleted-bin reference — and a new file's deletion reached GitHub one Sync after
+from the queue.** Otherwise each Commit before the next drain would write one more
+batch for the same deletion — with *Consolidate commits* on, also dropping the
+Deleted-bin reference — and a new file's deletion would reach GitHub one Sync after
 its addition.
 
 **Commit active file decides like the full Commit, with the same words; it writes no
-`.gitkeep`** (owner, 2026-11-29). Rejected: documenting the difference — it missed
-reverts, recorded untouched files in conflict and queued deletions again; and adding
-the folder step to it, offered and declined.
+`.gitkeep`.** Deciding differently, it would miss reverts, record untouched files in
+conflict and queue deletions again.
 
-**At most 100 files per batch; no separate first sync** (owner, 2026-08-30).
-Rejected: one batch per Commit, a first Sync as one enormous commit to redo after a
-stop. Accepted: 200 commits for a 20 000-file first Sync, which is a Commit with no
-baselines and a drain with no anchor (chapter 4, §4.5). The limit is independent of
+**At most 100 files per batch; no separate first sync.** A stop never leaves one
+enormous commit to redo: a first Sync is a Commit with no baselines and a drain with no
+anchor (chapter 4, §4.5), 200 commits for 20 000 files. The limit is independent of
 the drain's 1 MB limit for content inside the file list.
 
-**Markers, not a lock; a batch born outside the queue; only the Commit adds
-batches** (markers, owner, July 2026; staging, owner, 2026-10-04). Each side writes
-before it reads — the idea of Peterson's two-flag lock — and the Commit never waits.
-Rejected: a lock the Commit would wait on during network work; the earlier 300 ms
-pause between a Sync's Commit and its drain; a folder made in the queue before its
-marker, which a drain took for a crashed Commit's leftover (a window first judged
-unreachable, then reached by a test); and the drain's own batches for conflict
-resolutions, which broke the marker argument (chapter 5).
+**Markers; a batch made outside the queue; only the Commit adds batches.** Each side
+writes before it reads — the idea of Peterson's two-flag lock — so the Commit never
+waits, not even while a drain is on the network. A batch is made in the staging folder
+and enters the queue in one step after its marker, so a drain never takes a half-made
+batch for a crashed Commit's leftover. The drain adds no batches of its own, not even
+for conflict resolutions, which keeps the marker argument whole (chapter 5).
 
-**A batch leaves the queue in one step; a waiting drain takes the next one** (owner,
-2026-11-29; the drain's sent batch, 2026-11-30). Rejected: removing in place, entry by
-entry; leaving an emptied batch in the queue (`↑ 1` until the next Sync); a drain that
-failed when the batch it waited on was discarded.
+**A batch leaves the queue in one step; a waiting drain takes the next one.** The
+queue never holds a half-emptied batch, nor an empty one that would show `↑ 1` until
+the next Sync, and a drain whose batch was discarded goes on with the next one.
 
 **"Committed N files" counts what was written; an id is never below the queue's last
-while the date stays the clock** (owner, 2026-11-29). Rejected: counting the changes
-handed to the writer, which overcounted and could leave an empty batch; an id from the
-clock alone; a date that follows the corrected id.
+while the date stays the clock.** The count is what the batches hold, so it cannot
+overcount or leave an empty batch behind. The id keeps the queue in order when the
+clock goes back; the date still shows when the Commit ran.
 
-**The Commit's moment as git's author and committer date** (owner, 2026-08-31), as in
-the commit message. Rejected: the moment of sending, under which a device that synced
-later would win the newest-edit rule.
+**The Commit's moment is git's author and committer date**, as in the commit message.
+With the moment of sending, a device that synced later would win the newest-edit rule.
 
-**Crash-safe metafile rewrites, a plain write for a new one** (owner, 2026-11-22; the
-dropped-entry rewrite, 2026-11-27). A rewrite in place truncates first and lost every
-Commit folded into the batch; a new metafile is covered by its marker.
+**Crash-safe metafile rewrites; a plain write for a new metafile.** A rewrite in place
+truncates first, so a stop inside it would lose every Commit folded into the batch; a
+new metafile is covered by its marker.
 
-**The repair after a failed batch write runs at once** (owner, 2026-11-20), **and the
-refresh of size and time is conditional** (2026-11-20). Rejected: waiting for the next
-start while every drain waited 30 seconds; an unconditional write over a baseline a
-drain had just recorded.
+**The repair after a failed batch write runs at once, and the refresh of size and time
+is conditional.** Otherwise every drain would wait 30 seconds until the next start,
+and the refresh could write over a baseline a drain had just recorded.
 
-**A Reset holds the Commit; no Cancel for a Commit** (owner, 2026-11-20). A Commit
-that went on after a Reset's wipe wrote into the fresh `.runtime/`; the earlier rule,
-"the Commit runs to its end", was replaced. Stopping a quick, local Commit is not a
-task for the person.
+**A Reset holds the Commit; there is no Cancel for a Commit.** A Commit that went on
+after a Reset's wipe would write into the fresh `.runtime/`. Stopping a quick, local
+Commit is not a task for the person.
 
-**A stop is checked before the fold too** (owner, 2026-11-30). Before, a stop that
-arrived after the scan let the fold write into the last batch; only new batches were
-stopped.
+**A stop is checked before the fold too.** Otherwise a stop that arrives after the
+scan would let the fold write into the last batch.
 
-**An old instance stops its standalone Commit; the new one waits for its batch write**
-(owner, 2026-11-29). Through the instance lock, not the drain's Cancel, which the
-Settings button calls. Before, the old scan ran on until its first refused write, and
-a batch write refused after the new instance's repair left a marker up until the next
+**An old instance stops its standalone Commit; the new one waits for its batch
+write.** Through the instance lock, not the drain's Cancel, which the Settings button
+calls. Otherwise the old scan would run on until its first refused write, and a batch
+write refused after the new instance's repair would leave a marker up until the next
 start.
 
-**Forbidden names** — on both commands, a number for a taken name (owner, 2026-10-10;
-it used to be skipped); only files that sync, synchronized dot-paths included (owner,
-2026-11-29); file by file out of a forbidden folder (owner, 2026-11-30). Rejected:
-renaming excluded files (links rewritten for nothing), leaving dot-paths alone (the
-receiving device renames them one round later anyway), renaming a folder whole (it
-would carry excluded files out from under their rule).
+**Forbidden names: a number for a taken name, on both commands; only files that sync,
+synchronized dot-paths included; file by file out of a forbidden folder.** Excluded
+files keep their names, so no links are rewritten for nothing. A dot-path is renamed
+here because the receiving device would rename it one round later anyway. A folder is
+not renamed whole, which would carry excluded files out from under their rule.
 
-**Rules that cannot be restored stop a Commit** (owner, 2026-11-29): a Commit chooses
-its files by them; a drain on its own chooses nothing. **No design for a full disk**
-(owner, 2026-11-29): an earlier design (2026-08-30) — remove the batch's metafile
-first, pause automatic Commits, offer to send the ready commits — was never built.
+**Rules that cannot be restored stop a Commit**: a Commit chooses its files by them; a
+drain on its own chooses nothing.
 
-**Lines by forecast** (owner, 2026-10-05), from two measurements per action (owner,
-2026-10-04). Rejected: lines after a fixed delay, and averages. The threshold went
-from 2 to 1.5 seconds and the "no measurements" vault size from 10 to 50 files. A file
-that can only cost a line needs no crash-safe write. **"Nothing to commit" per call,
-held up to 10 seconds inside a Sync** (owner, 2026-10-26); **one notice** (owner,
-2026-10-04; rejected: two stacked notices, which jump); **the Commit does not start the
-Sync's progress clock** (owner, 2026-10-06): a short Commit once left it running, and
-the next drain skipped its 700 ms delay.
+**Lines by forecast**, from two measurements per action. A file that can only cost a
+line needs no crash-safe write. **"Nothing to commit" per call, held up to 10 seconds
+inside a Sync**; **one notice**, because two stacked notices jump; **the Commit does
+not start the Sync's progress clock**: otherwise a short Commit would leave it
+running, and the next drain would skip its 700 ms delay.
 
-**The empty-note guard at Commit time.** It began as a check in the drain before each
-batch; at the Commit it acts before an empty version is in any batch. **It puts back
-the version the Commit compares with** (owner, 2026-11-30). With the baseline alone it
-put GitHub's older text back over an edit waiting in the queue — the edit was sent,
-then the next Commit recorded the older text — let a note that exists only in the
-queue through empty, and brought a deleted note's text back when an empty note was
-made in its place before the deletion was sent. The notice says "its last committed
-version" (owner, 2026-11-30): it was "last synced", and the version put back may be a
-committed edit that has not reached GitHub yet.
+**The empty-note guard at Commit time.** It acts before an empty version is in any
+batch. **It puts back the version the Commit compares with.** With the baseline alone
+it would put GitHub's older text back over an edit waiting in the queue — the edit
+would be sent, then the next Commit would record the older text — let a note that
+exists only in the queue through empty, and bring a deleted note's text back when an
+empty note is made in its place before the deletion is sent. The notice says "its last
+committed version" because the version put back may be a committed edit that has not
+reached GitHub yet.
 
-**A file too large is decided by its size** (owner, 2026-10-11). A 204 MB video on a
-phone broke every Sync and cost 32 seconds a pass to read; the notice was silenced for
-the periodic sync the same day.
+**A file too large is decided by its size.** It is never read: a 204 MB video costs a
+phone 32 seconds a pass. The periodic Sync shows no notice for it (§3.11).
 
 **Fingerprints in a background thread, one file at a time.** About 1.2 seconds of
-frozen editor removed on the owner's vault, for about 0.1 seconds of cost. Rejected: a
-pool of threads — a phone's memory does not stretch (§0.2).
+frozen editor are removed on a real vault, for about 0.1 seconds of cost. One thread,
+because a phone's memory does not stretch (§0.2).
 
-**One transform for scan and writer; a crash-safe rewrite of the note** (owner,
-2026-10-04; 2026-11-24). The writer trusts the scan's fingerprint; its old text-mode
-read damaged a `.csv` in a Windows code page; a plain rewrite of the note lost unsent
+**One transform for scan and writer; a crash-safe rewrite of the note.** The writer
+trusts the scan's fingerprint, so both read a file the same way; a text-mode read would
+damage a `.csv` in a Windows code page. A plain rewrite of the note would lose unsent
 edits when killed.
 
-**The scan ordered by baseline file** (owner, 2026-08-30). Unordered, the six cached
-baseline files would be re-read thousands of times per Commit.
+**The scan ordered by baseline file.** Unordered, the six cached baseline files would
+be re-read thousands of times per Commit.
 
-**One opted-in set per operation** (owner, 2026-11-30). It was one set for the whole
-plugin, counted since a field report of 2026-10-09 so that the first operation to end
-did not drop it under the other. Whichever started later replaced it for both: a set
-that widened between a scan's listing and its baseline pass made a file the scan never
-listed look deleted, and a Commit starting during a drain changed what the drain's
-discovery kept.
+**One opted-in set per operation.** Each Commit and each drain reads the set when it
+starts and keeps it to its end. With one set for the whole plugin, an operation that
+started later would change it for the other: a set that widened between a scan's
+listing and its baseline pass would make a file the scan never listed look deleted,
+and a Commit starting during a drain would change what the drain's discovery keeps.
 
-**The two settings are kept per operation too** (owner, 2026-11-30). *Sync configs*
-and *Sync plugins data.json* were read at each question. Turned back on between a
-Commit's listing and its check of the baselines, *Sync configs* made every file of the
-settings folder with a baseline look deleted, and a drain sent the deletions to GitHub
-(shown on real GitHub, I10). The `.gitignore` rules stay read at each question: they
-only take files out.
+**The two settings are kept per operation too.** *Sync configs* and *Sync plugins
+data.json* are read when an operation starts and kept to its end. Read at each
+question, *Sync configs* turned back on between a Commit's listing and its check of the
+baselines would make every file of the settings folder with a baseline look deleted,
+and a drain would send the deletions to GitHub (I10 runs this on real GitHub). The
+`.gitignore` rules are read at each question: they only take files out.

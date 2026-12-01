@@ -18,8 +18,7 @@ How to read it:
 - §5.8 covers errors and limits; §5.9 shows which part keeps which of the promises
   I1–I7.
 - §5.10 holds implementation notes — code locations, names, and the design
-  decisions with the alternatives they replaced. It can be skipped on a first
-  reading.
+  decisions with their reasons. It can be skipped on a first reading.
 
 ---
 
@@ -147,7 +146,7 @@ asks whether it is already there: first the ledger (the version the device last
 sent), and only if the ledger does not confirm it, GitHub (the file's fingerprint on
 the branch). So a drain that is redone after a crash does not send the same version
 twice. The branch's head is never saved: the drain reads it from GitHub when it first
-needs it and again before every push. If GitHub refuses a push (422 — "absolutely impossible" for a branch no one
+needs it and again before every push. If GitHub refuses a push (422 — which should not happen on a branch no one
 else writes), the drain re-reads the head and tries again, three times in all; then
 it stops without saving, and the batch is redone by the next drain (§4.9).
 
@@ -229,10 +228,10 @@ new name — normally there is none, and when the new name equals the old one th
 file is the old copy merged with the new version.
 
 A copy goes next to the person's file, in the same folder, and that folder may be
-gone (owner, 2026-11-30). This happens when the person deleted or renamed it on this
+gone. This happens when the person deleted or renamed it on this
 device while another device changed a note inside. Obsidian makes no folder for a
-write, so the drain makes the folder again first. Before this the copy's write
-failed, and so did every Sync after it, since each one tried the same write again.
+write, so the drain makes the folder again first. Otherwise the copy's write would
+fail, and so would every Sync after it, since each one would try the same write again.
 The folder that comes back holds only the copy. Its `.gitkeep` goes back to GitHub
 with the next Commit, so the folder is there on the other devices too. The other
 device's version of the note keeps it there anyway, until the person resolves the
@@ -318,7 +317,7 @@ A replacement is a small transaction of five steps:
 
 The copies are files the person sees and can edit, so a mark is looked for **at the
 plugin's start**, right after the recovery of interrupted writes and before anything
-shows or cleans conflicts (owner, 2026-11-24, chapter 6) — not only by the next drain,
+shows or cleans conflicts (chapter 6) — not only by the next drain,
 which could leave the copies half-replaced for hours. The drain still looks first
 thing, for a replacement cut off without a restart — only a disk error inside one of
 its writes can do that: the transaction makes no network request and has no point where
@@ -342,12 +341,10 @@ may be live. The checks run in this order:
   same drain finds the new version again (the anchor did not move) and writes the copy
   anew.
 
-**A copy that does not match its mark is never removed by the recovery** (owner,
-2026-11-24): a torn copy cannot be told from one the person edited. But it keeps its
+**A copy that does not match its mark is never removed by the recovery**: a torn copy cannot be told from one the person edited. But it keeps its
 name, and the next drain repeats the replacement and writes the fresh copy under that
 same name — so a torn copy is mended there, and an edit made to that copy after a disk
-error inside the replacement, before the next Sync, is overwritten. Accepted (owner,
-2026-11-25): it takes a disk error and an edit of the conflict copy itself; after a
+error inside the replacement, before the next Sync, is overwritten. Accepted: it takes a disk error and an edit of the conflict copy itself; after a
 kill the recovery runs at start, before the person can open anything.
 
 Neither platform lets the plugin force a file onto storage (no `fsync` in Obsidian
@@ -480,15 +477,15 @@ copy the drain writes is *announced* to the ledger first (§5.4). A copy that va
 else is looking at it counts as gone, never as an error.
 
 The same holds for the moment of removal itself, and for the conflict editor's saved
-session of a copy (owner, 2026-11-30). Obsidian refuses to remove a file or a folder
+session of a copy. Obsidian refuses to remove a file or a folder
 that is no longer there; it does not answer "already gone". The drain may remove a
 copy that the editor removed a moment earlier. The editor's session folder may be
 wiped at the same time by the editor's own exit, by the closing of tabs whose copy
 vanished, and by the drain when it replaces a copy. So each of these removals first
 looks, and on a refusal looks again: what is gone counts as removed, and only a
-removal that fails while the thing is still there is an error. Before this, the
-second remover's refusal stopped the Sync once. In the editor, after "Save under
-another name", the person saw "Failed to save" though everything had been saved.
+removal that fails while the thing is still there is an error. Otherwise the
+second remover's refusal would stop the Sync, and in the editor, after "Save under
+another name", the person would see "Failed to save" though everything had been saved.
 
 ## 5.8 Errors, limits and accepted risks
 
@@ -539,8 +536,7 @@ the copy still in the vault — perhaps one the person wrote into. That file is 
 the copy, not overwritten: a name with a real commit date names that version (the
 exception is two versions from one device within the same second, below), so the
 file already is its copy, with the person's edits. The copy and its edits are then as
-before the reset; the ledger entry and the conflict branch start anew (owner
-decision, 2026-11-19). A name without a known commit date (1970) proves nothing, and
+before the reset; the ledger entry and the conflict branch start anew. A name without a known commit date (1970) proves nothing, and
 that copy is written as usual.
 
 **The first Sync of a vault that existed before.** With no baselines, every file
@@ -621,14 +617,8 @@ anyway* road, because stopping would stop all syncing for a few files.
 ### 5.10.3 Relation to PSEUDO-MERGE-MODE
 
 `docs/PSEUDO-MERGE-MODE.md` describes the model in the abstract and stays a separate
-document. Where it describes mechanics, it describes the first engine, and the code
-differs: there is one ledger file, not a folder of records per copy; a resolution
-goes to `main` through the ordinary Commit, not through a separate "side batch"; the
-branch gets no "final state" commit before the merge; branch commits are one per
-batch, not one per conflict; the branch is not moved onto newer `main` commits; and a
-new version from another device is carried into the existing copy rather than always
-adding a copy per device. Where the two disagree, this chapter and the code are the
-reference.
+document. Its mechanics are not the code's; where the two disagree, this chapter and
+the code are the reference.
 
 ### 5.10.4 Design decisions
 
@@ -642,9 +632,9 @@ devices.
 After a crash the device must know which branch holds its versions, so the name goes
 to disk first. A stored head can disagree with GitHub; reading it each time cannot.
 
-**Why the name is chosen lazily.** Choosing it at the start of every drain cost
-several requests on every empty Sync (measured: an empty Sync went from 0.5 s to
-2 s) and made finalize run for a branch that did not exist.
+**Why the name is chosen lazily.** Choosing it at the start of every drain would
+cost several requests on every empty Sync (measured: 2 s instead of 0.5 s) and make
+finalize run for a branch that does not exist.
 
 **Why the branch keeps its own file list.** Each commit builds on the branch's
 previous commit, so the branch is a plain history of what this device sent while in
@@ -656,13 +646,13 @@ per arriving version would bury the person in copies of one disagreement. Mergin
 into the newest copy keeps one copy unless the person's own edits in it clash with
 the new version. The common ancestor is the version the copy was made from: with
 this device's version as the ancestor, every repeated edit of the same line on the
-other device clashed again and added another copy (field report, 2026-10-09). Any
+other device would clash again and add another copy. Any
 device's new version is merged; a second copy appears only when the merge fails.
 
 **Why the copy's content is measured on disk, not taken from its record.** With the
-recorded fingerprint, a copy the person edited looked unchanged, and a merge or a
-duplicate check could lose the edit. A copy made equal to the person's file by hand
-was not recognized either (field report, 2026-10-11).
+recorded fingerprint, a copy the person edited would look unchanged, and a merge or a
+duplicate check could lose the edit; a copy made equal to the person's file by hand
+would not be recognized either.
 
 **Why only the replacement is a transaction, and why the new copy decides the
 direction.** Only the replacement removes something. The direction depends on the one
@@ -671,9 +661,9 @@ and not on file times. Restoring a missing old copy into the list would point at
 nothing and make the conflict look resolved; dropping it keeps the older copies and
 the conflict.
 
-**Why only the drain writes the ledger.** The panel, the editors and the Commit
-used to apply resolutions and save the ledger themselves; with a separate Commit and
-drain that raced. Reading the disk through one rule gives everyone the same answer.
+**Why only the drain writes the ledger.** If the panel, the editors and the Commit
+applied resolutions and saved the ledger themselves, a separate Commit and drain
+would race. Reading the disk through one rule gives everyone the same answer.
 The start-up recovery of an unfinished replacement (§5.5) is the one exception: it
 completes the drain's own transaction, before anything shows or reads conflicts.
 
@@ -681,47 +671,42 @@ completes the drain's own transaction, before anything shows or reads conflicts.
 transactional rename with its own recovery. Treating a move like a deletion plus a
 new pair keeps everything resolvable with the same file operations.
 
-**Why a deletion on GitHub closes the conflict, even with an edited copy**
-(owner, 2026-11-18: "the other side withdrew its version — nothing is left to
-choose"). The other side's version was withdrawn, so there is nothing to
+**Why a deletion on GitHub closes the conflict, even with an edited copy.**
+The other side's version was withdrawn, so there is nothing to
 choose between; this device's version wins, as for any file edited here and deleted
 there. An edited copy goes to the Deleted bin like any file removed by a deletion
 from GitHub, and the bin keeps it until the next successful Sync — its short
-retention is by design. The bin's restore view is not built yet (planned), which
-the owner knows; the decision does not depend on it.
+retention is by design. The bin's restore view is not built yet (planned); the
+decision does not depend on it.
 
-**Why the re-ask covers files in conflict** (owner, 2026-11-18). A copy whose update
-was skipped once stayed at an old version for good, because the conflict's own
-record made the drain believe the file had already been asked about. A real case was
-a fault around the merge (2026-08-31: a copy record without a size tripped a check)
-that froze a copy at the first version from GitHub.
+**Why the re-ask covers files in conflict.** Without it, a copy whose update
+was skipped once would stay at an old version for good, because the conflict's own
+record makes the drain believe the file has already been asked about.
 
-**Why the accepted limits of §5.8 are not guarded** (owner, 2026-11-18). The
+**Why the accepted limits of §5.8 are not guarded.** The
 conflict editor never writes into the copy while the person works, and a newer
-version wins over an open editor anyway (2026-11-04). A guard would need repeated
+version wins over an open editor anyway. A guard would need repeated
 merges or retries for a case that ordinary use does not reach. The same holds for an
-edit made to a copy after a disk error in the middle of its replacement (owner,
-2026-11-25).
+edit made to a copy after a disk error in the middle of its replacement.
 
-**Why a new copy does not write over an existing one** (owner, 2026-11-19). A copy's name
+**Why a new copy does not write over an existing one.** A copy's name
 is the file, the device and the second of the commit. After Reset, a change of
 repository or branch, or the full resend, the same conflict comes back for the same
 version under the same name — the copy in the vault is that version's copy, with the
 person's edits, and it stays (with a real commit date only; a 1970 name proves
-nothing). Two versions from one device within one second also share a name; there
-the second copy used to be written over the first, the closing pass then removed
-"the duplicate" — the same file — and the next drain closed the conflict as "my
-version wins", silently losing the edit. Keeping the existing copy costs only the
+nothing). Two versions from one device within one second also share a name; writing
+the second copy over the first would let the closing pass remove "the duplicate" —
+the same file — and the next drain close the conflict as "my version wins", silently
+losing the edit. Keeping the existing copy costs only the
 sight of that second version.
 
-**Why Reset does not touch copies.** Renaming them (for example to
-`*.unresolved-<time>`) was considered and rejected: the files stay as they are and
-come back as synthetic conflicts, which the person resolves the usual way.
+**Why Reset does not touch copies.** The files stay as they are and come back as
+synthetic conflicts, which the person resolves the usual way; nothing more is needed.
 
 **Why every conflict decision is logged as a warning.** Birth, an updated copy, an
 unchanged copy, a second copy and an automatic close are all written to the log as
-warnings in plain words (owner, 2026-10-09): a field test could not tell from the log
-why a copy stayed, and the warning filter of the log viewer must show them.
+warnings in plain words: without them the log cannot tell why a copy
+stayed, and the warning filter of the log viewer must show them.
 
 **Why the plugin never prunes conflict branches.** Finding "abandoned" branches would
 mean guessing which device is retired. A wrong guess deletes someone's open work; a

@@ -24,8 +24,8 @@ How to read it:
   resend; §6.8 covers what a power loss adds.
 - §6.9 lists the limits and accepted risks; §6.10 shows which part keeps which of
   the promises I1–I7.
-- §6.11 holds implementation notes — code locations, tests, and the design decisions
-  with the alternatives they replaced. It can be skipped on a first reading.
+- §6.11 holds implementation notes — code locations, tests, and the design decisions.
+  It can be skipped on a first reading.
 
 ---
 
@@ -44,8 +44,7 @@ asks the engine first. Crash safety is everything that makes such a stop harmles
   the records never contradict each other in a way a later step could act on (I5).
   When they cannot be trusted at all, the engine refuses to run rather than guess
   (§6.8, "Plugin data damaged").
-- **The files the person can reach are whole as soon as the plugin starts** (owner,
-  2026-11-24). Notes, files in Obsidian's settings folder, plugin files, managed
+- **The files the person can reach are whole as soon as the plugin starts.** Notes, files in Obsidian's settings folder, plugin files, managed
   `.gitignore` files, `.gitkeep` files and conflict copies are repaired at the
   plugin's start, before the person can open them — not at the next Sync, which may
   be hours away. The engine's own records under `.runtime/` may wait for the next
@@ -57,8 +56,7 @@ asks the engine first. Crash safety is everything that makes such a stop harmles
 
 Two limits frame the chapter. A person who edits `.runtime/` by hand, or another
 program that does, brings in states the engine cannot foresee; the engine detects
-the worst of them (§6.8) and does not try to repair the rest (owner, 2026-11-24:
-"we must stop somewhere"). And GitHub is trusted: what it confirmed, it keeps.
+the worst of them (§6.8) and does not try to repair the rest. And GitHub is trusted: what it confirmed, it keeps.
 
 ### Two ways to stop
 
@@ -75,8 +73,7 @@ B, so a stop between them leaves A without B" is an (a) argument.
 down first — a forced restart, a crash of the system, a battery too worn to hold the
 load (Apple's "unexpected shutdown"), a desktop computer losing mains power. A
 shutdown the system makes itself is (a), not (b): it stops Obsidian and then writes its
-caches out, and a phone whose battery runs flat normally ends that way (owner,
-2026-11-27). Neither platform lets the plugin force a write onto storage: Obsidian
+caches out, and a phone whose battery runs flat normally ends that way. Neither platform lets the plugin force a write onto storage: Obsidian
 Mobile's file layer has no `fsync`, Obsidian on the desktop calls none (checked in
 1.14.5), and the plugin uses none. So (b) is no more a phone's case than a desktop's,
 and a desktop without a battery meets it more often. After a power loss, the last writes before it may be missing,
@@ -184,7 +181,7 @@ own file again, but nothing would redo the person's save. Today that is the root
 right after step 1, the marker the in-place way uses, holding the fingerprint of the
 new bytes, and removes it last. A backup and the file next to that marker → the file
 is kept when it hashes to the fingerprint: the save was in place and only the cleanup
-was cut off (owner, 2026-11-27). A staged copy with the marker is installed, as in the
+was cut off. A staged copy with the marker is installed, as in the
 in-place way; a file cut short falls back to the baseline rule.
 
 "The write never happened" is safe for every caller, because no caller moves on
@@ -204,7 +201,7 @@ it keeps its cursor and scroll position. Renaming would close such a tab.
 If the in-place write fails while the plugin runs (a disk error, not a kill), the
 note may be half-written. The helper writes the new bytes once more with a plain
 write and reads them back; only when they read back as the new version is the write
-done (owner, 2026-11-24). If that fails too, the staged copy and its marker stay, and
+done. If that fails too, the staged copy and its marker stay, and
 the error goes to the caller: the next start finishes the write. Until then the note
 may be cut off — and a Commit run before that start can record it as an edit (§6.9).
 
@@ -214,7 +211,7 @@ Any other staged copy — cut short, or not proven by a fingerprint — is dropp
 the note left as it is. A marker without a staged copy means the write had finished
 and only the cleanup was cut off; the marker is removed.
 
-The fingerprint in the marker exists for power loss (owner, 2026-11-23): without it,
+The fingerprint in the marker exists for power loss: without it,
 a marker that survived while the staged bytes did not would install a damaged copy
 over a good note.
 
@@ -224,7 +221,7 @@ a Commit that runs while one is left over does not record it.
 
 The plugin's own files — `main.js`, `manifest.json`,
 `styles.css` — arriving from another device use the same staged-copy-and-marker
-shape, and their marker has always held the fingerprint; they are installed at the
+shape, and their marker holds the fingerprint; they are installed at the
 next start, before the engine starts (§6.4, step 2; chapter 7).
 
 ### Two alternating copies
@@ -234,13 +231,13 @@ whole. Each is kept in two files with a counter (§1.7.1): a write replaces the 
 with the smaller counter, so the copy with the larger one — the last good state —
 survives whatever happens to the write in progress. A copy that does not parse loses
 to the other. No recovery step is needed. Reading and writing the anchor go through
-one queue (2026-11-22), so a Commit that records the repository and a drain that moves
+one queue, so a Commit that records the repository and a drain that moves
 the anchor at the same moment cannot lose each other's fields.
 
-Removing the journal when a drain completes deletes the **older** copy first (owner,
-2026-11-20). It used to delete them in a fixed order, so a stop between the two
-deletions could leave only the older copy — a state one batch behind, which the next
-drain would have taken for the last good one.
+Removing the journal when a drain completes deletes the **older** copy first, so a
+stop between the two deletions leaves the newer one. The other order could leave only
+the older copy — a state one batch behind, which the next drain would take for the
+last good one.
 
 ### Lines appended to a log
 
@@ -256,7 +253,7 @@ The recheck list is the one log that is also shortened: when the drain has answe
 some of its paths, it writes the rest to `.recheck-paths.rewriting` and moves that
 over the list. On a phone a move cannot replace an existing file, so the list is
 removed first; a stop right there would leave only the `.rewriting` file. The reader
-therefore takes the paths of both files (owner, 2026-11-20), and the next shortening
+therefore takes the paths of both files, and the next shortening
 removes both. The suffix is `.rewriting`, not the crash-safe write's `.ges-tmp`, so
 the start-up sweep never takes the file for an unfinished write of its own.
 
@@ -308,24 +305,22 @@ before they look at the other's. A Commit that finds the last batch claimed by a
 `.attempted-commit` on the oldest batch waits and never skips to a later one. Batches
 therefore leave the queue in order, and no fold lands in a batch that is being sent.
 
-The one exception is a batch that leaves the queue while the drain waits on it (owner,
-2026-11-29). Two things take a batch out with its marker up: a Commit whose batch
+The one exception is a batch that leaves the queue while the drain waits on it. Two things take a batch out with its marker up: a Commit whose batch
 ended with nothing in it, because every file in it was edited again between the
 Commit's two reads of it (below), and the repair after a failed Commit, which discards a
 batch whose metafile never finished (§6.5). The drain then takes the next batch. It
 never writes its own marker into a folder that is gone: on the computer Obsidian
 refuses that write (read from its code, 1.14.5), and on the phone it almost certainly
 does too — its write asks for no missing folder to be made (inferred, not tried on a
-device) — so before this the Sync failed there. A batch
+device) — and the Sync would fail there. A batch
 leaves the queue in one step — renamed into `push-queue-staging/` with its marker
 still up, and removed there — and is never taken apart file by file in place, where a
 waiting drain could see the marker gone while the folder still stands and claim what
 is about to vanish.
 
-Folding a Commit into the last batch rewrites its metafile with the crash-safe write
-(owner, 2026-11-22). Before that it was a plain rewrite, and a stop inside it could
-destroy every Commit already folded into the batch. The other rewrite is crash-safe
-too (2026-11-27): when a file changes between the Commit's hashing and its storing of
+Folding a Commit into the last batch rewrites its metafile with the crash-safe write:
+a stop inside a plain rewrite could destroy every Commit already folded into the
+batch. The other rewrite is crash-safe too: when a file changes between the Commit's hashing and its storing of
 contents, its entry is dropped and the metafile rewritten — new batch or fold alike.
 The next Commit records that file. When the dropped entries were all the batch held,
 the batch leaves the queue at once, as above, and the Commit counts none of them. In a
@@ -374,7 +369,7 @@ below runs only when it finds something to do, and each can itself be stopped an
 simply runs again at the next start. The order matters; the reason for each place is
 given with the step.
 
-0. **The previous copy of the plugin is waited for** (owner, 2026-11-27) — before
+0. **The previous copy of the plugin is waited for** — before
    anything touches the disk. Obsidian does not wait for a plugin's unload: after it
    is turned off and on, updated by another tool, or reloaded by its own update, the
    OLD copy's code runs on until its next await fails, while this start begins. So
@@ -382,12 +377,16 @@ given with the step.
    no write: every write it tries is refused, at the start of the write, so one already
    begun finishes whole — and then waits until no copy has a drain, a crash-safe
    write or a Commit's batch write in flight. A batch write is many writes, counted
-   together from its first step to its end, however it ends (owner, 2026-11-29):
+   together from its first step to its end, however it ends:
    refused part-way, an old copy's batch write leaves its marker up, and the repair of
    step 7 must look after that, not before — otherwise the marker stays up, and every
-   drain waits on it and takes nothing from the queue until the next start. The old
+   drain waits on it and takes nothing from the queue until the next start. Without the
+   wait, the sweep of step 9 could meet the old copy's rename-way write half-way and
+   put the old file back, or remove the file (both reproduced on a seeded disk); if it
+   was the drain's last file, the next Commit could send the old version over the
+   newer one on GitHub. The old
    copy's own unload gave its place up first and stopped its drain, its requests and
-   its worker before anything else, so the wait is about the length of one write. It has no time limit (owner); a wait over three seconds writes
+   its worker before anything else, so the wait is about the length of one write. It has no time limit; a wait over three seconds writes
    one line in the developer console, saying what it waits for. The place and the
    counts are kept where a reload does not reset them (a value shared by every copy in
    the window); a killed process starts from nothing, as it should.
@@ -409,7 +408,7 @@ given with the step.
 3. The settings and the log are opened. Nothing is repaired here.
 4. **Baseline files and the conflict ledger caught in the middle of a rename are put
    back** — a backup with no file next to it is moved back to the file's name. This
-   runs before any record is read (owner, 2026-11-24): the next step may write
+   runs before any record is read: the next step may write
    baselines, and a baseline file read as empty because only its backup was there
    would be written back with only the new rows in it, losing the rest.
 5. **The anchor is read. A self-update installed at the previous start is
@@ -440,9 +439,7 @@ given with the step.
    and resolves every staged copy, backup and marker the crash-safe write left
    (§6.3). Plugins whose files it finished are reloaded.
 10. **A conflict-copy replacement that was cut off is finished or undone** (§5.5) —
-    after the sweep, so that the copies it checks are whole. (It used to be skipped
-    while an older copy's drain was still stopping; step 0 now waits for that drain
-    before any step runs.)
+    after the sweep, so that the copies it checks are whole.
 11. **The records are checked for "Plugin data damaged"** (§6.8). If they are, a
     window says so as soon as Obsidian's layout is ready, and no automatic Sync runs.
 
@@ -450,8 +447,7 @@ When the layout is ready, a Commit or Sync that was asked while the PREVIOUS cop
 waited for its own reload runs (§6.7). Five seconds later the sync store is swept
 (unreferenced contents removed), leftover synthetic conflict copies are cleaned, and
 the start-up Sync runs if it is turned on. The delay lets Obsidian finish rewriting
-its own settings files at launch; a Sync the person starts is not delayed. (It once
-also let an older copy's drain end; step 0 waits for that now.)
+its own settings files at launch; a Sync the person starts is not delayed.
 
 **What waits for the next Commit or Sync.** Only the engine's own records under
 `.runtime/`, which nothing but a Sync acts on:
@@ -510,8 +506,8 @@ through the crash-safe write, except the renames, which are one rename each, and
 | Metafile written, some contents missing | marker up | start (or the same Commit after an error, below): each missing content is taken again from the vault if size and fingerprint match, else its entry is dropped | an entry whose file changed since is dropped; the next Commit records the file as it is now | `batch-writer.test.ts`, `get-batch.test.ts` |
 | Batch complete, marker still up | marker | start: the marker is removed | nothing | `get-batch.test.ts` |
 | Inside a fold into the last batch | the metafile's staged copy or backup, marker up | the start (or the same Commit after an error) puts a whole metafile back — `meta.json` itself if it reads, else the new staged copy, else the old backup | at worst the fold is lost, and its changes are found again | `batch-writer.test.ts` |
-| Inside the rewrite of a metafile after an entry was dropped (a file changed between the Commit's hashing and its storing of contents) | the metafile's staged copy or backup, marker up | the same as for a fold: a whole metafile is put back (the owner's 2026-11-22 decision, applied here 2026-11-27 — until then a plain write, a site the decision missed) | nothing; the dropped file is recorded by the next Commit. With the plain write, a torn metafile lost the batch, and with it the copies the Deleted bin had already handed to it | `batch-writer.test.ts` (both platforms, a new batch and a fold, killed at every write) |
-| An error inside a batch write while the plugin runs (an I/O error; a full disk) | marker up | the same Commit repairs the batch at once, with the start-up repair (owner, 2026-11-20); before that, every drain waited 30 seconds on the batch and took nothing from it or behind it until a restart. On a full disk the repair may fail too — putting a missing content back writes to the sync store again — and then the marker stays up until the next start, with the 30-second waits back (inferred from the code; there is no design for a full disk, chapter 3) | as the three rows above | `batch-writer.test.ts` (every write point), `sync2-manager.test.ts` |
+| Inside the rewrite of a metafile after an entry was dropped (a file changed between the Commit's hashing and its storing of contents) | the metafile's staged copy or backup, marker up | the same as for a fold: a whole metafile is put back | nothing; the dropped file is recorded by the next Commit. A plain write here could leave a torn metafile, which loses the batch and with it the copies the Deleted bin had already handed to it | `batch-writer.test.ts` (both platforms, a new batch and a fold, killed at every write) |
+| An error inside a batch write while the plugin runs (an I/O error; a full disk) | marker up | the same Commit repairs the batch at once, with the start-up repair; otherwise every drain would wait 30 seconds on the batch and take nothing from it or behind it until a restart. On a full disk the repair may fail too — putting a missing content back writes to the sync store again — and then the marker stays up until the next start, with the 30-second waits back (inferred from the code; there is no design for a full disk, chapter 3) | as the three rows above | `batch-writer.test.ts` (every write point), `sync2-manager.test.ts` |
 
 Only one Commit runs at a time; a request that arrives meanwhile makes it run once
 more, an error never restarts it, and none of this outlives the process, so a restart
@@ -520,9 +516,9 @@ that runs beside it. A Commit does not replay the progress log while a drain run
 that drain is appending to it and replays it at its own start — and a drain that
 starts during a Commit's replay waits for it, so a replay never removes lines a
 running drain has just written. The refresh of sizes and dates writes a baseline only if it is still the one the scan
-read, so it never puts an older version back over one a drain has just written
-(2026-11-20). And a Reset holds every Commit and Sync while it runs, and the scan stops
-between two files when the Sync is cancelled (2026-11-20), so no Commit writes after a
+read, so it never puts an older version back over one a drain has just written.
+And a Reset holds every Commit and Sync while it runs, and the scan stops
+between two files when the Sync is cancelled, so no Commit writes after a
 Reset has wiped `.runtime/`.
 
 ## 6.6 The drain: what a stop leaves behind
@@ -551,12 +547,12 @@ record without the journal's flag, which the next drain re-raises from the ledge
 The progress lines come after the journal, because they state a fact — the push is
 confirmed and the journal is on disk. The batch goes last, because a batch still in
 the queue after its push is recognized by the next drain (below). It leaves in one
-step (owner, 2026-11-30): removed in place, the folder was taken apart entry by entry
+step: removed in place, the folder would be taken apart entry by entry
 (Obsidian's desktop removal goes file by file), and while the queue held only this
 batch, a Commit that folds into the last batch could claim it in between — the
-drain's `.attempted` already gone, the metafile still there. The fold then wrote into
-a folder about to vanish, and the files it recorded left the queue with it, or the
-removal failed after a successful push. Renamed out first, the batch is either whole
+drain's `.attempted` already gone, the metafile still there. The fold would then write
+into a folder about to vanish, and the files it recorded would leave the queue with it,
+or the removal would fail after a successful push. Renamed out first, the batch is either whole
 in the queue, with the drain's marker, or not there at all, and the fold starts a new
 batch. The repair after a failed Commit, which runs while a drain may be doing this,
 leaves the staging folder and every `<id>.removed/` in it alone; at start-up the
@@ -565,10 +561,10 @@ whole staging folder goes.
 The journal is saved in the middle of a batch at one place only: when the drain
 first names the device's conflict branch, the name must be on disk before the branch
 is touched. That write takes the journal **as it is on disk** and adds the name,
-never the half-done batch in memory (owner, 2026-11-20). Saving the half-done batch
-made a restart take that batch's earlier files as already sent: a clean edit in the
-same batch as the device's first conflict never reached GitHub, and the vault phase
-wrote `main`'s version over it. Nothing else saves the journal inside a batch: a Cancel and
+never the half-done batch in memory. Saving the half-done batch
+would make a restart take that batch's earlier files as already sent: a clean edit in
+the same batch as the device's first conflict would never reach GitHub, and the vault
+phase would write `main`'s version over it. Nothing else saves the journal inside a batch: a Cancel and
 the exit after too many refused pushes save nothing, and a conflict born in the vault
 phase never reaches the journal, because nothing saves the journal once the vault
 phase has begun.
@@ -626,8 +622,7 @@ person is told so. Then:
 1. the marker is written (`.reset-in-progress`, or `.reset-keep-settings-in-progress`
    for the way that keeps the settings);
 2. a new build of the plugin that a Sync staged and the next start would install is
-   removed — markers first, then the staged files (owner, 2026-11-27: "if we restore
-   everything, we do it totally"); the plugin stays on the build it runs, and our own
+   removed — markers first, then the staged files; the plugin stays on the build it runs, and our own
    reload planned after that Sync skips itself, since nothing new is waiting;
 3. `.runtime/` is removed;
 4. the engine's records are set up anew;
@@ -659,9 +654,8 @@ baselines, which the next Sync treats as the first sync of an existing vault.
 
 Obsidian does not wait for a plugin's unload. When the plugin is turned off and on,
 updated by another tool, or reloaded by its own update, the OLD copy's code runs on —
-until its next await fails — while the NEW copy starts. The guard against two drains
-belonged to one copy and could not see the other. One mechanism closes it (owner,
-2026-11-27):
+until its next await fails — while the NEW copy starts. A guard kept inside one copy
+cannot see the other, so one mechanism spans both copies:
 
 - **The old copy stops itself first.** Its unload gives up the "current copy" place,
   cancels its drain and its Commit's scan, aborts its requests and refuses every
@@ -688,9 +682,9 @@ belonged to one copy and could not see the other. One mechanism closes it (owner
   request itself. Turned off for any other reason, nothing is carried. A Commit
   already running when the reload fires is cut off like a kill: its batch is repaired
   at the next start and the next Commit finds the rest.
-- **The old copy's reload timer dies with it.** Turned off inside that window, the old
-  copy once still fired its timer and turned the plugin back on; the timer is now
-  cancelled at unload, and a retired copy touches no plugin.
+- **The old copy's reload timer dies with it.** The timer is cancelled at unload, so
+  a copy turned off inside that window does not turn the plugin back on, and a retired
+  copy touches no plugin.
 
 What the old copy may still do: finish the one write it had begun, write its own log,
 and save the conflict editors' layout. On real GitHub, with two copies of the engine
@@ -710,13 +704,12 @@ otherwise be acted on. This section goes through the cases; what remains is in �
 
 **A staged copy cut short while its marker survived.** The marker of an in-place write
 holds the fingerprint of the staged bytes, and the start-up sweep installs the staged
-copy only when it hashes to that fingerprint (owner, 2026-11-23). Otherwise the staged
+copy only when it hashes to that fingerprint. Otherwise the staged
 copy and the marker are dropped, and the note stays as it was — the old version, if
 the in-place write had not begun. The plugin's own staged files are checked the same
 way before they are installed (chapter 7).
 
-**A progress line that outlived the write it describes** (owner, 2026-11-23, "rule
-A"). The drain writes a pulled note with the rename way, appends "this file is settled
+**Rule A: a progress line that outlived the write it describes.** The drain writes a pulled note with the rename way, appends "this file is settled
 at the new version" to the progress log, and the power fails. The line survives; the
 removal of the backup does not. At the next start the sweep finds the new note next
 to its backup, sees that the baseline is still the old version, and puts the old note
@@ -733,12 +726,11 @@ stopped. A dropped line counts as never written: the baseline stays old, and the
 drain asks GitHub again. The check reads a file only when its size equals the old
 version's, or the old size is not known.
 
-Why not the stricter rule "replay only when the disk holds the line's version"? It
-was tried first and broke an ordinary case: after a Cancel in the middle of a pull,
-the person edits a file the drain had already written; the strict rule dropped its
-line, the baseline stayed old, and the person's edit then met the newer version on
-GitHub as a conflict — with text and with binary files alike. Rule A keeps that edit an
-ordinary change.
+Any other content is replayed because of an ordinary case: after a Cancel in the
+middle of a pull, the person edits a file the drain had already written. Dropping its
+line would leave the baseline old, and the person's edit would then meet the newer
+version on GitHub as a conflict — with text and with binary files alike. Rule A keeps
+that edit an ordinary change.
 
 Rule A's price: right after an interrupted Sync, undoing a just-pulled change back to
 exactly the old text, or deleting a just-pulled new file, looks the same as the power
@@ -776,11 +768,10 @@ The anchor records which repository and branch the device syncs with (§1.5.1).
 Without it, but with baselines, a journal, a queued batch or a progress log on disk,
 the engine cannot know which repository that state belongs to; taking the
 repository from the Settings fields could run one branch's state against another
-branch and remove files from the vault (probed against real GitHub, 2026-11-22). So
+branch and remove files from the vault (probed against real GitHub). So
 the engine refuses every Commit and Sync before asking GitHub, shows "Plugin data
 damaged. Please open Settings and press [Reset] to recreate all needed data." at
-start and on every Commit or Sync, and runs no automatic Sync until a Reset (owner,
-2026-11-23). After a kill the plugin should not get there: the writers of sync state
+start and on every Commit or Sync, and runs no automatic Sync until a Reset. After a kill the plugin should not get there: the writers of sync state
 check the record first — all but one (open, §6.9) — and an interrupted Reset is
 finished at the next start. After
 a power loss it can — the write that recorded the repository on the first Sync may be
@@ -790,19 +781,18 @@ reproduced). The cost is one more Reset, never a silent switch.
 
 ## 6.9 Errors, limits and accepted risks
 
-Each limit below is stated with the condition that reaches it. "Accepted" marks the
-ones the owner decided to leave as they are.
+Each limit below is stated with the condition that reaches it. "Accepted" marks a
+limit left as it is by design.
 
 **A note cut off by a failing disk while the plugin runs.** When Obsidian's in-place
 write fails midway and the plugin's second, plain write fails as well, the note
 stays cut off until the next start, which installs the staged copy (§6.3). A Commit
 that runs before that start records the cut-off note as an edit and sends it; the
 good version is in the staged copy and in GitHub's history, and the next start's
-repair is then sent as the following change. Accepted (owner, 2026-11-24).
+repair is then sent as the following change. Accepted.
 
-**Power loss: what content checks cannot see.** Accepted as a platform limit (owner,
-2026-11-23; first written for a phone, it holds on the desktop just the same,
-2026-11-27):
+**Power loss: what content checks cannot see.** Accepted as a platform limit, on the
+phone and on the desktop alike:
 
 - the in-place write of a note cut short *and* its staged copy lost — no complete
   copy is left anywhere on the device;
@@ -821,30 +811,23 @@ sends the old version over the newer one on GitHub — the same outcome as the
 progress-log case that rule A closes (§6.8), reached by another record. Here no
 witness is left: the progress log is cleared in that same step. The newer version
 stays in GitHub's history. Inferred from the write order, not reproduced. Accepted as
-a platform limit (owner, 2026-11-27); a fix would keep the old fingerprints until the
-next start — new state, and a design of its own.
+a platform limit.
 
-**"Plugin data damaged" right after a Reset — fixed (2026-11-28).** When a drain brings a new build of
+**A staged build of the plugin and a Reset.** When a drain brings a new build of
 the plugin itself, the files are staged in the plugin's folder, and the plugin reloads
 itself about three seconds after the Sync — a cancelled one too, once something was
-staged (read in the code). A Reset between the staging and the next start of the plugin
-— pressed during that Sync, which the Reset stops first, or in those seconds; longer,
-if the reload is skipped — wipes `.runtime/`, the repository record with it, but not
-the staged files, which live outside it. The reload then installs them, and the start
-records their baselines without checking that a repository is recorded. Sync state
-without a repository is "Plugin data damaged" (§6.8): the person meets that window
-right after a Reset and has to reset once more; no file is lost, and no kill is needed.
-Reproduced on a seeded disk (2026-11-27): after the start the baseline of `main.js` is
-written and no repository is recorded. Fixed (owner, 2026-11-27): a Reset throws the
-staged build away — "if we restore everything, we do it totally". Both Resets remove
-it after writing their marker (§6.7), and the start that finishes a Reset cut off
+staged (read in the code). A Reset wipes `.runtime/`, the repository record with it,
+but not the staged files, which live outside it. Installed after the Reset, the build
+would have its baselines recorded by a start that does not check that a repository is
+recorded — sync state without a repository, "Plugin data damaged" (§6.8), right after
+the Reset (reproduced on a seeded disk). So both Resets remove the staged build after
+writing their marker (§6.7), and the start that finishes a Reset cut off
 removes it before the bootloader runs (§6.4, step 1), so no part of it is installed;
 our pending reload skips itself — only the reload a drain asked for, after staging: a
 build the start-up sweep installed itself leaves nothing staged and is still reloaded.
 The removal tries every file even after a failure, so a pair stays whole only if the
 disk refuses to remove both of its halves; that start then installs that pair — and,
-if other files' pairs are gone, only part of the build. Accepted without a guard
-(owner, 2026-11-28): whatever makes a removal fail — a read-only disk, no write right
+if other files' pairs are gone, only part of the build. Accepted without a guard: whatever makes a removal fail — a read-only disk, no write right
 in the plugin's folder, a disk error, a file another program holds open on Windows —
 stops the bootloader's rename of the same file in the same folder too, so the build
 stays staged and harms nothing. Only a refusal that holds both halves of one pair at
@@ -863,7 +846,7 @@ this write: a write in flight finishes whole (§6.7). Nothing is lost: the edito
 session, with the person's edits, is removed only after the write returns, so the next
 opening offers [Continue] again (read in the code, not run). The cost is one more
 press of [Continue] after such a kill. The `.gitignore` editor's save, where nothing
-would have asked again, is finished instead (§6.3). Accepted (owner, 2026-11-28): only
+would have asked again, is finished instead (§6.3). Accepted: only
 the `.gitignore` editor's save is finished after a stop.
 
 **A lost conflict ledger next to a surviving journal.** After a power loss, the
@@ -872,17 +855,15 @@ degrades to an untracked (synthetic) copy: the copy stays in the vault with the 
 device's version, the conflict branch is joined into `main`, and the person's next
 edit of the file goes to `main` as an ordinary change. Nothing is lost from the vault,
 and the other version is in the copy and in GitHub's history — but `main` no longer
-holds it while the person decides. Accepted (owner, 2026-11-23); pinned in
+holds it while the person decides. Accepted; pinned in
 `drain-conflicts.test.ts` ("ACCEPTED LIMIT H12").
 
 **An edit made to a conflict copy after a disk error inside its replacement**, before
-the next Sync: the redo writes the fresh copy over it (§5.5). Accepted (owner,
-2026-11-25); pinned in `drain-conflicts.test.ts` ("ACCEPTED LIMIT H13").
+the next Sync: the redo writes the fresh copy over it (§5.5). Accepted; pinned in `drain-conflicts.test.ts` ("ACCEPTED LIMIT H13").
 
 **A damaged remote content in the sync store is not replaced.** It is detected on
-every read and costs a download each time. Removing it on detection was rejected: a read that races
-a write would remove a good content that exists only on this device (owner,
-2026-11-24).
+every read and costs a download each time. It is not removed on detection: a read that
+races a write would remove a good content that exists only on this device.
 
 **The plugin's own update on a phone.** Obsidian never moves a file over an existing
 one — not on the phone, and not on the computer either: its rename checks the target
@@ -894,42 +875,28 @@ nothing of it runs to repair this, and the plugin has to be installed again — 
 kill, renaming the copy back by hand also works. A single failed install is finished
 by the same start's sweep, which checks the fingerprints; only the record of the
 update is missing then, so the own files look changed once and the drain settles
-them. Accepted for the phone (owner, 2026-11-24; chapter 7).
+them. Accepted for the phone (chapter 7).
 
-On the computer the window is closed (owner, 2026-11-30). The plugin moves the new
+On the computer the window is closed. The plugin moves the new
 `main.js` over the old one with the system's own rename, which replaces a file in one
 step, so `main.js` is never missing. Only the desktop app has that rename next to
-Obsidian; the phone has none. Until then the code assumed the computer's rename
-overwrites. The test double did, and Obsidian does not, so on a computer every
-update had gone the phone's way. If the system's rename fails (on Windows, a file
-another program holds open is refused), the update goes the phone's way as before.
+Obsidian; the phone has none. If the system's rename fails (on Windows, a file
+another program holds open is refused), the update goes the phone's way.
 Obsidian reads `main.js` from disk each time it loads the plugin, so a file replaced
 this way is what it loads.
 
 **Restoring a deleted branch whose answer was lost.** When the drain puts a branch
 deleted on GitHub back at the anchor and the answer is lost, the retry hears "already
 exists", and the drain takes that as "cannot be put back": it clears the sync state
-and sends the whole vault again (§6.7). A fix that read the branch again first was
-made and reverted: a branch deleted on GitHub was deleted on purpose, and any failure
-there is met by a full resend (owner, 2026-11-25).
+and sends the whole vault again (§6.7). The branch is not read again first: a branch
+deleted on GitHub was deleted on purpose, and any failure there is met by a full
+resend.
 
 **A start with editors open.** When the plugin is enabled in a running session or
 reloads itself after an update, the start-up sweep may move a staged copy over a note
 an open tab shows (§6.4). How Obsidian's editor reacts has not been checked on a
-device. Accepted (owner, 2026-11-27); the check on a device is an item of the manual
+device. Accepted; the check on a device is an item of the manual
 test checklist (`docs/MANUAL-TEST-CHECKLIST.md`, section 8).
-
-**The start-up sweep beside an older copy's drain — closed** (owner, 2026-11-27).
-When the plugin was restarted while a Sync wrote the vault, the new copy's sweep could
-meet the old copy's rename-way write half-way and put the OLD file back, or remove the
-file (both reproduced on a seeded disk); if it was the drain's last file, the next
-Commit could then send the old version over the newer one on GitHub. Step 0 of §6.4
-closes it: the sweep, every other step of the start and every Sync wait until the old
-copy has nothing in flight, and the old copy can start no write once the new one has
-begun. On real GitHub (two copies, both platforms, both Sync shapes): a reload in the
-middle of a pull, of a push — before the tree, before the commit, after GitHub moved
-the branch with the answer lost — and of a Commit; the vault equals GitHub and every
-change is there exactly once (§6.7).
 
 **A Reset cut off by a power loss** can end as "Plugin data damaged" (§6.8): one
 more Reset.
@@ -989,7 +956,7 @@ more Reset.
 | a batch leaving the queue in one step | `takeBatchOutOfQueue` (`get-batch.ts`): renamed to `push-queue-staging/<id>.removed/`, removed there |
 | Reset markers | `.reset-in-progress`, `.reset-keep-settings-in-progress` (in the plugin's folder, outside `.runtime/`) |
 | (a) process stop / (b) power loss | the same letters in code comments and tests |
-| H1–H18, Q4 | the defect labels of the review that produced this chapter, used in code comments, tests and commit messages |
+| H1–H18, Q4 | defect labels used in code comments, tests and commit messages |
 
 ### 6.11.3 Tests
 
@@ -1012,7 +979,7 @@ more Reset.
   one rename, on both platforms. `batch-writer.test.ts` empties a new batch and a fold,
   with and without a staging folder, and pins that the marker is never taken down in
   place; `sync2-manager.test.ts` pins that nothing then waits to be sent. The test
-  double refuses what Obsidian refuses since 2026-11-30, so the integration fixture runs
+  double refuses what Obsidian refuses, so the integration fixture runs
   on the same rules.
 - **Real GitHub.** `tests/integration/scenarios/sync2/crash-safety/crash-safety.test.ts`
   runs seven cases on the desktop and the phone shape: a failed in-place write during
@@ -1052,19 +1019,17 @@ more Reset.
 
 ### 6.11.4 Design decisions
 
-**Repair at start, not at the next Sync** (owner, 2026-11-24). Repairs used to wait
-for the next drain, which left files the person can open — a conflict copy half
-replaced, above all — in an unfinished state for hours or days. Now everything the
-person can reach is made whole at start; only `.runtime/` waits. The rejected
-alternative, keeping repairs at the drain, needed no start-up work but could show the
-person an unfinished state at any time.
+**Repair at start, not at the next Sync.** Everything the person can reach is made
+whole at start; only `.runtime/` waits. A repair left to the next drain would leave
+files the person can open — a conflict copy half replaced, above all — in an
+unfinished state for hours or days.
 
-**Check content, not write order, against power loss** (owner, 2026-11-23). Neither
+**Check content, not write order, against power loss.** Neither
 platform lets the plugin force a write onto storage (§6.1), and reading a file back right
 after writing it proves nothing against a power loss: the read comes from the same
 memory cache. (The read-back after a failed in-place write, §6.3, checks a write while
-the plugin keeps running — nothing more.) The alternative — trust the
-order of writes — holds only for (a). The fingerprints in the markers, the checks of
+the plugin keeps running — nothing more.) Write order holds only for (a). The
+fingerprints in the markers, the checks of
 replayed lines and the refusal of "Plugin data damaged" all follow from this.
 
 **Write short notes in place, up to 256 KiB.** Moving a new file over an open note
@@ -1074,14 +1039,10 @@ file takes the rename way, and a tab showing it is closed before the move and re
 after it with the cursor kept. The price is the staged copy and
 marker, and the residual case of a note cut short with its staged copy lost (§6.9).
 
-**After a failed in-place write, write again and read back** (owner, 2026-11-24).
-Moving the staged copy over the note was rejected: on a phone that move first removes
-the note, and a second failure there left no note at all during the session — which
-the next Commit would have recorded as a deletion.
-
-**Rule A** (owner, 2026-11-23): rejected alternatives were the blind replay (it let a
-power loss undo another device's change) and the strict replay (it turned an edit
-after a Cancel into a conflict); §6.8.
+**After a failed in-place write, write again and read back.** The note stays in
+place: on a phone, moving the staged copy over it would first remove the note, and a
+second failure there would leave no note at all during the session — which the next
+Commit would record as a deletion.
 
 **A damaged batch loses single entries, not the whole batch.** Batches are slices of
 time; dropping a whole batch for one bad entry would also throw away intact versions.
@@ -1092,51 +1053,38 @@ that baseline would claim a version the vault does not hold. Every such skip tak
 file out of the tracked files and adds it to the recheck list; new code that skips a
 file must do the same.
 
-**Never remove a conflict copy that does not match its mark** (owner, 2026-11-24): a
+**Never remove a conflict copy that does not match its mark**: a
 torn copy cannot be told from an edited one, and losing an edit is worse than keeping
 a torn copy that the next drain rewrites.
 
-**Count running drains outside the plugin instance** (2026-11-24). Obsidian calls a
+**Count running drains outside the plugin instance.** Obsidian calls a
 plugin's unload without waiting for it, so after a reload the old instance's drain
 can still be running while the new instance starts. A count on the plugin instance
 would read zero; a process-wide value sees the old drain, and a killed process
-starts from zero, as it should. It was read in one place only; since 2026-11-27 it is
-one of the two things the new copy's start waits for (§6.7).
+starts from zero, as it should. The new copy's start waits on it (§6.4, step 0).
 
-**Wait for the old copy, and lock it out — one mechanism, not a guard per step**
-(owner, 2026-11-27). The guard against two drains was a field of ONE copy's manager
-and could not see the other copy; what protected the window was a five-second pause
-before the automatic Sync (a guess, not a wait) and the drain count read by one
-recovery. The owner's words: "if something hangs in our folders without our consent,
-it is a catastrophe". Hence a wait with no time limit at the very start, a lock that
-refuses every write of the retired copy, and an unload that stops everything before
-its one await. A file marker was considered and not taken: it answers "did a drain
-die mid-run" (the batch's `.attempted` already does), not "is one alive right now" —
-a killed process would leave it behind.
+**Wait for the old copy, and lock it out — one mechanism, not a guard per step.** A
+guard kept in one copy's manager cannot see the other copy, and a pause is a guess,
+not a wait. Only the current copy may write. Hence a wait with no time limit at the very start, a lock that refuses every write
+of the retired copy, and an unload that stops everything before its one await. The
+counts live in memory, not in a file marker: a marker answers "did a drain die
+mid-run" (the batch's `.attempted` already does), not "is one alive right now" — a
+killed process would leave it behind.
 
-**Refuse instead of adopting the Settings fields** (owner, 2026-11-23). With the
-repository record lost and sync state left, the plugin once took the Settings fields
-as the repository; with another branch named there, the vault lost files (probed). Any
-guess is worse than one more Reset.
+**Refuse instead of adopting the Settings fields.** With the
+repository record lost and sync state left, taking the Settings fields as the
+repository would, with another branch named there, remove files from the vault
+(probed against real GitHub). Any guess is worse than one more Reset.
 
 **Settle a self-update before the sweep.** The sweep decides a file with a backup by
 its baseline; the self-update's baseline must therefore be written first, or a power
-loss could put the old build back. Moving the settle after the sweep was considered
-for another reason (a baseline file read before it was put back) and rejected for
-this one; putting store files back first (§6.4, step 4) solved that instead.
+loss could put the old build back. A baseline file caught in the middle of a rename
+is put back before both (§6.4, step 4).
 
 **Let the platform choose the branch.** Where a phone refuses to move a file over an
 existing one — the recheck list, the plugin's own update — the code tries the move
 first and falls back to "remove, then move" only when the move is refused. There is no
 platform check: one code path, and the platform's answer decides which branch runs.
 
-**No "batch done" marker.** The design planned a marker between the journal save and
-the removal of the batch folder, so that a restart could skip a batch it had already
-finished. It was not built: it is an optimisation, not a condition of correctness. A
-stop there costs one repeat of the batch with its reads from GitHub, which then finds
-nothing to send (§6.6).
-
-**Removed rather than kept "just in case"** (owner, 2026-11-25): a hook that ran
-between the two halves of the crash-safe write and that no caller used; an option to
-keep the self-update backup that nothing set; a self-update path without a
-fingerprint; the acceptance of an empty marker. No legacy states are supported.
+**No legacy states are supported.** Recovery knows only the files and markers this
+chapter describes.
