@@ -2329,15 +2329,18 @@ export default class GitHubSyncPlugin extends Plugin {
       //   false           → drain only (resumeQueue)
       // The [Commit] ribbon button is the user's separate path
       // for enqueueing when the master toggle is false.
+      // "busy" = another run held the claim: this call drained nothing, and
+      // the drain-outcome flags below still describe that earlier drain.
+      let ran: "done" | "busy";
       if (forceCommit || (this.settings.syncStartsWithCommit ?? true)) {
-        await this.sync2Manager.syncAll();
+        ran = await this.sync2Manager.syncAll();
         // §35: a successful sync does NOT clear the expired latch — only a
         // Remote-Repository settings edit does (see settings/tab.ts). SET on an
         // auth error below.
       } else {
         // A user's drain-only Sync ends in the full summary (owner,
         // 2026-10-31); a background one keeps the short "Sync done".
-        await this.sync2Manager.resumeQueue({ summary: !background });
+        ran = await this.sync2Manager.resumeQueue({ summary: !background });
         // E1: never CLEAR the token latch on a drain-only path: an empty
         // drain makes one head read and nothing else, so its success is
         // weak evidence — and an empty interval tick must not wipe a real
@@ -2349,8 +2352,10 @@ export default class GitHubSyncPlugin extends Plugin {
       // anything. Nor one that was cancelled or failed without a throw:
       // until 2026-11-20 only the cancel signal, left up by accident,
       // stopped the step there. Costs one small LOCAL read when there is
-      // nothing pending, which is every sync but one.
-      if (!this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
+      // nothing pending, which is every sync but one. Not after "busy":
+      // the flags would be another drain's, and the step would push beside
+      // a live drain.
+      if (ran === "done" && !this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
         await this.cleanupMigratedGitignoresOnRemote();
       }
     } catch (err) {
@@ -2413,14 +2418,14 @@ export default class GitHubSyncPlugin extends Plugin {
     // reminder: that one lets an automatic run through anyway.
     if (!(await this.gitignoreGate("auto"))) return;
     try {
-      await this.sync2Manager.resumeQueue();
+      const ran = await this.sync2Manager.resumeQueue();
       // §35: drain-only path — never CLEAR here (an empty queue makes no authed
       // call; a successful sync never clears the latch anyway). SET on an auth
       // error below.
       // DOT-FILES §8.1.6, on the same terms as in sync() (owner, 2026-12-02):
       // a device that never runs a full Sync must not keep the nested
-      // .gitignore files on GitHub for good.
-      if (!this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
+      // .gitignore files on GitHub for good. Not after "busy" (see sync()).
+      if (ran === "done" && !this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
         await this.cleanupMigratedGitignoresOnRemote();
       }
     } catch (err) {
@@ -4610,11 +4615,11 @@ export default class GitHubSyncPlugin extends Plugin {
     if (this.gateOnTokenExpired("user")) return;
     if (!(await this.confirmPendingConflictsBeforeSync())) return;
     try {
-      await this.sync2Manager.resumeQueue({ summary: true }); // the full summary (owner, 2026-10-31)
+      const ran = await this.sync2Manager.resumeQueue({ summary: true }); // the full summary (owner, 2026-10-31)
       // §35: drain-only path — a successful sync never clears the latch. SET on
       // an auth error below.
       // DOT-FILES §8.1.6, on the same terms as in sync() (owner, 2026-12-02).
-      if (!this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
+      if (ran === "done" && !this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
         await this.cleanupMigratedGitignoresOnRemote();
       }
     } catch (err) {

@@ -16,7 +16,7 @@ import { describe, expect, it } from "vitest";
 import GitHubSyncPlugin from "../src/main";
 
 function makePlugin(
-  last: { cancelled: boolean; failed: boolean; throws?: boolean },
+  last: { cancelled: boolean; failed: boolean; throws?: boolean; busy?: boolean },
   startsWithCommit = true,
 ) {
   const p = Object.create(GitHubSyncPlugin.prototype) as any;
@@ -36,10 +36,12 @@ function makePlugin(
   p.sync2Manager = {
     isSyncBusy: () => false,
     recordDrainError: () => {},
-    syncAll: async () => "done",
+    // "busy": another drain holds the claim, so THIS call drained nothing
+    // and the two flags below still describe an earlier drain.
+    syncAll: async () => (last.busy ? "busy" : "done"),
     resumeQueue: async () => {
       if (last.throws) throw new Error("drain threw");
-      return "done";
+      return last.busy ? "busy" : "done";
     },
     wasLastDrainCancelled: () => last.cancelled,
     wasLastDrainFailed: () => last.failed,
@@ -65,6 +67,12 @@ describe("🔑 the remote .gitignore cleanup runs only after a successful drain"
 
     it(`${shape}, failed → no cleanup`, async () => {
       const { p, cleanups } = makePlugin({ cancelled: false, failed: true }, startsWithCommit);
+      await p.sync();
+      expect(cleanups()).toBe(0);
+    });
+
+    it(`${shape}, another drain was running ("busy") → no cleanup`, async () => {
+      const { p, cleanups } = makePlugin({ cancelled: false, failed: false, busy: true }, startsWithCommit);
       await p.sync();
       expect(cleanups()).toBe(0);
     });
@@ -95,6 +103,12 @@ describe("🔑 …and after the other two drains, on the same terms", () => {
 
     it(`${name}, failed → no cleanup`, async () => {
       const { p, cleanups } = makePlugin({ cancelled: false, failed: true });
+      await p[method]();
+      expect(cleanups()).toBe(0);
+    });
+
+    it(`${name}, another drain was running ("busy") → no cleanup`, async () => {
+      const { p, cleanups } = makePlugin({ cancelled: false, failed: false, busy: true });
       await p[method]();
       expect(cleanups()).toBe(0);
     });
