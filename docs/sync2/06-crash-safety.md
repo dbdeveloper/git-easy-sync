@@ -1086,5 +1086,4 @@ existing one — the recheck list, the plugin's own update — the code tries th
 first and falls back to "remove, then move" only when the move is refused. There is no
 platform check: one code path, and the platform's answer decides which branch runs.
 
-**No legacy states are supported.** Recovery knows only the files and markers this
-chapter describes.
+**No legacy states are supported.**

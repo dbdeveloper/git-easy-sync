@@ -1040,9 +1040,10 @@ would be a conflict (row 5). Comparing with the device's own baselines keeps a r
 base for every file the device has synced before, so a rewritten history costs
 nothing more than one larger request.
 
-**Why a very large repository stops the drain.** The full file list is one request,
-limited to about 7 MB. The plugin is built for vaults of up to about 20 000 files; beyond
-that it stops with a clear message rather than syncing part of the vault.
+**Why a very large repository stops the drain.** GitHub cuts the full file list off
+at about 7 MB, and a cut list would read every missing file as deleted. The plugin is
+built for vaults of up to about 20 000 files; beyond that it stops with a clear message
+rather than syncing part of the vault.
 
 **Why finalize does not read the head again.** A fresh read would let the merge
 commit sit on top of whatever another device had just pushed, and the anchor would

@@ -127,8 +127,8 @@ it is never read or merged by another device.
 **Created when first needed.** The name is chosen the first time the drain has to
 ask whether a version is already on the branch (below), and it is written into the
 drain journal *before* the first request that touches the branch, so a kill can
-never leave a branch whose name the device does not know. (After a power loss on a
-phone that save can be lost while the branch exists — chapter 6, §6.1.) Between drains the name is
+never leave a branch whose name the device does not know. (After a power loss
+that save can be lost while the branch exists — chapter 6, §6.1.) Between drains the name is
 kept in the anchor record (§1.5.1). A drain with nothing for the branch never chooses
 a name, so an empty Sync costs no extra request for it. A new branch starts at the head of `main` the drain already
 holds (§4.9): it shares `main`'s history, which GitHub needs to compare the two.

@@ -1175,13 +1175,13 @@ writer stores exactly the bytes the scan fingerprinted, and the file is read onc
 1–15 ms at the 99th percentile, measured.
 
 **The conflict branch is the reference while the conflict is in force.** Compared
-with `main`'s version, the untouched file would be recorded on every timer tick. Once
-the conflict is resolved, `main` is the reference again, so the resolution is not
-delayed by one Sync.
+with the baseline — `main`'s version — the untouched file would be recorded on every
+Commit. Once the conflict is resolved, the baseline is the reference again, so the
+decision reaches `main` in the same Sync (§3.3).
 
 **The Commit replays the progress log before its scan.** Otherwise the files an
 interrupted drain had already settled with GitHub would be recorded as the person's
-own edits — hundreds of files as "added" (§3.2).
+own edits (§3.2).
 
 **A deletion already queued is not recorded again; a new file's deletion is found
 from the queue.** Otherwise each Commit before the next drain would write one more
@@ -1200,9 +1200,9 @@ the drain's 1 MB limit for content inside the file list.
 
 **Markers; a batch made outside the queue; only the Commit adds batches.** Each side
 writes before it reads — the idea of Peterson's two-flag lock — so the Commit never
-waits, not even while a drain is on the network. A batch is made in the staging folder
-and enters the queue in one step after its marker, so a drain never takes a half-made
-batch for a crashed Commit's leftover. The drain adds no batches of its own, not even
+waits, not even while a drain is on the network. A batch's folder is made outside the
+queue with its marker already in it and enters the queue with one rename, so a drain
+never sees a batch without its marker (§3.8). The drain adds no batches of its own, not even
 for conflict resolutions, which keeps the marker argument whole (chapter 5).
 
 **A batch leaves the queue in one step; a waiting drain takes the next one.** The
@@ -1210,9 +1210,9 @@ queue never holds a half-emptied batch, nor an empty one that would show `↑ 1`
 the next Sync, and a drain whose batch was discarded goes on with the next one.
 
 **"Committed N files" counts what was written; an id is never below the queue's last
-while the date stays the clock.** The count is what the batches hold, so it cannot
-overcount or leave an empty batch behind. The id keeps the queue in order when the
-clock goes back; the date still shows when the Commit ran.
+while the date stays the clock.** The count is what made it into a batch, so a
+change that was dropped is never counted (§3.8). The id keeps the queue in order when
+the clock goes back; the date still shows when the change was recorded (§3.7).
 
 **The Commit's moment is git's author and committer date**, as in the commit message.
 With the moment of sending, a device that synced later would win the newest-edit rule.
