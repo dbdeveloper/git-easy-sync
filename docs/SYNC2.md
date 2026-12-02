@@ -338,7 +338,7 @@ two terms in the table above that this overview does not use — *blob SHA* and
 | 7 | [Plugins and Obsidian Versions](./sync2/07-plugins.md) | Syncing plugins between devices with different Obsidian versions | not yet written |
 | 8 | [Platform Contracts and Performance](./sync2/08-platform-performance.md) | Mobile constraints, threads, limits, scale | not yet written |
 | 9 | [What the User Sees](./sync2/09-user-facing.md) | Notices, progress, the log, errors | not yet written |
-| 10 | [Reference](./sync2/10-reference.md) | Glossary, module map, old-to-new section map | not yet written |
+| 10 | [Reference](./sync2/10-reference.md) | Terms, module map, rules and tests, old-to-new section map | filled chapter by chapter: chapters 0, 1 and 3–6 |
 
 The conflict model of §0.4 — conflict copies, the private conflict branch, keeping
 every version — is worked through in depth, with scenarios, in a companion text,
