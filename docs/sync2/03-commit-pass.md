@@ -1005,11 +1005,14 @@ Limits and accepted risks:
   conflict, never a loss (chapter 4, §4.3, row 5; inferred from the code — the test on
   real GitHub covers only the unchanged case).
 - **A file that leaves the synchronized set and comes back has no baseline** (§3.4)
-  — *Sync configs* turned off and on again, say. The next Commit records it as new and
-  sends its unchanged content once more; if another device changed it in between, the
-  drain finds two versions and no common base — a conflict, never a loss (chapter 4,
-  §4.3, row 5; inferred from the code — the test on real GitHub, I10, covers only the
-  unchanged case).
+  — a `.gitignore` rule added and removed again, say. The next Commit records it as
+  new and sends its unchanged content once more; if another device changed it in
+  between, the drain finds two versions and no common base — a conflict, never a loss
+  (chapter 4, §4.3, row 5; inferred from the code — the test on real GitHub, I10,
+  covers only the unchanged case). Inside the settings folder — *Sync configs*
+  turned off and on again — there is no conflict: with no base, the repository's
+  version wins (chapter 4, §4.3, "Obsidian's settings folder"), and the local version
+  is replaced, with a warning in the log.
 - **A stopped scan leaves small traces** (§3.4), which the next scan and sweep clear.
 - **The counter has three cosmetic gaps.** A fold does not advance it by the
   deletions it records. The extra run after a bell does not repeat the opening line.

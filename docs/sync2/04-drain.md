@@ -171,7 +171,7 @@ The rules are tried in this order:
 | 8 | Local changed it, remote deleted it | Local: an edit beats a deletion. |
 | 9 | Local deleted it, remote changed it | **Conflict.** |
 | 10 | Both changed it, and either version is larger than the auto-merge limit | **Conflict.** |
-| 11 | Both changed it | A **three-way merge** of the text; a conflict if the edits overlap or if the file is not text. |
+| 11 | Both changed it | A **three-way merge** of the text; a conflict if the edits touch the same line or neighbouring lines, or if the file is not text. |
 
 Some explanations:
 
@@ -540,7 +540,11 @@ part changes nothing would be judged empty, and its earlier changes lost.
 ### The commit
 
 The commit has the head as its only parent. Its message is
-`Sync at <local time and offset> (<device name>)`. Its date is the moment the Commit
+`Sync at <local time and offset> (<device name>)`, and the format is not a setting:
+the plugin reads the message back. History takes from it which device made each
+version and when, and a conflict copy is named after the device that sent the other
+version (chapter 5, §5.4); a message in another format would give the device as
+`unknown`. Its date is the moment the Commit
 recorded the batch, not the moment of sending: a batch made offline on Monday and
 sent on Wednesday is dated Monday. The commit's author is the name and email from the
 settings. When those fields are empty, the plugin fills them once from the GitHub
@@ -792,9 +796,11 @@ A few cases are handled on the way:
   records the original name, so the next Commit sees the original as deleted and the
   new name as added: on GitHub the file is renamed, and every device agrees again.
 - **Files the drain never removes.** A received deletion is not applied to the
-  plugin's own folder (`<configDir>/plugins/git-easy-sync/`), to the `.gitignore`
-  files the plugin manages, or to files directly inside configDir (chapter 2). The
-  file's baseline is still removed, so the next Commit finds it as a new file and
+  plugin's own folder (`<configDir>/plugins/git-easy-sync/`), to the root
+  `.gitignore` and `<configDir>/.gitignore`, or to files directly inside configDir
+  (chapter 2). (The plugin also manages `<configDir>/plugins/.gitignore`, but that
+  file never reaches GitHub: its first rule hides it.) The file's baseline is still
+  removed, so the next Commit finds it as a new file and
   sends it back: these files protect the plugin and the vault, and are restored on
   purpose. Such a refused deletion is not reported as received, and it does not
   count as removing a plugin.
