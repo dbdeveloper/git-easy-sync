@@ -2417,6 +2417,12 @@ export default class GitHubSyncPlugin extends Plugin {
       // §35: drain-only path — never CLEAR here (an empty queue makes no authed
       // call; a successful sync never clears the latch anyway). SET on an auth
       // error below.
+      // DOT-FILES §8.1.6, on the same terms as in sync() (owner, 2026-12-02):
+      // a device that never runs a full Sync must not keep the nested
+      // .gitignore files on GitHub for good.
+      if (!this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
+        await this.cleanupMigratedGitignoresOnRemote();
+      }
     } catch (err) {
       void this.logger.error("Interval drain failed", `${err}`);
       this.sync2Manager.recordDrainError(err);
@@ -4607,6 +4613,10 @@ export default class GitHubSyncPlugin extends Plugin {
       await this.sync2Manager.resumeQueue({ summary: true }); // the full summary (owner, 2026-10-31)
       // §35: drain-only path — a successful sync never clears the latch. SET on
       // an auth error below.
+      // DOT-FILES §8.1.6, on the same terms as in sync() (owner, 2026-12-02).
+      if (!this.sync2Manager.wasLastDrainCancelled() && !this.sync2Manager.wasLastDrainFailed()) {
+        await this.cleanupMigratedGitignoresOnRemote();
+      }
     } catch (err) {
       this.logger?.error("Upload-only command failed", {
         err: describeError(err),

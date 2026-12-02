@@ -15,7 +15,10 @@
 import { describe, expect, it } from "vitest";
 import GitHubSyncPlugin from "../src/main";
 
-function makePlugin(last: { cancelled: boolean; failed: boolean }, startsWithCommit = true) {
+function makePlugin(
+  last: { cancelled: boolean; failed: boolean; throws?: boolean },
+  startsWithCommit = true,
+) {
   const p = Object.create(GitHubSyncPlugin.prototype) as any;
   p.settings = { syncStartsWithCommit: startsWithCommit };
   p.isConfigured = () => true;
@@ -23,6 +26,7 @@ function makePlugin(last: { cancelled: boolean; failed: boolean }, startsWithCom
   p.connectionGate = async () => true;
   p.gateOnTokenExpired = () => false;
   p.confirmPendingConflictsBeforeSync = async () => true;
+  p.gitignoreGate = async () => true;
   p.learnGitIdentityOnce = async () => {};
   p.logger = { info() {}, warn() {}, error() {} };
   p.conflictAnalyzer = null;
@@ -33,7 +37,10 @@ function makePlugin(last: { cancelled: boolean; failed: boolean }, startsWithCom
     isSyncBusy: () => false,
     recordDrainError: () => {},
     syncAll: async () => "done",
-    resumeQueue: async () => "done",
+    resumeQueue: async () => {
+      if (last.throws) throw new Error("drain threw");
+      return "done";
+    },
     wasLastDrainCancelled: () => last.cancelled,
     wasLastDrainFailed: () => last.failed,
   };
@@ -59,6 +66,42 @@ describe("🔑 the remote .gitignore cleanup runs only after a successful drain"
     it(`${shape}, failed → no cleanup`, async () => {
       const { p, cleanups } = makePlugin({ cancelled: false, failed: true }, startsWithCommit);
       await p.sync();
+      expect(cleanups()).toBe(0);
+    });
+  }
+});
+
+// The other two drains run the cleanup too (owner, 2026-12-02): the
+// automatic drain without a Commit, and "Pull … push stored commits".
+// Otherwise a device that never runs a full Sync would keep the nested
+// .gitignore files on GitHub for good.
+describe("🔑 …and after the other two drains, on the same terms", () => {
+  const drains = [
+    ["the automatic drain without a Commit", "backgroundDrain"],
+    ["Pull … push stored commits", "uploadOnly"],
+  ] as const;
+  for (const [name, method] of drains) {
+    it(`${name}, ok → the cleanup runs`, async () => {
+      const { p, cleanups } = makePlugin({ cancelled: false, failed: false });
+      await p[method]();
+      expect(cleanups()).toBe(1);
+    });
+
+    it(`${name}, cancelled → no cleanup`, async () => {
+      const { p, cleanups } = makePlugin({ cancelled: true, failed: false });
+      await p[method]();
+      expect(cleanups()).toBe(0);
+    });
+
+    it(`${name}, failed → no cleanup`, async () => {
+      const { p, cleanups } = makePlugin({ cancelled: false, failed: true });
+      await p[method]();
+      expect(cleanups()).toBe(0);
+    });
+
+    it(`${name}, threw → no cleanup`, async () => {
+      const { p, cleanups } = makePlugin({ cancelled: false, failed: false, throws: true });
+      await p[method]();
       expect(cleanups()).toBe(0);
     });
   }
