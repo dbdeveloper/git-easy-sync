@@ -18,7 +18,7 @@ describe("FolderJournal — marks, ancestor collapse", () => {
     j.mark("notes");
     j.mark("a/b");
     expect(sorted(j)).toEqual(["a/b", "notes"]);
-    expect(j.size).toBe(2);
+    expect([...j.paths()].length).toBe(2);
   });
 
   it("🔑 a folder under a marked ancestor (at ANY depth) is not added", () => {
@@ -50,7 +50,7 @@ describe("FolderJournal — marks, ancestor collapse", () => {
     const j = new FolderJournal();
     j.mark("");
     j.mark("/");
-    expect(j.size).toBe(0);
+    expect([...j.paths()].length).toBe(0);
   });
 
   it("paths are normalized: no leading or trailing slash", () => {
@@ -68,7 +68,7 @@ describe("FolderJournal — the commit's snapshot (I21)", () => {
     j.mark("b/c");
     const snap = j.take();
     expect([...snap].sort()).toEqual(["a", "b/c"]);
-    expect(j.size).toBe(0);
+    expect([...j.paths()].length).toBe(0);
   });
 
   it("🔑 marks made during the commit survive — they go to the new set", () => {

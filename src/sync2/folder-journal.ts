@@ -28,11 +28,6 @@ function segmentsOf(path: string): string[] {
 
 export default class FolderJournal {
   private root: Node = newNode();
-  private count = 0;
-
-  get size(): number {
-    return this.count;
-  }
 
   mark(path: string): void {
     const segs = segmentsOf(path);
@@ -48,10 +43,8 @@ export default class FolderJournal {
       node = next;
     }
     if (node.marked) return;
-    this.count -= countMarked(node);
     node.marked = true;
     node.children = new Map(); // descendants are covered now
-    this.count += 1;
   }
 
   // Every marked folder, without leading or trailing slash.
@@ -75,7 +68,6 @@ export default class FolderJournal {
   take(): string[] {
     const out = [...this.paths()];
     this.root = newNode();
-    this.count = 0;
     return out;
   }
 
@@ -84,15 +76,4 @@ export default class FolderJournal {
   restore(paths: Iterable<string>): void {
     for (const p of paths) this.mark(p);
   }
-}
-
-function countMarked(node: Node): number {
-  let n = 0;
-  const stack = [node];
-  while (stack.length > 0) {
-    const cur = stack.pop()!;
-    if (cur.marked) n += 1;
-    for (const child of cur.children.values()) stack.push(child);
-  }
-  return n;
 }

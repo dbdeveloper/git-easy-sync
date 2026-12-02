@@ -1753,20 +1753,9 @@ export default class GitHubSyncPlugin extends Plugin {
       // WARN (ARCHITECTURE "Log levels"): a file changed without a person.
       onWritten: (path) =>
         this.logger.warn("Managed .gitignore written by the plugin (its blocks added, repaired or re-versioned)", { path }),
-      // DOT-FILES §3.1.3. Everything here is logged; only the case we
-      // cannot fix ourselves reaches the user, because only they can
-      // finish it — we refuse to guess where a damaged section ended,
-      // since the text below a marker is theirs.
+      // DOT-FILES §3.1.3. Everything here is logged.
       onAnomaly: (report) => {
         this.logger.warn("gitignore section anomaly", report);
-        if (report.anomaly === "orphan-unrepairable") {
-          new Notice(
-            `${report.path}: a damaged git-easy-sync block is still in ` +
-              `this file. Please remove it by hand — the plugin will not ` +
-              `guess where it ended.`,
-            10000,
-          );
-        }
       },
     });
     const conflictStoreV2 = new ConflictStoreV2({

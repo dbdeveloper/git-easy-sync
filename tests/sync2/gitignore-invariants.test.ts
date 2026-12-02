@@ -36,6 +36,14 @@ import { calculateGitBlobSHA } from "../../src/utils";
 
 const CONFIG_DIR = ".obsidian";
 const SELF = "git-easy-sync";
+
+// What the seed store recorded for `p`, read from its file — the store
+// itself has no getter (production asks `matches`).
+function seedOf(f: { root: string }, p: string): string | undefined {
+  const file = path.join(f.root, CONFIG_DIR, "plugins", SELF, ".runtime", "gitignore-seeds.json");
+  if (!fs.existsSync(file)) return undefined;
+  return (JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>)[p];
+}
 // §5.11 — the version this fixture stamps into the BEGIN markers.
 // PINNED, not `manifest.version`: these tests assert bytes, and reading
 // the shipped version would rewrite every expectation on each release.
@@ -369,8 +377,8 @@ describe("§8.0 seed markers", () => {
     const f = await fresh();
     await f.inv.enforce();
 
-    const rootSha = f.seeds.get(".gitignore");
-    const cdSha = f.seeds.get(`${CONFIG_DIR}/.gitignore`);
+    const rootSha = seedOf(f, ".gitignore");
+    const cdSha = seedOf(f, `${CONFIG_DIR}/.gitignore`);
     expect(rootSha).toBeDefined();
     expect(cdSha).toBeDefined();
     // The recorded sha is the git blob sha of what is actually on disk
@@ -387,27 +395,27 @@ describe("§8.0 seed markers", () => {
     const f = await fresh();
     await f.inv.enforce();
     expect(
-      f.seeds.get(`${CONFIG_DIR}/plugins/${SELF}/.gitignore`),
+      seedOf(f, `${CONFIG_DIR}/plugins/${SELF}/.gitignore`),
     ).toBeUndefined();
   });
 
   it("a user edit OUTSIDE our block drops the claim on the next pass", async () => {
     const f = await fresh();
     await f.inv.enforce();
-    expect(f.seeds.get(".gitignore")).toBeDefined();
+    expect(seedOf(f, ".gitignore")).toBeDefined();
 
     // enforce() deliberately leaves user content alone, so the file is
     // no longer ours — the claim must go, and the path returns to
     // ordinary rules (including a legitimate conflict).
     fs.appendFileSync(rootPath(f.root), "\n# mine\n*.bak\n");
     await f.inv.enforce();
-    expect(f.seeds.get(".gitignore")).toBeUndefined();
+    expect(seedOf(f, ".gitignore")).toBeUndefined();
   });
 
   it("a plugin upgrade that rewrites the block KEEPS the claim — the file is still 100% ours", async () => {
     const f = await fresh();
     await f.inv.enforce();
-    const first = f.seeds.get(".gitignore");
+    const first = seedOf(f, ".gitignore");
 
     // Simulate the upgrade shape: the on-disk block drifts from
     // canonical, enforce() rewrites it, and the result is again
@@ -420,7 +428,7 @@ describe("§8.0 seed markers", () => {
     );
     await f.inv.enforce();
 
-    expect(f.seeds.get(".gitignore")).toBe(first);
+    expect(seedOf(f, ".gitignore")).toBe(first);
   });
 
   it("a user edit INSIDE our block leaves the file ours-plus-theirs → no claim", async () => {
@@ -434,20 +442,20 @@ describe("§8.0 seed markers", () => {
       `${INVARIANTS_BEGIN}\nhand-written\n${INVARIANTS_END}\n# theirs\n*.zip\n`,
     );
     await f.inv.enforce();
-    expect(f.seeds.get(".gitignore")).toBeUndefined();
+    expect(seedOf(f, ".gitignore")).toBeUndefined();
   });
 
   it("markers survive a restart — a fresh store reads them back", async () => {
     const f = await fresh();
     await f.inv.enforce();
-    const sha = f.seeds.get(".gitignore");
+    const sha = seedOf(f, ".gitignore");
 
     const reopened = new GitignoreSeedStore({
       vault: f.vault as unknown as import("obsidian").Vault,
       selfPluginId: SELF,
     });
     await reopened.load();
-    expect(reopened.get(".gitignore")).toBe(sha);
+    expect(sha).toBeDefined();
     expect(reopened.matches(".gitignore", sha!)).toBe(true);
     expect(reopened.matches(".gitignore", "deadbeef")).toBe(false);
   });
@@ -722,7 +730,7 @@ describe("§5.11 the yield: a section stamped by a NEWER plugin is left alone", 
     fs.writeFileSync(path.join(f.root, ".gitignore"), newerRootFile());
     await f.seeds.load();
     await f.inv.enforce();
-    expect(f.seeds.get(".gitignore")).toBeUndefined();
+    expect(seedOf(f, ".gitignore")).toBeUndefined();
   });
 
   // Owner, 2026-10-25: <self>/.gitignore is OURS OUTRIGHT — two constants

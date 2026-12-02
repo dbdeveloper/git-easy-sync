@@ -91,10 +91,6 @@ export interface AssembleResult {
   // Texts of lines deleted because they duplicated one of ours. The
   // caller logs these — see the note on presupposition (2).
   removed: string[];
-  // BEGIN markers whose interior was dropped because both of that
-  // section's markers were found. Informational only — the drop is
-  // unconditional, not a mode.
-  replacedSections: string[];
 }
 
 // git ignores trailing whitespace in a pattern unless it is escaped, so
@@ -178,15 +174,14 @@ function purge(
 function dropSectionInterior(
   lines: string[],
   section: ManagedSection,
-): boolean {
+): void {
   const b = lines.findIndex((l) => section.beginPattern.test(norm(l)));
-  if (b < 0) return false;
+  if (b < 0) return;
   const e = lines.findIndex(
     (l, i) => i > b && norm(l) === norm(section.end),
   );
-  if (e < 0) return false;
+  if (e < 0) return;
   if (e - b > 1) lines.splice(b + 1, e - b - 1);
-  return true;
 }
 
 // Place one section's lines at consecutive positions starting at `at`.
@@ -244,28 +239,6 @@ function placeBottom(
     const until = () => lines.length - k - (inPlace ? 1 : 0);
     purge(lines, matches, lowerBound, until);
     if (!inPlace) lines.splice(lines.length - k, 0, line);
-  }
-}
-
-// Delete a section that must not be in this file at all: the marker
-// pair and everything between it.
-//
-// A LONE marker takes only that line. The body it introduced is left
-// where it is — deleting an unbounded span on a guess is how the block
-// model's orphan repair ended up refusing to act at all, and here the
-// stray lines are at worst inert text in a file that is about to be
-// rewritten anyway.
-function dropSectionEntirely(lines: string[], section: ManagedSection): void {
-  const isBegin = (l: string) => section.beginPattern.test(norm(l));
-  const b = lines.findIndex(isBegin);
-  const e = lines.findIndex((l, i) => i > b && sameLine(l, section.end));
-  if (b >= 0 && e > b) {
-    lines.splice(b, e - b + 1);
-    return;
-  }
-  for (const matches of [isBegin, (l: string) => sameLine(l, section.end)]) {
-    const i = lines.findIndex(matches);
-    if (i >= 0) lines.splice(i, 1);
   }
 }
 
@@ -336,19 +309,12 @@ export function assembleManagedSections(
   sections: {
     invariants?: ManagedSection;
     final?: ManagedSection;
-    // Sections that must NOT exist in this file. `<configDir>/.gitignore`
-    // carries a `final` section and no `invariants` one BY DESIGN
-    // (§3.1.1) — but an older version put one there, and leaving it
-    // would keep its per-device lines in force ABOVE the section that is
-    // supposed to be the only authority in that file.
-    remove?: ManagedSection[];
   },
 ): AssembleResult {
   const lines = toLines(existing);
   const present = [sections.invariants, sections.final].filter(
     (x): x is ManagedSection => x !== undefined,
   );
-  const replacedSections: string[] = [];
 
   // Counted BEFORE anything is touched — the only point at which every
   // copy still exists.
@@ -362,14 +328,8 @@ export function assembleManagedSections(
   // how many copies stopped existing, whoever wrote them.
   const removed = countExtras(lines, present);
 
-  for (const section of sections.remove ?? []) {
-    dropSectionEntirely(lines, section);
-  }
-
   for (const section of present) {
-    if (dropSectionInterior(lines, section)) {
-      replacedSections.push(norm(section.begin));
-    }
+    dropSectionInterior(lines, section);
   }
 
   let lowerBound = 0;
@@ -385,14 +345,13 @@ export function assembleManagedSections(
   }
 
   // Trailing blanks are trimmed at BOTH ends of the work, not only when
-  // reading. Removing a section (a guest file losing ours, a stray
-  // `invariants` leaving <configDir>) can expose a blank that was its
-  // separator, and a file that gains a trailing newline on every pass is
-  // a diff on every sync.
+  // reading. A line drawn into our sections can expose a blank that was
+  // its separator, and a file that gains a trailing newline on every pass
+  // is a diff on every sync.
   while (lines.length > 0 && lines[lines.length - 1].trim() === "") {
     lines.pop();
   }
-  return { content: `${lines.join("\n")}\n`, removed, replacedSections };
+  return { content: `${lines.join("\n")}\n`, removed };
 }
 
 // ── A THIRD-PARTY plugin's own .gitignore ───────────────────────────

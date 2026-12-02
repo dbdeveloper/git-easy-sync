@@ -212,7 +212,10 @@ export function parseForeignSilencer(
 // as in the merge (isOurVersionLine). A version line anywhere else never
 // wins: pasted with rules from another vault, it froze the whole file for
 // good, so our block was never repaired again (owner, 2026-12-03). The
-// assembly then removes it as a copy of our line, and logs that.
+// assembly then removes it as a copy of our line. The log names that
+// removal only when the file holds more version lines than our blocks
+// need: with one of our blocks missing, the line silently gives way to
+// that block's own.
 export function newerVersionIn(
   content: string,
   ownVersion: string,

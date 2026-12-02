@@ -99,8 +99,7 @@ describe("assembleManagedSections (§3.1.5)", () => {
     const orphan = [TOP.begin, "stale-rule", ".*"].join("\n");
     const r = run(orphan);
     expect(r.content.split("\n")[0]).toBe(TOP.begin);
-    expect(r.content).toContain("stale-rule"); // user space, not deleted
-    expect(r.replacedSections).toEqual([]); // no pair → no interior drop
+    expect(r.content).toContain("stale-rule"); // user space, not deleted (no pair → no interior drop)
   });
 
   it("MIGRATES a section whose BOTH markers are present: interior replaced wholesale", () => {
@@ -113,7 +112,6 @@ describe("assembleManagedSections (§3.1.5)", () => {
       "user.md",
     ].join("\n");
     const r = run(old);
-    expect(r.replacedSections).toEqual([TOP.begin]);
     expect(r.content).not.toContain("old-rule-1");
     expect(r.content).toContain("user.md");
   });
@@ -129,7 +127,6 @@ describe("assembleManagedSections (§3.1.5)", () => {
     ].join("\n");
     const r = run(old);
     expect(r.content).toContain("# ===== old-plugin invariants — DO NOT EDIT =====");
-    expect(r.replacedSections).toEqual([]);
     // `.*` was ours, so it moved into the top block and left user space.
     const userPart = r.content
       .split(TOP.end)[1]

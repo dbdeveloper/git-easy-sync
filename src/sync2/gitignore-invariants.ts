@@ -63,16 +63,6 @@ export const INVARIANTS_END = endMarker("invariants");
 export const FINAL_BEGIN = beginMarker("final");
 export const FINAL_END = endMarker("final");
 
-// Markers + body are DELIBERATELY separate values (DOT-FILES §3.1.3). The
-// two halves have opposite life cycles — markers are frozen forever, bodies
-// change freely with every redesign of the rules — and while they lived in
-// one template nothing structurally stopped an edit to the content from
-// nicking the "brackets" and silently orphaning the section on every
-// install. Composition happens at the write site, here:
-function composeSection(begin: string, body: string, end: string): string {
-  return `${begin}\n${body}\n${end}`;
-}
-
 // Body of the invariant block in <configDir>/.gitignore. The plugin
 // rewrites this block in place; the user keeps full ownership of any
 // content above or below it.
@@ -1008,64 +998,9 @@ export default class GitignoreInvariants {
   }
 }
 
-// ── section splicing (DOT-FILES §3.1.3) ─────────────────────────────
-
-// Where a section is allowed to live. In gitignore the POSITION of a
-// line IS its strength (last-match-wins), so this is semantics, not
-// layout: "top" means the user may override us below, "bottom" means
-// nothing can.
-export type SectionPlacement = "top" | "bottom";
-
-export interface SectionMarkers {
-  id: SectionId;
-  begin: string;
-  end: string;
-  placement: SectionPlacement;
-}
-
-export const INVARIANTS_SECTION: SectionMarkers = {
-  id: "invariants",
-  begin: INVARIANTS_BEGIN,
-  end: INVARIANTS_END,
-  placement: "top",
-};
-
-export const FINAL_SECTION: SectionMarkers = {
-  id: "final",
-  begin: FINAL_BEGIN,
-  end: FINAL_END,
-  placement: "bottom",
-};
-
 const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-// Trim the seam left by cutting, then guarantee exactly one trailing
-// newline. Load-bearing for IDEMPOTENCE: without it every pass would
-// add another blank line at the cut, and the file would never settle —
-// and a file that never settles is a diff on every sync.
-function normalizeBody(text: string): string {
-  const trimmed = text.replace(/^\n+/, "").replace(/\n+$/, "");
-  return trimmed === "" ? "" : `${trimmed}\n`;
-}
-
-// A section occupies WHOLE LINES, so cutting it must take its own line
-// terminator with it. Without this the cut leaves a blank line behind at
-// the seam — stable, but it means every removed section quietly donates
-// an empty line to the user's file.
-function dropLeadingNewline(text: string): string {
-  if (text.startsWith("\r\n")) return text.slice(2);
-  if (text.startsWith("\n")) return text.slice(1);
-  return text;
-}
-
-// Why the section was not brought to canonical cleanly. The caller logs
-// loudly and shows the user a notice: we will NOT guess where a damaged
-// section ended, because the text below a marker is the user's.
+// What enforce() reports about a managed file; the caller logs each one.
 export type SpliceAnomaly =
-  | "orphan-repaired"
-  | "orphan-unrepairable"
-  | "multiple-pairs"
   // §3.1.5: a second copy of one of our rules, found in the user's own
   // space and deleted. Deliberate (presupposition 2) and therefore
   // reported — a silent deletion of someone's line is the defect class
@@ -1089,21 +1024,6 @@ export type SpliceAnomaly =
 
 
 
-// ⚰️ `extractSection` and `blockHasAllowLine` lived here until
-// 2026-10-02, with `INVARIANTS_SECTION` / `FINAL_SECTION` /
-// `SectionMarkers` / `SectionPlacement` as their only consumers. They
-// read the "Sync plugins data.json" toggle OUT OF a managed section.
-//
-// ⚠️ The toggle did not disappear — it MOVED, and that is the thing to
-// know here: it is a per-device SETTING now
-// (`settings.pushPluginsDataJson`), materialised by `enforce()` into
-// `<configDir>/plugins/.gitignore` (DOT-FILES D6a), which is one level
-// ABOVE the plugin folders so a plugin's own `.gitignore` can still
-// overrule it in either direction. Nothing reads the value back out of
-// a block any more, which is why these helpers had tests and no
-// callers — green paint over a path that had already been replaced.
-
-
 // Where our BEGIN line of `kind` starts in `content`, whatever version
 // wrote it, plus the exact line found — callers need its LENGTH, which
 // is no longer a constant.
@@ -1121,14 +1041,3 @@ export function findBeginLine(
   return null;
 }
 
-// Returns the toggle state encoded in `blockContent`:
-//   true  → block contains `!plugins/*/data.json` (allow / ON)
-//   false → block contains `plugins/*/data.json` (block / OFF)
-//   false → neither variant present (malformed; safe default)
-//
-// Caller passes the body returned by extractInvariantBlock, NOT
-// the whole file — the toggle deliberately ignores any matching
-// line outside our block (that's user territory).
-export function blockHasAllowLine(blockContent: string): boolean {
-  return /^!plugins\/\*\/data\.json[ \t]*$/m.test(blockContent);
-}

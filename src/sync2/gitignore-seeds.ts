@@ -90,13 +90,6 @@ export default class GitignoreSeedStore {
     }
   }
 
-  // The recorded sha for a path, or undefined when the path carries no
-  // claim. `undefined` is the normal state for every file we did not
-  // write ourselves.
-  get(path: string): string | undefined {
-    return this.seeds.get(path);
-  }
-
   // True iff this exact content is one we seeded — the question the
   // drain actually asks.
   matches(path: string, sha: string | null): boolean {
