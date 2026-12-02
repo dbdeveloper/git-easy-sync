@@ -269,17 +269,15 @@ export function makeVaultFileReader(
       // suspicious — and in the field it was exactly what exposed
       // formerly ignored, private files to the next commit. Kept with
       // their rules; the next commit sends them back. ONLY ours: the
-      // root's, the config dir's and plugins/'s — our own plugin
-      // folder's is covered by the own-folder guard below. Another
-      // plugin's folder .gitignore belongs to the user like the folder
-      // itself (owner, correcting this the same day): they may delete it
-      // on purpose, and restoring the old one would undo that.
+      // root's and the config dir's — our own plugin folder's is covered
+      // by the own-folder guard below, and `<configDir>/plugins/.gitignore`
+      // never reaches GitHub (its first rule hides it), so no deletion of
+      // it ever arrives. Another plugin's folder .gitignore belongs to the
+      // user like the folder itself (owner, correcting this the same day):
+      // they may delete it on purpose, and restoring the old one would
+      // undo that.
       const cfg = deps.vault.configDir;
-      if (
-        normalized === ".gitignore" ||
-        normalized === `${cfg}/.gitignore` ||
-        normalized === `${cfg}/plugins/.gitignore`
-      ) {
+      if (normalized === ".gitignore" || normalized === `${cfg}/.gitignore`) {
         deps.logger?.warn(
           "VaultFileReader: remote deletion of a managed .gitignore NOT applied (kept with its rules; the next commit restores it on the server)",
           { path: normalized },

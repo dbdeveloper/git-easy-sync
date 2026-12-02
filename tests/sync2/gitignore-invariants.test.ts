@@ -31,7 +31,7 @@ import {
   foreignSilencerComment,
   versionLine,
 } from "../../src/sync2/gitignore-markers";
-import { isUnhonouredGitignore } from "../../src/sync2/change-detector";
+import { isUnhonouredGitignore, isSyncable } from "../../src/sync2/change-detector";
 import { calculateGitBlobSHA } from "../../src/utils";
 
 const CONFIG_DIR = ".obsidian";
@@ -1400,6 +1400,41 @@ describe("the per-device data.json switch (DOT-FILES §3.1.4)", () => {
       `!plugins/.gitignore\n` + fs.readFileSync(cdPath, "utf8"),
     );
     expect(verdict(`${CONFIG_DIR}/plugins/.gitignore`)).toBe(true);
+  });
+
+  it("🔑 the file is never syncable, in every switch state — and enforce() puts it back if it goes", async () => {
+    // So no Commit records it and no remote deletion of it reaches the
+    // drain (discovery asks the same isSyncable) — which is why the drain
+    // keeps no guard for it.
+    const reader = async (abs: string) =>
+      fs.existsSync(abs)
+        ? { content: fs.readFileSync(abs, "utf8"), mtime: fs.statSync(abs).mtimeMs }
+        : null;
+    for (const configs of [true, false]) {
+      for (const dataJson of [false, true]) {
+        syncConfigDir = configs;
+        push = dataJson;
+        await invWith().enforce();
+        const gi = new GI(f.root, undefined, whitelistedGitignoreDirs(CONFIG_DIR));
+        expect(
+          await isSyncable(
+            `${CONFIG_DIR}/plugins/.gitignore`,
+            CONFIG_DIR,
+            SELF,
+            configs,
+            gi,
+            reader,
+            // A scan's opt-in set; configDir paths are exempt from it.
+            { dotFiles: new Set(), walkTargets: new Set([CONFIG_DIR]) },
+            dataJson,
+          ),
+          `Sync configs ${configs}, data.json ${dataJson}`,
+        ).toBe(false);
+      }
+    }
+    fs.rmSync(pluginsGi());
+    await invWith().enforce();
+    expect(fs.existsSync(pluginsGi())).toBe(true);
   });
 
   it("our own data.json stays blocked whatever the switch says", async () => {

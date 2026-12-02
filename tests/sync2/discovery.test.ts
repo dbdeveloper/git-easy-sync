@@ -315,6 +315,23 @@ describe("discovery Layer 1 (§VIII O)", () => {
     );
   });
 
+  it("🔑 a remote DELETION of a path out of scope never reaches the drain — compare list and tree diff", async () => {
+    compareResult = [
+      { filename: ".obsidian/plugins/.gitignore", status: "removed", sha: null },
+      { filename: "gone.md", status: "removed", sha: null },
+    ];
+    expect(
+      paths((await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes),
+    ).toEqual(["gone.md"]);
+
+    await baselines.set(".obsidian/plugins/.gitignore", { baselineSha: "sha-p", mtime: 1, size: 1 });
+    await baselines.set("vanished.md", { baselineSha: "sha-v", mtime: 1, size: 1 });
+    treeResult = { files: [], truncated: false };
+    expect(paths((await fullTreeDiffAgainstColdBaseline(deps(), "head")).changes)).toEqual([
+      "vanished.md",
+    ]);
+  });
+
   it("isSyncable filters BOTH paths — compare list and tree diff", async () => {
     compareResult = [
       { filename: ".obsidian/plugins/x/data.json", status: "modified", sha: "s" },

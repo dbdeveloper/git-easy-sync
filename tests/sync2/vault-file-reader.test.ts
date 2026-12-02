@@ -236,15 +236,16 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
     // Owner, 2026-10-05: a .gitignore "cannot not exist" — its deletion
     // arriving from the server is suspicious, and in the field it was
     // what exposed formerly ignored files to the next commit. Only OUR
-    // managed ones (owner, corrected the same day): the root, .obsidian/
-    // and .obsidian/plugins/ — our own plugin's .gitignore is covered by
-    // the own-folder guard. Another plugin's folder .gitignore belongs to
+    // managed ones that travel (owner, corrected the same day): the root
+    // and .obsidian/ — our own plugin's .gitignore is covered by the
+    // own-folder guard, and .obsidian/plugins/.gitignore hides itself, so
+    // no deletion of it can arrive (gitignore-invariants.test.ts, "the
+    // file hides itself"). Another plugin's folder .gitignore belongs to
     // the user, like the folder itself (see the next test).
     it("🔑 remove: OUR managed .gitignore files are kept — no removal, a warning", async () => {
       const all = [
         ".gitignore",
         ".obsidian/.gitignore",
-        ".obsidian/plugins/.gitignore",
         ".obsidian/plugins/git-easy-sync/.gitignore",
       ];
       for (const g of all) await put(g, "*.log\n");
