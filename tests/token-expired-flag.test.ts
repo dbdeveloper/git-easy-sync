@@ -196,6 +196,17 @@ describe("TokenExpiredFlag — in-memory authoritative + file mirror", () => {
     expect(f.getKind()).toBe("invalid"); // unknown content → common case
   });
 
+  it("a file under any other name is not the marker", async () => {
+    // No legacy names (owner): only `.token_expired` carries the latch.
+    const vault = fixture();
+    await vault.adapter.mkdir(`${PLUGIN_DIR}/.runtime`);
+    await vault.adapter.write(`${PLUGIN_DIR}/.runtime/token_expired`, "scope");
+    const f = new TokenExpiredFlag(vault, PLUGIN_DIR);
+    await f.init();
+    expect(f.isExpiredCached()).toBe(false);
+    expect(await vault.adapter.exists(MARKER)).toBe(false);
+  });
+
   it("set() re-writes when the class changes, even while already latched", async () => {
     const vault = fixture();
     const f = new TokenExpiredFlag(vault, PLUGIN_DIR);

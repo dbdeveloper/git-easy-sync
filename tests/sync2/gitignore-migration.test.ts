@@ -20,6 +20,7 @@ import {
   runMigrationFull,
   runMigrationResume,
   readDoneMarker,
+  isMigrationDone,
   migrationReportText,
   IN_PROGRESS_MARKER_NAME,
   DONE_MARKER_NAME,
@@ -667,5 +668,22 @@ describe("§8.1.6 remotePending accumulates across runs", () => {
     expect((await runMigrationFull(deps, { force: true })).kind).toBe(
       "migrated",
     );
+  });
+});
+
+describe("the done marker has one name", () => {
+  it("a file under any other name is not a finished analysis", async () => {
+    // No legacy names (owner): only `.gitignore-migration-done` decides.
+    const deps = setup({
+      ".gitignore": ROOT,
+      [`${PLUGIN_DIR}/.runtime/gitignore-migration-done.json`]: JSON.stringify({
+        migratedAt: 1,
+        sources: [],
+        remotePending: ["a/.gitignore"],
+      }),
+    });
+    expect(await isMigrationDone(deps)).toBe(false);
+    expect(await readDoneMarker(deps)).toBeNull();
+    expect(exists(`${PLUGIN_DIR}/.runtime/${DONE_MARKER_NAME}`)).toBe(false);
   });
 });

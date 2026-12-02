@@ -120,9 +120,6 @@ describe("marker-file naming", () => {
     for (const file of tsFilesUnder(SRC)) {
       const source = fs.readFileSync(file, "utf8");
       for (const m of source.matchAll(MARKER_DECL)) {
-        // LEGACY_* names exist ONLY to be read once and deleted — they are
-        // the migration away from a violation, not a violation.
-        if (m[1].startsWith("LEGACY")) continue;
         out.push({ file: path.relative(SRC, file), id: m[1], name: m[2] });
       }
     }

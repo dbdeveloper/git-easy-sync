@@ -45,7 +45,7 @@ etc.). The section-number map lives in [`docs/ARCHITECTURE.md`](../../docs/ARCHI
   name. Data files that are NOT markers keep the ordinary `.runtime/` convention
   (`conflicts.json`, `metadata-a.json`, `gitignore-seeds.json`). Enforced by
   `tests/architecture-boundaries.test.ts`; two files violated this before it was written
-  down (2026-09-28), both renamed with a one-time healing read.
+  down (2026-09-28); both were renamed, and the old names are not read (no legacy reads).
 
 - **Don't add files to the hardcoded `isSyncable` blocklist** without a real reason. The default for new "should we sync this?" rules is to add patterns to the seeded gitignore (`CONFIG_DIR_SEED` / `ROOT_SEED` in `gitignore-invariants.ts`) — that way users can opt out.
 - **Don't hand-edit the canonical block in `<configDir>/.gitignore`** — `GitignoreInvariants.enforce()` rewrites it before the next Commit or drain. To customise the truly-required behaviour, edit the constants in `gitignore-invariants.ts` and ship a new build.

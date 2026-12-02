@@ -58,19 +58,10 @@ export const IN_PROGRESS_MARKER_NAME = ".gitignore-migration-in-progress";
 //
 // DOT-prefixed and extension-less, like every marker in this plugin —
 // that shape IS how a marker is told apart from data at a glance. It
-// holds JSON all the same: a marker may carry content (`token_expired`
+// holds JSON all the same: a marker may carry content (`.token_expired`
 // carries its kind tag), and what makes it a marker is what it DECIDES,
 // not how much it says.
 export const DONE_MARKER_NAME = ".gitignore-migration-done";
-
-// ⚠️ Shipped once as `gitignore-migration-done.json`, before the naming
-// rule was written down. Read-through exists so the rename does not throw
-// away a `remotePending` list: those paths are the ONLY record of what
-// §8.1.6 still has to delete from the remote, and losing them would leave
-// nested `.gitignore` files on the server forever, silently — exactly the
-// divergence the step exists to end. Self-healing: the first read rewrites
-// under the new name and removes the old one, so this never runs twice.
-const LEGACY_DONE_MARKER_NAME = "gitignore-migration-done.json";
 
 export interface MigrationDeps {
   vault: Vault;
@@ -155,21 +146,9 @@ function donePath(deps: MigrationDeps): string {
   return normalizePath(`${pluginDir(deps)}/.runtime/${DONE_MARKER_NAME}`);
 }
 
-function legacyDonePath(deps: MigrationDeps): string {
-  return normalizePath(
-    `${pluginDir(deps)}/.runtime/${LEGACY_DONE_MARKER_NAME}`,
-  );
-}
-
-// Has the migration completed? Both marker names, because the answer must
-// not change just because the file was renamed — a device that ran the
-// migration under the old name has ALREADY done it, and re-running would
-// be wrong.
+// Has the migration completed?
 async function doneMarkerExists(deps: MigrationDeps): Promise<boolean> {
-  return (
-    (await deps.vault.adapter.exists(donePath(deps))) ||
-    (await deps.vault.adapter.exists(legacyDonePath(deps)))
-  );
+  return await deps.vault.adapter.exists(donePath(deps));
 }
 
 async function readIfPresent(
@@ -654,8 +633,8 @@ export async function clearRemotePending(deps: MigrationDeps): Promise<void> {
   );
 }
 
-// Has the one-time analysis already completed? Cheap (one or two
-// `exists`), because a Sync click asks this every time.
+// Has the one-time analysis already completed? Cheap (one `exists`),
+// because a Sync click asks this every time.
 export async function isMigrationDone(deps: MigrationDeps): Promise<boolean> {
   return doneMarkerExists(deps);
 }
@@ -665,21 +644,8 @@ export async function isMigrationDone(deps: MigrationDeps): Promise<boolean> {
 export async function readDoneMarker(
   deps: MigrationDeps,
 ): Promise<DoneMarker | null> {
-  let raw = await readIfPresent(deps.vault, donePath(deps));
-  if (raw === null) {
-    // One-time read-through from the pre-rename name, then heal.
-    raw = await readIfPresent(deps.vault, legacyDonePath(deps));
-    if (raw === null) return null;
-    try {
-      refuseIfRetired();
-      await deps.vault.adapter.write(donePath(deps), raw);
-      await deps.vault.adapter.remove(legacyDonePath(deps));
-      deps.logger?.info("gitignore migration: marker renamed to the dot form");
-    } catch {
-      // The read succeeded, which is what the caller needs; healing can
-      // wait for the next pass rather than fail the run.
-    }
-  }
+  const raw = await readIfPresent(deps.vault, donePath(deps));
+  if (raw === null) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<DoneMarker>;
     if (!Array.isArray(parsed.sources)) return null;
