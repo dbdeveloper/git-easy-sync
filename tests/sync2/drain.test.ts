@@ -11,6 +11,7 @@ import {
   DrainDeps,
   DrainClient,
   DrainProgress,
+  sweepSyncStore,
 } from "../../src/sync2/drain";
 import { progressFilePath, replayProgress } from "../../src/sync2/vault-step-progress";
 import { MAX_SYNC_FILE_BYTES } from "../../src/sync2/change-detector";
@@ -4373,6 +4374,63 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       "marker-journal",
       "marker-queue",
     ]);
+  });
+
+  it("S3c: a SENT batch's versions stay in the store until the drain that sent them ends — a stop keeps them, a sweep before the end cannot take them", async () => {
+    // Chapter 3 §3.7 claimed that small batches "let the versions of
+    // batches already sent be removed by the next sweep while later
+    // batches still wait". Checked here: the drain journal names every
+    // file it sent (its base is the sent version) until the drain's
+    // end clears the journal, so no sweep before that end can remove
+    // them. The space comes back only when a drain finishes.
+    await setupAligned();
+    await stageBatch({ "a.md": "A1\n" });
+    await stageBatch({ "b.md": "B1\n" });
+    vaultFiles.files.set("a.md", { content: "A1\n", mtime: 100 });
+    vaultFiles.files.set("b.md", { content: "B1\n", mtime: 100 });
+    const sentBlob = await sha("A1\n");
+    const waitingBlob = await sha("B1\n");
+    const queueReferencedShas = async (): Promise<Set<string>> => {
+      const out = new Set<string>();
+      for (const b of batches) {
+        if (b.removed) continue;
+        for (const e of b.claimed.meta.entries) {
+          if (e.sha !== null) out.add(e.sha);
+        }
+      }
+      return out;
+    };
+
+    // Drain 1 sends batch 1, then the process stops while it sends
+    // batch 2.
+    const client = world.makeClient();
+    const origPush = client.pushCommitFromTree.bind(client);
+    let pushes = 0;
+    client.pushCommitFromTree = async (args) => {
+      pushes += 1;
+      if (pushes === 2) throw new CancelledError("stopped while sending batch 2");
+      return origPush(args);
+    };
+    await drainOnce(makeDeps({ client, queueReferencedShas })).catch(() => undefined);
+    // Batch 1 reached GitHub and left the queue; batch 2 still waits.
+    expect(dec(world.headFiles().get("a.md")!.bytes)).toBe("A1\n");
+    expect(batches.map((b) => b.removed)).toEqual([true, false]);
+    // The journal outlived the stop and names the sent version.
+    expect(await journal.collectReferencedShas()).toContain(sentBlob);
+
+    // The next drain's first step is a sweep: the sent version survives
+    // it, while batch 2 still waits.
+    await sweepSyncStore(makeDeps({ queueReferencedShas }));
+    expect(await syncStore.existInSyncStore(sentBlob)).toBe(true);
+    expect(await syncStore.existInSyncStore(waitingBlob)).toBe(true);
+
+    // Only a drain that reaches its end frees both.
+    const r = await drainOnce(makeDeps({ queueReferencedShas }));
+    expect(r.status).toBe("ok");
+    expect(dec(world.headFiles().get("b.md")!.bytes)).toBe("B1\n");
+    expect(await journal.load()).toBeNull();
+    expect(await syncStore.existInSyncStore(sentBlob)).toBe(false);
+    expect(await syncStore.existInSyncStore(waitingBlob)).toBe(false);
   });
 
   // Owner, 2026-10-10: a skip is worse — the user never sees the file. The

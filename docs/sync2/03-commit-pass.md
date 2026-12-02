@@ -609,9 +609,10 @@ were folded into keeps its id and moment, so its commit carries the first one's 
 
 A Commit with more changes writes several batches, 100 files each, the last one
 holding the rest. A batch is one GitHub commit, and small batches keep the work a stop
-costs small, give the progress display its steps, and let the versions of batches
-already sent be removed by the next sweep while later batches still wait. The price:
-the first Sync of a 20 000-file vault makes 200 commits.
+costs small and give the progress display its steps. They free no space in the sync
+store while a drain runs: the drain journal names every version the drain has sent
+until the drain ends, so the sweep keeps them until then, after a stop too (chapter 1,
+§1.5.3). The price: the first Sync of a 20 000-file vault makes 200 commits.
 
 ### Content in the sync store
 
