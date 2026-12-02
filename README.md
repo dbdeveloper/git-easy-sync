@@ -530,10 +530,10 @@ Settings tab layout matches what you'll see in Obsidian under
   something that should happen as a side effect.
   **Per-device**, like *Sync configs*: turning it on here leaves
   your other machines alone, so you can share plugin settings
-  between two devices out of ten. A plugin can still overrule the
-  switch from a `.gitignore` in its own folder — in either
-  direction — which is the intended escape hatch for "share
-  everything except this one".
+  between two devices out of ten. While the switch is on, a plugin
+  can still keep its own `data.json` out with a `.gitignore` in its
+  own folder — the escape hatch for "share everything except this
+  one". While it is off, no `.gitignore` brings a `data.json` back.
 
 ### Interface
 

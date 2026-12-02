@@ -451,9 +451,11 @@ back the person's file, do not keep finalize waiting, and do not trigger the que
 before a Sync: only a tracked conflict holds a version back from `main`, so only a
 tracked conflict leaves other devices waiting for a decision. One exception: a copy
 of a `.gitignore` (tracked, or synthetic in the vault's top folder) that differs from
-its file stops every Commit and every Sync, automatic ones included (quietly, without
-a window), until the person decides — the rules decide what a Commit records at all
-(chapter 2). Until then, their own rules apply, never the copy's.
+its file stops every Commit, every Sync and every "Pull … push stored commits" until
+the person decides — the rules decide what a Commit records at all (chapter 2). A run
+the person started shows a window that names the files and offers to open the
+conflict panel; an automatic run stops quietly, with a line in the log. Until the
+person decides, their own rules apply, never the copy's.
 
 **Three places remove copy files, and only these:**
 

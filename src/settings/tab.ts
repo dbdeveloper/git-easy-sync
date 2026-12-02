@@ -623,13 +623,9 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName(`Sync configs (${this.app.vault.configDir}/ folder)`)
       .setDesc(
-        "Sync everything under your vault's config folder (Obsidian settings, " +
-          "installed plugins, snippets). This setting is per-device and never " +
-          "propagates: one machine can sync configs while another doesn't. " +
-          "When OFF, only the two invariant gitignores under the config folder " +
-          "still sync (they carry shared rules every device must agree on, " +
-          "including the toggle below). The data.json for THIS plugin is " +
-          "ALWAYS blocked regardless.",
+        "Sync your vault's config folder (settings, plugins, snippets). " +
+          "Per device. When off, nothing in that folder syncs. " +
+          "This plugin's own data.json never syncs.",
       )
       .addToggle((toggle) => {
         toggle
@@ -667,17 +663,11 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Sync plugins data.json")
       .setDesc(
-        "ENABLE WITH CAUTION! Plugin data.json files may contain " +
-        "sensitive data (API tokens, credentials, license keys) that you " +
-        "usually don't want to make public. " +
-        "This is a PER-DEVICE setting, like \"Sync config directory\": " +
-        "turn it on here and other devices are unaffected. " +
-        "A plugin can still overrule it from its own .gitignore, in " +
-        "either direction. " +
-        "The data.json file for THIS plugin is ALWAYS blocked from syncing (it contains " +
-        "a GitHub token); this toggle never affects that. " +
-        "Requires \"Sync configs\" above: turning that OFF switches this off too " +
-        "and greys it out, and turning it back ON does not re-enable this by itself.",
+        "Enable with caution: plugin data.json files can hold tokens and passwords. " +
+          "Per device. When off, no plugin's data.json syncs. " +
+          "When on, a plugin's own .gitignore can still keep its data.json out. " +
+          "This plugin's own data.json never syncs. " +
+          "Needs \"Sync configs\": turning that off turns this off too.",
       )
       .addToggle((toggle) => {
         // Per-device now (DOT-FILES §3.1.4), so the value is read
