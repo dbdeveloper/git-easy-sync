@@ -3187,10 +3187,21 @@ export default class GitHubSyncPlugin extends Plugin {
         return false;
       }
     } catch (err) {
-      // A failure here must not open the gate silently — but it must not
-      // wedge the plugin either. Log and fall through to the ordinary
-      // conflict gate, which is the pre-existing behaviour.
-      this.logger.warn("gitignore gate check failed", { err: `${err}` });
+      // A check that fails stops the run (owner, 2026-12-02): these rules
+      // decide what a Commit records at all, so "could not check" must not
+      // read as "nothing to check" — a dispute whose window failed to open
+      // lands here too. Nothing is latched: the next attempt checks again,
+      // so a passing error (a file changed mid-read, the fingerprint worker
+      // stopped by a reload) clears itself, and a lasting one is visible on
+      // the person's first click.
+      this.logger.warn("gitignore gate check failed; sync stopped", {
+        origin,
+        err: `${err}`,
+      });
+      if (origin === "user") {
+        new Notice("Sync stopped: could not check .gitignore files. See the log.", 10000);
+      }
+      return false;
     }
     return true;
   }

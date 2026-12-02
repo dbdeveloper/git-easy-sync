@@ -41,6 +41,8 @@ const giModal = vi.hoisted(() => ({
   },
   constructed: 0,
   decision: "dismiss" as "resolve" | "dismiss",
+  // The window failing to open (prompt rejects).
+  throwOnPrompt: false,
 }));
 // §8.1.5b — only the "has it finished?" question is faked; the rest of the
 // migration module stays real, so a change to it still reaches this file.
@@ -86,6 +88,7 @@ vi.mock("../src/sync2/views/gitignore-modal", () => ({
       giModal.constructed++;
     }
     prompt() {
+      if (giModal.throwOnPrompt) return Promise.reject(new Error("modal failed"));
       return Promise.resolve(giModal.decision);
     }
   },
@@ -110,7 +113,7 @@ import ConflictStoreV2, {
 } from "../src/sync2/conflict-store-v2";
 import { buildSiblingFilePath } from "../src/sync2/conflict-siblings";
 import { emptyFileInfo } from "../src/sync2/diff3";
-import { Vault } from "../mock-obsidian";
+import { Vault, recordedNotices, clearRecordedNotices } from "../mock-obsidian";
 
 // The gate is a PRIVATE method — casting to `GitHubSyncPlugin & {method}` reduces to `never`
 // (private-in-one-constituent). This structural handle exposes exactly the surface the test
@@ -469,6 +472,84 @@ describe("§8.1.5a the .gitignore gate is a MODAL and blocks unconditionally", (
   });
 });
 
+
+// A check that FAILS stops the run (owner, 2026-12-02): the rules decide
+// what a Commit records at all, so "could not check" must not read as
+// "nothing to check". A run the person started says so in a short notice;
+// an automatic one stops quietly, with a line in the log. Nothing is
+// latched: the next attempt checks again, so a passing error clears itself.
+describe("the .gitignore gate stops when its own check fails", () => {
+  let fx: ReturnType<typeof fixture>;
+  const STOPPED = "Sync stopped: could not check .gitignore files. See the log.";
+  const PROPOSAL =
+    ".gitignore.conflict-from-Old gitignore files-2026-09-28T10-00-00Z";
+
+  beforeEach(async () => {
+    fx = fixture();
+    await fx.store.load();
+    giModal.opts = null;
+    giModal.constructed = 0;
+    giModal.decision = "dismiss";
+    giModal.throwOnPrompt = false;
+    modal.constructed = 0;
+    clearRecordedNotices();
+  });
+  afterEach(() => {
+    giModal.throwOnPrompt = false;
+    if (fs.existsSync(fx.root)) fs.rmSync(fx.root, { recursive: true, force: true });
+  });
+
+  // A tracked copy of the root .gitignore of the SAME size, so telling
+  // them apart needs a fingerprint — and the fingerprint worker is down
+  // (stopped during a plugin reload, say).
+  async function trackedCopyWithDeadWorker() {
+    const { siblingPath } = await createTracked(fx, ".gitignore", "Phone");
+    const copySize = fs.statSync(path.join(fx.root, siblingPath)).size;
+    writeFile(fx.root, ".gitignore", `${"r".repeat(copySize - 1)}\n`);
+    const gate = makeGate(fx.vault, fx.store);
+    const sha = vi.fn(async () => {
+      throw new Error("worker stopped");
+    });
+    Object.assign(gate.plugin, { workerClient: { computeGitBlobSHA: sha } });
+    return { ...gate, siblingPath, sha };
+  }
+
+  it("🔑 a person's run stops, with a short notice", async () => {
+    const { plugin, sha } = await trackedCopyWithDeadWorker();
+    expect(await plugin.confirmPendingConflictsBeforeSync("user")).toBe(false);
+    expect(sha).toHaveBeenCalled();
+    expect(recordedNotices.map((n) => n.message)).toEqual([STOPPED]);
+    expect(modal.constructed).toBe(0);
+  });
+
+  it("🔑 an automatic run stops quietly — a log line, no notice", async () => {
+    const { plugin } = await trackedCopyWithDeadWorker();
+    const warn = (plugin.logger as { warn: ReturnType<typeof vi.fn> }).warn;
+    expect(await plugin.confirmPendingConflictsBeforeSync("auto")).toBe(false);
+    expect(recordedNotices).toEqual([]);
+    expect(warn).toHaveBeenCalledWith(
+      "gitignore gate check failed; sync stopped",
+      expect.objectContaining({ origin: "auto" }),
+    );
+  });
+
+  it("🔑 a dispute whose window fails to open still stops the run", async () => {
+    writeFile(fx.root, ".gitignore", ".*\n");
+    writeFile(fx.root, PROPOSAL, "proposed\n");
+    const { plugin } = makeGate(fx.vault, fx.store);
+    giModal.throwOnPrompt = true;
+    expect(await plugin.confirmPendingConflictsBeforeSync("user")).toBe(false);
+    expect(recordedNotices.map((n) => n.message)).toEqual([STOPPED]);
+  });
+
+  it("nothing is latched: the next attempt checks again and runs", async () => {
+    const { plugin, siblingPath } = await trackedCopyWithDeadWorker();
+    expect(await plugin.confirmPendingConflictsBeforeSync("user")).toBe(false);
+    // The person resolves it through the file system: the copy is gone.
+    fs.rmSync(path.join(fx.root, siblingPath));
+    expect(await plugin.confirmPendingConflictsBeforeSync("user")).toBe(true);
+  });
+});
 
 // Owner, 2026-10-31: the "N file(s) still in tracked conflict" window warns
 // that conflicted files do not reach other devices — that is about SENDING
