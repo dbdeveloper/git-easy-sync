@@ -406,7 +406,7 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `SYNC2 §13.4` — a failed folder walk concludes no deletion | §3.4; chapter 2 (not written) |
 | `SYNC2 §13.5` — leaving the synced set is not a deletion | §3.4; chapter 2 (not written) |
 | `SYNC2 §13.6` — where scope differs from git | chapter 2 (not written) |
-| `SYNC2 §14` — glossary | §0.9; chapter 10 (not written) |
+| `SYNC2 §14` — glossary | §0.9, §10.1 |
 
 ### `docs/tasks/SYNC2-NEW-DRAIN.md`
 
@@ -423,7 +423,7 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `NEW-DRAIN §II.1 п.2` — equality rules (same on both sides; neither side) | §4.3 |
 | `NEW-DRAIN §II.1 п.3` — configDir branch: no conflict copies; user `.gitignore` exception; managed `.gitignore` version lines | §4.3 |
 | `NEW-DRAIN §II.1 п.3.a` — plugin code files resolved by plugin version | §4.3 |
-| `NEW-DRAIN §II.1 п.3.b.e` + "source of `local.mtime`" — newest-edit tie-break and where each time comes from | §4.3 |
+| `NEW-DRAIN §II.1 п.3.b.e` — newest-edit tie-break and where each time comes from | §4.3 |
 | `NEW-DRAIN §II.1 п.4` — standard rules for ordinary files (4.1–4.6) | §4.3 |
 | `NEW-DRAIN §II.1 п.4.7` (rule 7) — auto-merge size limit; 0 turns merging off | §4.3 |
 | `NEW-DRAIN §II.2` — four drain scenarios per file | §4.4, §4.11 |
@@ -445,43 +445,43 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `NEW-DRAIN §II.13` — push-side per-path check (layer 2) | §4.6, §4.14.3 |
 | `NEW-DRAIN §II.13.1` — layer 2 clears the remote time; refetch it for the configDir tie-break | §4.3 |
 | `NEW-DRAIN §II.13.2` — read the head's file list ourselves for larger batches | §4.6 |
-| `NEW-DRAIN §II.13.2 "Рішення"` — the ≥ 4-entry rule | §4.6 |
-| `NEW-DRAIN §II.13.2 "Чому це не послаблює гарантію"` — a commit's tree is the answer, not a cache | §4.6 |
+| `NEW-DRAIN §II.13.2` — the ≥ 4-entry rule | §4.6 |
+| `NEW-DRAIN §II.13.2` — a commit's tree is the answer, not a cache | §4.6 |
 | `NEW-DRAIN §II.13.2 "truncated"` — a cut-off tree is never used | §4.6 |
-| `NEW-DRAIN §II.13.2 "Транспорт"` — the tree request and its cost | §4.5 |
-| `NEW-DRAIN §II.13.2 "Стеля виграшу"` — the ~20 000-file ceiling is the plugin's limit | §4.5 |
-| `NEW-DRAIN §II.13.2 "Надлишковість"` — compare plus tree in one run is accepted | §4.6 |
-| `NEW-DRAIN §II.13.2 "Що це НЕ робить"` — layer 2 is not narrowed | §4.14.3 |
+| `NEW-DRAIN §II.13.2` — the tree request and its cost | §4.5 |
+| `NEW-DRAIN §II.13.2` — the ~20 000-file ceiling is the plugin's limit | §4.5 |
+| `NEW-DRAIN §II.13.2` — compare plus tree in one run is accepted | §4.6 |
+| `NEW-DRAIN §II.13.2` — layer 2 is not narrowed | §4.14.3 |
 | `NEW-DRAIN §II.14` — finalize: reachability merge, not content merge | §4.10 |
 | `NEW-DRAIN §II.15` — main push: inline content, tree accumulator, uploaded blobs | §4.7 |
-| `NEW-DRAIN §II.15 "Чому окремий blob на файл — неприйнятно"` — why one upload per file is unacceptable | §4.7 |
-| `NEW-DRAIN §II.15 "Форма Б…"` — inline only for proven UTF-8 text | §4.7 |
-| `NEW-DRAIN §II.15 "Акумулятор і ланцюжок дерев"` — partial trees at 1 MB | §4.7 |
-| `NEW-DRAIN §II.15 "Великий текст…"` — large text uploaded as text, SHA checked | §4.7 |
+| `NEW-DRAIN §II.15` — why one upload per file is unacceptable | §4.7 |
+| `NEW-DRAIN §II.15` — inline only for proven UTF-8 text | §4.7 |
+| `NEW-DRAIN §II.15` — partial trees at 1 MB | §4.7 |
+| `NEW-DRAIN §II.15` — large text uploaded as text, SHA checked | §4.7 |
 | `NEW-DRAIN §II.15 "uploadedBlobs"` — resume uploads; 422 forgets them | §4.7 |
-| `NEW-DRAIN §II.15 "Перевірка «порожній коміт»…"` — empty batch compared with the original tree | §4.7 |
-| `NEW-DRAIN §II.15 "Межа застосування — MAIN"` — the conflict branch keeps the simple push | §4.9 |
-| `NEW-DRAIN §II.15 "422 на MAIN-push…"` — trees discarded, uploads kept | §4.8 |
-| `NEW-DRAIN §II.15 "Взаємодія з 100-файловим лімітом"` — 100-file batches | §3.7 |
+| `NEW-DRAIN §II.15` — empty batch compared with the original tree | §4.7 |
+| `NEW-DRAIN §II.15` — the conflict branch keeps the simple push | §4.9 |
+| `NEW-DRAIN §II.15` — trees discarded, uploads kept | §4.8 |
+| `NEW-DRAIN §II.15` — 100-file batches | §3.7 |
 | `NEW-DRAIN §II.16` — progress notice: two counters, one timer | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "Модель: ДВА незалежні лічильники"` — two counters that grow on the fly | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "ДЕ саме інкрементується pull"` — when the pull counter moves | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "Коли показувати: ЄДИНА умова — час"` — the 2-second rule | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "Форма"` — the notice's lines | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "ОДНЕ повідомлення…"` — one notice for the whole operation | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "Підсумок «Sync done — N sent, M received»"` — the summary counts real changes | chapter 9 (not written) |
-| `NEW-DRAIN §II.16 "Статус-бар…"` — status bar queue depth | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — two counters that grow on the fly | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — when the pull counter moves | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — the 2-second rule | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — the notice's lines | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — one notice for the whole operation | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — the summary counts real changes | chapter 9 (not written) |
+| `NEW-DRAIN §II.16` — status bar queue depth | chapter 9 (not written) |
 | `NEW-DRAIN §II.17` — Cancel: where the drain checks; epilogue has none | §4.12, §6.7 |
-| `NEW-DRAIN §II.17 "Скасований синк НЕ звітує про успіх"` — a cancelled sync reports no success | chapter 9 (not written) |
-| `NEW-DRAIN §II.17 "Відома вада…"` | not carried |
+| `NEW-DRAIN §II.17` — a cancelled sync reports no success | chapter 9 (not written) |
+| `NEW-DRAIN §II.17` | not carried |
 | `NEW-DRAIN §II.18` — one guard for Sync and a standalone drain | §3.10, §4.14.1 |
 | `NEW-DRAIN §II.19` — progress log: one line per settled file | §1.5.5, §6.6, §6.8 |
 | `NEW-DRAIN §II.20` — "same content" after the user's normalization | §4.11 |
 | `NEW-DRAIN §II.21` — files over GitHub's size limit are not synced | §3.6, §4.7 |
 | `NEW-DRAIN §III` — approximate pseudocode of the whole drain | §4.2, §4.14.1 |
 | `NEW-DRAIN §III "TrackedFile / FileInfo"` — shape of a tracked file and a file version | §1.7.4 |
-| `NEW-DRAIN §III "_diff3()"` (incl. CRLF residual case, "ДОВЕДЕННЯ", rule-7 lazy size) — the rule as code | §4.3 |
-| `NEW-DRAIN §III "допоміжні"` (sibling helpers: names, write, read, find) — conflict-copy file helpers | §5.4 |
+| `NEW-DRAIN §III "_diff3()"` (incl. CRLF residual case, the proof, rule-7 lazy size) — the rule as code | §4.3 |
+| `NEW-DRAIN §III` (sibling helpers: names, write, read, find) — conflict-copy file helpers | §5.4 |
 | `NEW-DRAIN §III getCommitInfoForPath` / "lazy sites" — device label and commit date fetched per path | §4.5 |
 | `NEW-DRAIN §III STEP3 replace-transaction helpers` — mark, verify, recover | §5.5 |
 | `NEW-DRAIN §III process_conflicts()` (rules 2.1–2.4, TRACKED vs SYNTHETIC) — ledger vs disk | §5.6, §5.7 |
@@ -491,10 +491,10 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `NEW-DRAIN §III pull-folding` — discovered changes replace the remote half | §4.5 |
 | `NEW-DRAIN §III "for each local in batch"` prologue — load local from the store, else repair from the vault | §4.7, §6.3 |
 | `NEW-DRAIN §III STEP1 / STEP2` (batch loop) — conflict branch pushes | §4.9, §5.3 |
-| `NEW-DRAIN §III "АБСОЛЮТНО НЕМОЖЛИВО, але…"` — a 422 on the private branch: re-read, 3 attempts | §5.3 |
+| `NEW-DRAIN §III` — a 422 on the private branch: re-read, 3 attempts | §5.3 |
 | `NEW-DRAIN §III 422-CAP` — at most five refusals in a row, save nothing | §4.8 |
 | `NEW-DRAIN §III mtime invariant` — remote time = the pushed commit's date | §4.7 |
-| `NEW-DRAIN §III "БАТЧ ОБРОБЛЕНО!"` — end-of-batch saves and batch removal | §6.6 |
+| `NEW-DRAIN §III` — end-of-batch saves and batch removal | §6.6 |
 | `NEW-DRAIN §III FINALIZE` — join the conflict branch once, after the batches | §4.10 |
 | `NEW-DRAIN §III Vault-step` (incl. STEP3, conflicts born there, annotations) — write the vault last | §4.11, §5.4 |
 | `NEW-DRAIN §III epilogue steps 1–5` — baselines, ledger, anchor, journal, sweep | §4.11 |
@@ -506,12 +506,8 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `NEW-DRAIN §IV.2 row 12` — journal removed, final sweep not run | §6.6 |
 | `NEW-DRAIN §IV.3` | not carried |
 | `NEW-DRAIN §IV.4` — skip matrix: a skipped path must not keep a lying baseline | §6.11.4, §4.11 |
-| `NEW-DRAIN §IV.4 "Повна класифікація drain.ts"` | not carried |
-| `NEW-DRAIN §IV.4 "Одинадцятий дефект…"` | not carried |
-| `NEW-DRAIN §IV.4 "Прогін по решті модулів"` | not carried |
-| `NEW-DRAIN §IV.4 "Три місця…"` | not carried |
-| `NEW-DRAIN §IV.4 "Межа, яку матриця НЕ покриває"` | not carried |
-| `NEW-DRAIN §IV.4 "Правило для нового коду"` — every new skip un-tracks and rechecks | §6.11.4 |
+| `NEW-DRAIN §IV.4` | not carried |
+| `NEW-DRAIN §IV.4` — every new skip un-tracks and rechecks | §6.11.4 |
 | `NEW-DRAIN §V` — drain-journal persistence: two alternating copies, ledger first | §1.5.4, §1.7.1, §1.7.4, §6.6 |
 | `NEW-DRAIN §VI` — parallelism and performance model | §4.2, §4.14.3 |
 | `NEW-DRAIN §VI.0` — the three-way merge never runs on the main thread | §4.3 |
@@ -529,9 +525,7 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `NEW-DRAIN §IX.1` | not carried |
 | `NEW-DRAIN §IX.2` | not carried |
 | `NEW-DRAIN §IX.3` | not carried |
-| `NEW-DRAIN §IX.3 "🔴 Знахідка: фікс W1 не мав тесту"` | not carried |
 | `NEW-DRAIN §IX.3.1` | not carried |
-| `NEW-DRAIN §IX.3.1 "Що саме коштувала кожна дірка"` | not carried |
 | `NEW-DRAIN §IX.3.1 "L.1"` | not carried |
 | `NEW-DRAIN §IX.3.2` | not carried |
 | `NEW-DRAIN §IX.4` | not carried |
@@ -542,8 +536,6 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `NEW-DRAIN §VIII C` | not carried |
 | `NEW-DRAIN §VIII D` | not carried |
 | `NEW-DRAIN §VIII D.21–D.22` | not carried |
-| `NEW-DRAIN §VIII D.21–D.22 "✅ ЗАКРИТО…"` | not carried |
-| `NEW-DRAIN §VIII D.21–D.22 "❌ СКАСОВАНО…"` | not carried |
 | `NEW-DRAIN §VIII E` | not carried |
 | `NEW-DRAIN §VIII F` | not carried |
 | `NEW-DRAIN §VIII G` | not carried |
@@ -664,46 +656,38 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `MASTER-PLAN §0` | not carried |
 | `MASTER-PLAN §1` | not carried |
 | `MASTER-PLAN §2` | not carried |
-| `MASTER-PLAN §2` | not carried |
-| `MASTER-PLAN Фаза 0` | not carried |
-| `MASTER-PLAN Фаза 0 §0.1` | not carried |
-| `MASTER-PLAN Фаза 0 §0.2` | not carried |
-| `MASTER-PLAN Фаза 0 §0.3` | not carried |
-| `MASTER-PLAN Фаза 1` | not carried |
-| `MASTER-PLAN Фаза 1.5` — cold start, no separate bootstrap | §4.5 |
-| `MASTER-PLAN Фаза 1.5` "Three first-run cases" | §4.3, §4.5, §4.7 |
-| `MASTER-PLAN Фаза 1.6` | not carried |
-| `MASTER-PLAN Фаза 2` | not carried |
-| `MASTER-PLAN Фаза 2 §2.1` — batch folders stay; only `vault/` goes (cited 2×) | §1.5.3, §1.7.3 |
-| `MASTER-PLAN Фаза 2 §2.2` — the batch metafile's fields (cited 3×) | §1.7.3 |
-| `MASTER-PLAN Фаза 2 §2.2 п.4` — data files without a dot, markers with one (cited 1× named, 2× bare) | §1.5.7 |
-| `MASTER-PLAN Фаза 2 §2.2 п.5` — mobile byte transport in the sync store (cited 1×) | chapter 8 (not written) |
-| `MASTER-PLAN Фаза 3` | not carried |
-| `MASTER-PLAN Фаза 4` | not carried |
-| `MASTER-PLAN Фаза 4 §4.0` | not carried |
-| `MASTER-PLAN Фаза 4 §4.1` — progress indicator, no request for counters | chapter 9 (not written) |
-| `MASTER-PLAN Фаза 4 §4.2` | not carried |
-| `MASTER-PLAN Фаза 4` | not carried |
-| `MASTER-PLAN Фаза 5` | not carried |
-| `MASTER-PLAN Фаза 5 §5.0` | not carried |
-| `MASTER-PLAN Фаза 5` | not carried |
-| `MASTER-PLAN Фаза 5.5` | not carried |
-| `MASTER-PLAN Фаза 5.5 §5.5.0` — approved cutover plan (cited 5×) | §3.7, §4.7, §4.11, §6.4 |
-| `MASTER-PLAN Фаза 5.5 §5.5.0` starting decisions and steps 1–3 | not carried |
-| `MASTER-PLAN Фаза 5.5 §5.5.0 п.4` — the switch, questions 1–2 (cited `§5.5.0/4`) | §3.7, §4.7, §4.9 |
-| `MASTER-PLAN Фаза 5.5 §5.5.0 п.4 рішення 3` — canonical names in the vault phase, honest baseline (cited `main.ts:1789`) | §4.11, §3.5 |
-| `MASTER-PLAN Фаза 5.5 §5.5.0 п.5` — wiring: start-up batch repair, sweep at both ends | §6.4, §3.8 |
-| `MASTER-PLAN Фаза 5.5 §5.5.0 п.6` and the gate (cited `live-cold-start.test.ts:5`) | not carried |
-| `MASTER-PLAN Фаза 5.5` | not carried |
+| `MASTER-PLAN Phase 0` | not carried |
+| `MASTER-PLAN Phase 0 §0.1` | not carried |
+| `MASTER-PLAN Phase 0 §0.2` | not carried |
+| `MASTER-PLAN Phase 0 §0.3` | not carried |
+| `MASTER-PLAN Phase 1` | not carried |
+| `MASTER-PLAN Phase 1.5` — cold start, no separate bootstrap | §4.5 |
+| `MASTER-PLAN Phase 1.5` "Three first-run cases" | §4.3, §4.5, §4.7 |
+| `MASTER-PLAN Phase 1.6` | not carried |
+| `MASTER-PLAN Phase 2` | not carried |
+| `MASTER-PLAN Phase 2 §2.1` — batch folders stay; only `vault/` goes (cited 2×) | §1.5.3, §1.7.3 |
+| `MASTER-PLAN Phase 2 §2.2` — the batch metafile's fields (cited 3×) | §1.7.3 |
+| `MASTER-PLAN Phase 2 §2.2 п.4` — data files without a dot, markers with one (cited 1× named, 2× bare) | §1.5.7 |
+| `MASTER-PLAN Phase 2 §2.2 п.5` — mobile byte transport in the sync store (cited 1×) | chapter 8 (not written) |
+| `MASTER-PLAN Phase 3` | not carried |
+| `MASTER-PLAN Phase 4` | not carried |
+| `MASTER-PLAN Phase 4 §4.0` | not carried |
+| `MASTER-PLAN Phase 4 §4.1` — progress indicator, no request for counters | chapter 9 (not written) |
+| `MASTER-PLAN Phase 4 §4.2` | not carried |
+| `MASTER-PLAN Phase 5` | not carried |
+| `MASTER-PLAN Phase 5 §5.0` | not carried |
+| `MASTER-PLAN Phase 5.5` | not carried |
+| `MASTER-PLAN Phase 5.5 §5.5.0` — approved cutover plan (cited 5×) | §3.7, §4.7, §4.11, §6.4 |
+| `MASTER-PLAN Phase 5.5 §5.5.0` starting decisions and steps 1–3 | not carried |
+| `MASTER-PLAN Phase 5.5 §5.5.0 п.4` — the switch, questions 1–2 (cited `§5.5.0/4`) | §3.7, §4.7, §4.9 |
+| `MASTER-PLAN Phase 5.5 §5.5.0 п.4 decision 3` — canonical names in the vault phase, honest baseline (cited `main.ts:1789`) | §4.11, §3.5 |
+| `MASTER-PLAN Phase 5.5 §5.5.0 п.5` — wiring: start-up batch repair, sweep at both ends | §6.4, §3.8 |
+| `MASTER-PLAN Phase 5.5 §5.5.0 п.6` and the gate (cited `live-cold-start.test.ts:5`) | not carried |
 | `MASTER-PLAN` "Size without a request — done" | §4.3, §4.11 |
 | `MASTER-PLAN` | not carried |
-| `MASTER-PLAN` | not carried |
-| `MASTER-PLAN` | not carried |
-| `MASTER-PLAN Фаза 6` — crash matrix; what a skipped vault write tells the person | §5.8 |
-| `MASTER-PLAN Фаза 6` | not carried |
-| `MASTER-PLAN Фаза 6` | not carried |
-| `MASTER-PLAN Фаза 6` | not carried |
-| `MASTER-PLAN Фаза 7` | not carried |
+| `MASTER-PLAN Phase 6` — crash matrix; what a skipped vault write tells the person | §5.8 |
+| `MASTER-PLAN Phase 6` | not carried |
+| `MASTER-PLAN Phase 7` | not carried |
 | `MASTER-PLAN §3` | not carried |
 | `MASTER-PLAN §4` | not carried |
 | `MASTER-PLAN §5` | not carried |
@@ -723,10 +707,7 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `MASTER-PLAN §7.7 (first)` | not carried |
 | `MASTER-PLAN §7.7 (first)` "Bin 1" | not carried |
 | `MASTER-PLAN §7.7 (first)` "Bin 2" | not carried |
-| `MASTER-PLAN §7.7 (first)` | not carried |
 | `MASTER-PLAN §7.7 (first)` "Bin 3" | not carried |
-| `MASTER-PLAN §7.7 (first)` | not carried |
-| `MASTER-PLAN §7.7 (first)` | not carried |
 | `MASTER-PLAN §7.4` — plugin-update bootloader exists | chapter 7 (not written) |
 | `MASTER-PLAN §7.5` — disk peak on a first sync | chapter 8 (not written) |
 | `MASTER-PLAN §7.5.1` — a restart is not cheaper without upload records | §4.7 |
@@ -750,11 +731,6 @@ The design documents `SYNC2-DOT-FILES-REFACTOR.md`, `GITKEEP.md` and
 | `MASTER-PLAN §8.1.3` | not carried |
 | `MASTER-PLAN §8.1.4` | not carried |
 | `MASTER-PLAN §8.1.5` | not carried |
-| `MASTER-PLAN §8.2` | not carried |
-| `MASTER-PLAN §8.2` | not carried |
-| `MASTER-PLAN §8.2` | not carried |
-| `MASTER-PLAN §8.2` | not carried |
-| `MASTER-PLAN §8.2` | not carried |
 | `MASTER-PLAN §8.2` | not carried |
 
 ### `docs/tasks/SYNC2-METAFILE-REFACTOR.md`
