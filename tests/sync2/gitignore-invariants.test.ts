@@ -685,6 +685,7 @@ describe("§5.11 the yield: a section stamped by a NEWER plugin is left alone", 
       versionLine("invariants", "9.9.9"),
       "# rules this build has never heard of",
       ".*",
+      ".*/",
       "!/.future-thing",
       INVARIANTS_END,
       "",
@@ -787,6 +788,150 @@ describe("§5.11 the yield: a section stamped by a NEWER plugin is left alone", 
     expect(
       f.anomalies.filter((a) => a.anomaly === "yielded-to-newer"),
     ).toHaveLength(0);
+  });
+});
+
+// Owner, 2026-12-03 (level 2). Two holes in the yield, both closed here:
+//  - a version line pasted among the person's own rules froze the whole
+//    file — only OUR version line (right under our BEGIN) counts now;
+//  - while yielding to a newer build, `.*` and `.*/` may still go missing
+//    from the root top block, and nothing put them back. They are
+//    PERMANENT: every build keeps them in its top block, so an older one
+//    inserts them even into a newer one's block — and only them.
+describe("the yield keeps `.*` and `.*/`; a pasted version line freezes nothing", () => {
+  let f: ReturnType<typeof fixture>;
+  beforeEach(() => {
+    f = fixture();
+  });
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+  const rootPath = () => path.join(f.root, ".gitignore");
+
+  it("🔑 a pasted version line no longer freezes the file — our block is repaired", async () => {
+    // Our block lost `.*` (a hand edit, a bad merge); below it, the
+    // person pasted rules that carry a stray version line. Both of our
+    // blocks are there, as in any file this plugin has written.
+    await f.inv.enforce();
+    const written = fs.readFileSync(rootPath(), "utf8");
+    fs.writeFileSync(
+      rootPath(),
+      written
+        .replace("\n.*\n", "\n")
+        .replace(
+          `${INVARIANTS_END}\n`,
+          `${INVARIANTS_END}\n\n# pasted from another vault\n# ===== plugin version: 9.9.9 =====\n*.tmp\n`,
+        ),
+    );
+    await f.inv.enforce();
+    const after = fs.readFileSync(rootPath(), "utf8");
+    const top = after.slice(after.indexOf(I_BEGIN), after.indexOf(INVARIANTS_END));
+    expect(top).toContain("\n.*\n");
+    expect(top).toContain("\n.*/\n");
+    expect(after).toContain("*.tmp");
+    expect(f.anomalies.filter((a) => a.anomaly === "yielded-to-newer")).toHaveLength(0);
+    // The pasted line itself is a copy of our version line: removed, and
+    // the removal is in the log (as for any copy of our lines).
+    expect(after).not.toContain("9.9.9");
+    expect(f.anomalies.filter((a) => a.anomaly === "duplicate-removed")).toHaveLength(1);
+    // …and a second pass changes nothing.
+    await f.inv.enforce();
+    expect(fs.readFileSync(rootPath(), "utf8")).toBe(after);
+  });
+
+  const newerTop = (rules: string[]) =>
+    [
+      beginMarker("invariants"),
+      versionLine("invariants", "9.9.9"),
+      "# a newer build's top block",
+      ...rules,
+      "!/.future-thing",
+      INVARIANTS_END,
+      "",
+      "*.user-rule",
+    ].join("\n") + "\n";
+
+  it("🔑 under a NEWER build's stamp, a missing `.*` and `.*/` are put back — at the top of its block, nothing else touched", async () => {
+    fs.writeFileSync(rootPath(), newerTop(["!/.gitignore"]));
+    await f.inv.enforce();
+    expect(fs.readFileSync(rootPath(), "utf8")).toBe(
+      [
+        beginMarker("invariants"),
+        versionLine("invariants", "9.9.9"),
+        // Above every `!` rule of the block, or `.*` would hide the very
+        // file `!/.gitignore` admits.
+        ".*",
+        ".*/",
+        "# a newer build's top block",
+        "!/.gitignore",
+        "!/.future-thing",
+        INVARIANTS_END,
+        "",
+        "*.user-rule",
+      ].join("\n") + "\n",
+    );
+    const put = f.anomalies.filter((a) => a.anomaly === "floor-restored");
+    expect(put.map((a) => a.line)).toEqual([".*", ".*/"]);
+    expect(f.anomalies.some((a) => a.anomaly === "yielded-to-newer")).toBe(true);
+  });
+
+  it("only the missing one goes in, and a second pass writes nothing", async () => {
+    fs.writeFileSync(rootPath(), newerTop([".*"]));
+    await f.inv.enforce();
+    const once = fs.readFileSync(rootPath(), "utf8");
+    expect(once.split("\n").filter((l) => l === ".*")).toHaveLength(1);
+    expect(once.split("\n").filter((l) => l === ".*/")).toHaveLength(1);
+    await f.inv.enforce();
+    expect(fs.readFileSync(rootPath(), "utf8")).toBe(once);
+    expect(f.anomalies.filter((a) => a.anomaly === "floor-restored")).toHaveLength(1);
+  });
+
+  it("🔑 a newer stamp with NO top block is not trusted — the file is brought to this build's form", async () => {
+    fs.writeFileSync(
+      rootPath(),
+      [
+        "*.user-rule",
+        "",
+        beginMarker("final"),
+        versionLine("final", "9.9.9"),
+        "!.gitkeep",
+        FINAL_END,
+      ].join("\n") + "\n",
+    );
+    await f.inv.enforce();
+    const after = fs.readFileSync(rootPath(), "utf8");
+    expect(after).toContain(I_BEGIN);
+    expect(after).toContain(F_BEGIN);
+    expect(after).not.toContain("9.9.9");
+    expect(after).toContain("*.user-rule");
+    expect(f.anomalies.some((a) => a.anomaly === "yield-refused" && a.version === "9.9.9")).toBe(true);
+    expect(f.anomalies.some((a) => a.anomaly === "yielded-to-newer")).toBe(false);
+  });
+
+  it("🔒 every build keeps `.*` and `.*/` in its root top block — older builds put them back into ours", async () => {
+    // Never remove these two lines from ROOT_INVARIANTS_BODY: an older
+    // device yields to our block except for them, and would insert them
+    // back on every pass — the rewrite war the yield exists to prevent.
+    await f.inv.enforce();
+    const after = fs.readFileSync(rootPath(), "utf8");
+    const top = after.slice(after.indexOf(I_BEGIN), after.indexOf(INVARIANTS_END)).split("\n");
+    expect(top).toContain(".*");
+    expect(top).toContain(".*/");
+  });
+
+  it("the configDir file has no such pair — its yield is unchanged", async () => {
+    const cdPath = path.join(f.root, ".obsidian", ".gitignore");
+    fs.mkdirSync(path.dirname(cdPath), { recursive: true });
+    const before =
+      [
+        beginMarker("invariants"),
+        versionLine("invariants", "9.9.9"),
+        "plugins/*/*",
+        INVARIANTS_END,
+      ].join("\n") + "\n";
+    fs.writeFileSync(cdPath, before);
+    await f.inv.enforce();
+    expect(fs.readFileSync(cdPath, "utf8")).toBe(before);
   });
 });
 

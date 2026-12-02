@@ -207,13 +207,21 @@ export function parseForeignSilencer(
 // ONE function for every sectioned managed file. (The plugin's own
 // <self>/.gitignore is not stamped at all since 2026-10-25 — ours
 // outright, rewritten whole, no yield.)
+//
+// Only OUR version lines count — right under one of our BEGIN markers,
+// as in the merge (isOurVersionLine). A version line anywhere else never
+// wins: pasted with rules from another vault, it froze the whole file for
+// good, so our block was never repaired again (owner, 2026-12-03). The
+// assembly then removes it as a copy of our line, and logs that.
 export function newerVersionIn(
   content: string,
   ownVersion: string,
 ): string | null {
   let newest: string | null = null;
-  for (const line of content.split("\n")) {
-    const version = parseVersionLine(line);
+  const lines = content.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (!isOurVersionLine(lines, i)) continue;
+    const version = parseVersionLine(lines[i]);
     if (version === null) continue;
     if (compareSemver(version, ownVersion) !== 1) continue;
     if (newest === null || compareSemver(version, newest) === 1) {

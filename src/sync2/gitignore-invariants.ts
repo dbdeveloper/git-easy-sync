@@ -20,6 +20,8 @@ import {
   versionLine,
   versionLinePattern,
   parseForeignSilencer,
+  parseBeginMarker,
+  parseVersionLine,
 } from "./gitignore-markers";
 import { refuseIfRetired } from "./live-drains";
 
@@ -448,6 +450,36 @@ export interface SectionAnomalyReport {
   version?: string;
 }
 
+// The two rules every build keeps in the root file's top block (owner,
+// 2026-12-03). An older build yields to a newer build's block except for
+// these: it puts a missing one back. So NO build may drop them from
+// ROOT_INVARIANTS_BODY, or an older device would insert them on every
+// pass — the rewrite war the yield exists to prevent (pinned in
+// gitignore-invariants.test.ts).
+const PERMANENT_TOP_RULES = [".*", ".*/"] as const;
+
+// `content` with any missing PERMANENT_TOP_RULES inserted at the top of
+// its top block — under BEGIN and our version line, above every rule of
+// the block, or `.*` would hide the very file `!/.gitignore` admits.
+// Nothing else moves. null when there is no top block (BEGIN, then END).
+function withPermanentTopRules(
+  content: string,
+): { content: string; inserted: string[] } | null {
+  const lines = content.split("\n");
+  const begin = lines.findIndex((l) => parseBeginMarker(l)?.kind === "invariants");
+  if (begin === -1) return null;
+  const norm = (l: string) => l.replace(/\s+$/, "");
+  const end = lines.findIndex((l, i) => i > begin && norm(l) === INVARIANTS_END);
+  if (end === -1) return null;
+  const inside = new Set(lines.slice(begin + 1, end).map(norm));
+  const inserted = PERMANENT_TOP_RULES.filter((rule) => !inside.has(rule));
+  if (inserted.length === 0) return { content, inserted: [] };
+  const eol = lines[begin].endsWith("\r") ? "\r" : "";
+  const at = parseVersionLine(lines[begin + 1] ?? "") !== null ? begin + 2 : begin + 1;
+  lines.splice(at, 0, ...inserted.map((rule) => `${rule}${eol}`));
+  return { content: lines.join("\n"), inserted: [...inserted] };
+}
+
 // Owner of the two managed gitignore files. Public surface:
 //   - enforce(): bring both files into canonical state, skipping work
 //                when on-disk mtime+hash match the cached state.
@@ -749,8 +781,24 @@ export default class GitignoreInvariants {
     // plugin does not update these conditions AT ALL.
     const newer = newerVersionIn(content, this.pluginVersion);
     if (newer !== null) {
-      this.noteYield(path, newer);
-      return content;
+      if (path !== this.rootGitignorePath) {
+        this.noteYield(path, newer);
+        return content;
+      }
+      // The root file yields except for `.*` and `.*/` in its top block
+      // (owner, 2026-12-03): those two are permanent, whatever build
+      // wrote the block. A top block that is not there at all is not a
+      // newer build's layout but a damaged file, so the stamp is not
+      // trusted and the file takes this build's form below.
+      const kept = withPermanentTopRules(content);
+      if (kept !== null) {
+        this.noteYield(path, newer);
+        for (const line of kept.inserted) {
+          this.onAnomaly({ path, section: "invariants", anomaly: "floor-restored", line });
+        }
+        return kept.content;
+      }
+      this.onAnomaly({ path, section: "invariants", anomaly: "yield-refused", version: newer });
     }
 
     const r = assembleManagedSections(content, sections);
@@ -1023,6 +1071,15 @@ export type SpliceAnomaly =
   // reported — a silent deletion of someone's line is the defect class
   // §4.2 had to fix.
   | "duplicate-removed"
+  // A newer build's root top block lacked `.*` or `.*/`, and the line
+  // was put back at the top of that block (`line` names it); the rest of
+  // the file was left alone, as for "yielded-to-newer".
+  | "floor-restored"
+  // The root file carries a NEWER stamp but no top block at all: not a
+  // newer build's layout but a damaged file, so the stamp was not
+  // trusted and the file was brought to this build's form (`version`
+  // names the stamp).
+  | "yield-refused"
   // §5.11: the file carries a section stamped by a NEWER plugin, so we
   // left the whole file alone. NOT a fault — the rule working — but it
   // is the one condition that makes this device's managed files differ

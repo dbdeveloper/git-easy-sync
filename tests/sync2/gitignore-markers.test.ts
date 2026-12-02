@@ -94,6 +94,13 @@ describe("the yield rule — an older plugin does not touch a newer section", ()
     expect(newerVersionIn(fileAt("not-a-version"), "2.1.0")).toBeNull();
   });
 
+  it("🔑 a version line that is NOT right under our BEGIN never wins", () => {
+    // Pasted with rules from another vault, say. It used to freeze the
+    // whole file for good: no repair of our block, ever (probed).
+    const pasted = `${fileAt("2.1.0")}\n\n# my rules\n# ===== plugin version: 9.9.9 =====\n*.tmp\n`;
+    expect(newerVersionIn(pasted, "2.1.0")).toBeNull();
+  });
+
   it("the HIGHEST stamp in the file decides, whichever section carries it", () => {
     const mixed = [
       beginMarker("invariants"),
