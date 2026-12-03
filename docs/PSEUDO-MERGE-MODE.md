@@ -1215,20 +1215,6 @@ entries) *before* the request is sent, against current GitHub
 state, to verify the operation's assumptions still hold. The
 opposite of optimistic write-and-retry; see SYNC2 §4.1.
 
-**Stale-state error** (`StaleStateError`) — Typed error raised when
-two pieces of remote state observed within one sync click no
-longer agree. Causes include client URL-encoding bugs, token
-permission drift, replica eventual consistency, and concurrent
-force-push that rewrote currentHead. Always non-retriable on its
-own surface: the per-file catch aborts the loop, the cursor stays
-put, the next drain retries. See SYNC2 §5.
-
-**Skip-class** — One of four labels (`applied`, `deferred`,
-`already-correct`, `unexpected`) annotated as a source-code
-comment on every `continue` / `return` inside the seven core loop
-bodies of the sync engine. The `unexpected` class is never a
-`continue` — it is `throw new StaleStateError(...)`. See SYNC2 §6.
-
 **Push-queue depth** — Count of batches currently on disk under
 `.push-queue/`, waiting to be drained. Surfaced as a numeric badge
 on the `[Sync with GitHub]` ribbon icon: depth 0 hides the badge,
