@@ -163,8 +163,8 @@ src/
 ├── errors.ts                        # SyncError class hierarchy: NetworkError, CancelledError (→ drain
 │                                    #  status "cancelled"), GithubAPIError + 6 status subclasses
 │                                    #  (BlobTooLargeError = GitHub's 422 "too large": final, deliberately
-│                                    #  NOT a ValidationError, whose 422 restarts the batch), PlatformError,
-│                                    #  StaleStateError, the drain's own CompareWrongFiles/…NotInRepo errors,
+│                                    #  NOT a ValidationError, whose 422 restarts the batch), the drain's
+│                                    #  own CompareWrongFiles/…NotInRepo errors,
 │                                    #  makeGithubAPIError dispatcher. SYNC2 §5.
 ├── github/client.ts                 # Thin requestUrl wrapper, retryUntil; throws via makeGithubAPIError;
 │                                    #  getContentsAtRef does Blobs-API fallback for >1MB files (SYNC2 §7.6);

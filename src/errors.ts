@@ -12,25 +12,15 @@
 //
 //   SyncError                  (base — never thrown directly)
 //   ├── NetworkError           (transient — retry)
-//   ├── GithubAPIError         (typed HTTP response from GitHub)
-//   │   ├── NotFoundError      (404)
-//   │   ├── ConflictError      (409 — bare repo, ref mismatch)
-//   │   ├── ValidationError    (422 — malformed request OR stale
-//   │   │                        state per body.message; see
-//   │   │                        SYNC2 §5 — both go here)
-//   │   ├── AuthError          (401, 403)
-//   │   └── RateLimitError     (GitHub's request limit: a 429, or a
-//   │                            403 whose headers say it is spent)
-//   ├── PlatformError          (Capacitor / WebView; user-visible,
-//   │                            non-retriable — e.g. Android's
-//   │                            FILE_NOTCREATED from the
-//   │                            2026-05-25 field bug)
-//   └── StaleStateError        (compare diff says path exists at
-//                                currentHead but a follow-up fetch
-//                                returns null; covers 1.4 + the
-//                                422 BadObjectState sub-case from
-//                                1.5 when the catch site wants to
-//                                distinguish — see SYNC2 §5)
+//   └── GithubAPIError         (typed HTTP response from GitHub)
+//       ├── NotFoundError      (404)
+//       ├── ConflictError      (409 — bare repo, ref mismatch)
+//       ├── ValidationError    (422 — malformed request OR stale
+//       │                        state per body.message; see
+//       │                        SYNC2 §5 — both go here)
+//       ├── AuthError          (401, 403)
+//       └── RateLimitError     (GitHub's request limit: a 429, or a
+//                                403 whose headers say it is spent)
 //
 // Migration policy (SYNC2 §3): zero-cycle. New code throws
 // typed errors immediately; old code paths migrate as bugs touch
@@ -51,7 +41,7 @@ export abstract class SyncError extends Error {
     super(message);
     // Preserves the class name in the .name field so
     // `error.toString()` and serialised forms read intuitively
-    // ("StaleStateError: ..." rather than "Error: ...").
+    // ("NetworkError: ..." rather than "Error: ...").
     this.name = new.target.name;
     this.cause = opts?.cause;
   }
@@ -114,11 +104,10 @@ export class GithubAPIError extends SyncError {
   }
 }
 
-// 404 — resource not found. Catch sites: bare-repo detection on
-// branch-head reads, pull-side legitimate-deletion-skip in
-// safeFetchContents, and the orphan-prevention path in
-// applyRemoteAddOrModify (which converts a null to a more specific
-// StaleStateError when the compare diff disagrees with the fetch).
+// 404 — resource not found. Catch sites: the branch-head read (bare
+// repo, missing branch), the compare in discovery (a force-push falls
+// back to a tree diff), the blob fetch (a GC'd blob reads as null) and
+// FINALIZE's ancestry check (an unknown commit means "diverged").
 export class NotFoundError extends GithubAPIError {
   constructor(message: string, body?: unknown, opts?: { cause?: unknown }) {
     super(message, 404, body, opts);
@@ -260,34 +249,6 @@ export class BranchMissingError extends SyncError {
     super(`branch ${branch} does not exist on GitHub`);
   }
 }
-
-// ── platform-level ────────────────────────────────────────────────
-
-// Failure from the host platform's filesystem / WebView, not from
-// GitHub. The 2026-05-25 field bug FILE_NOTCREATED from Android's
-// `win.androidBridge.onmessage` is the canonical example: Obsidian
-// Mobile refuses to materialise a file with Windows-forbidden chars
-// in the name regardless of the underlying filesystem. Non-
-// retriable (the rejection is deterministic until the input
-// changes); should surface as a user-visible message describing
-// what the user can do about it (rename the file, etc.).
-export class PlatformError extends SyncError {}
-
-// ── derived from observed inconsistency ──────────────────────────
-
-// Two pieces of remote state observed within one sync click no
-// longer agree with each other. The classic instance is the 1.4
-// bug: compare diff lists a path as added/modified at currentHead,
-// the subsequent getContentsAtRef returns null. Other plausible
-// causes (in decreasing frequency): client URL-encoding bug, token
-// permission drift between calls, GitHub replica eventual
-// consistency, concurrent force-push that rewrote currentHead.
-//
-// Catch policy: log at error level with the conflicting facts
-// (paths, request-ids, observed states); retry one drain. If the
-// shape repeats, the underlying cause needs operator attention —
-// the log entries with class=StaleStateError are the signal.
-export class StaleStateError extends SyncError {}
 
 // NEW-DRAIN §II.12 / SPIKE-TREES-LIMIT §4.2: the recursive tree GET
 // came back with `truncated: true` — discovery past this point is

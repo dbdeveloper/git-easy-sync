@@ -7,7 +7,7 @@
 //     everything in the hierarchy).
 //   - `retriable` is class-driven, not message-driven.
 //   - `name` reflects the actual class name (so logs read
-//     "StaleStateError: ..." not "Error: ...").
+//     "NetworkError: ..." not "Error: ...").
 //   - `makeGithubAPIError(status, ...)` dispatches to the right
 //     subclass for every mapped status code and falls back to the
 //     base class for unmapped codes.
@@ -22,8 +22,6 @@ import {
   ValidationError,
   AuthError,
   RateLimitError,
-  PlatformError,
-  StaleStateError,
   makeGithubAPIError,
 } from "../src/errors";
 
@@ -37,8 +35,6 @@ describe("errors — class hierarchy", () => {
       new ValidationError("422"),
       new AuthError("403", 403),
       new RateLimitError("429"),
-      new PlatformError("platform"),
-      new StaleStateError("stale"),
     ];
     for (const err of cases) {
       expect(err).toBeInstanceOf(SyncError);
@@ -71,8 +67,6 @@ describe("errors — class hierarchy", () => {
     expect(new ValidationError("x").name).toBe("ValidationError");
     expect(new AuthError("x", 401).name).toBe("AuthError");
     expect(new RateLimitError("x").name).toBe("RateLimitError");
-    expect(new PlatformError("x").name).toBe("PlatformError");
-    expect(new StaleStateError("x").name).toBe("StaleStateError");
   });
 
   it("GithubAPIError subclasses carry the correct status code", () => {
@@ -104,7 +98,7 @@ describe("errors — class hierarchy", () => {
 
   it("`cause` chains the underlying error for diagnostic transparency", () => {
     const underlying = new TypeError("invalid input");
-    const wrapped = new StaleStateError("two observations disagree", {
+    const wrapped = new NetworkError("request failed", {
       cause: underlying,
     });
     expect(wrapped.cause).toBe(underlying);
