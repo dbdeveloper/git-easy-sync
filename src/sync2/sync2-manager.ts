@@ -1105,7 +1105,6 @@ export class Sync2Manager {
     let changes: FileChange[];
     // The stage 2+3 counter (§3.1): stage 2's checks come from the
     // detector; stage 3 continues from there in the batch loop below.
-    let plan: ScanPlan | null = null;
     let total = 0;
     let checksDone = 0;
     if (target === null) {
@@ -1113,7 +1112,6 @@ export class Sync2Manager {
         cancelled: () => this.commitShouldStop(),
         renameForbidden: async (p) => (await this.sanitizeOne(p)) !== p,
         onPlan: (p) => {
-          plan = p;
           total = p.checks + p.deletions;
           this.deps.onCommitPlan?.(p, total);
         },
@@ -1136,7 +1134,7 @@ export class Sync2Manager {
     const snapshot = target === null ? this.folderJournal.take() : [];
     try {
       return await this.commitWithGitkeeps(target, snapshot, changes, {
-        ph, t0, lap, plan, total, checksDone,
+        ph, t0, lap, total, checksDone,
       });
     } catch (err) {
       this.folderJournal.restore(snapshot);
@@ -1152,13 +1150,11 @@ export class Sync2Manager {
       ph: Record<string, number>;
       t0: number;
       lap: (name: string) => void;
-      plan: ScanPlan | null;
       total: number;
       checksDone: number;
     },
   ): Promise<number> {
     const { ph, t0, lap, total, checksDone } = pass;
-    const plan = pass.plan;
     if (snapshot.length > 0) {
       changes = changes.concat(await this.gitkeepPhase(snapshot));
       lap("gitkeepMs");
