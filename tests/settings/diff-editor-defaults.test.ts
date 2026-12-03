@@ -6,17 +6,25 @@
 
 import { describe, expect, it } from "vitest";
 import {
-  DIFF_EDITOR_SITUATIONS,
   SETTINGS_SITUATIONS,
   autoFocusFor,
   editingFor,
   highlightFor,
+  type DiffEditorSituation,
 } from "../../src/settings/diff-editor-defaults";
+
+// Every situation the editor is opened in — the order the expectations
+// below are written in.
+const DIFF_EDITOR_SITUATIONS: readonly DiffEditorSituation[] = [
+  "conflict",
+  "history",
+  "deleted",
+  "other",
+];
 
 describe("diff editor per-situation defaults (nothing stored)", () => {
   it("🔑 desktop: editing on for Conflicts and Other, off for History and Deleted", () => {
     const got = DIFF_EDITOR_SITUATIONS.map((s) => editingFor({}, s, false));
-    expect(DIFF_EDITOR_SITUATIONS).toEqual(["conflict", "history", "deleted", "other"]);
     expect(got).toEqual([true, false, false, true]);
   });
 

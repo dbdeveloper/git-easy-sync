@@ -14,13 +14,6 @@
 // two ordinary files) is not built yet and renders as a conflict for now.
 export type DiffEditorSituation = "conflict" | "history" | "deleted" | "other";
 
-export const DIFF_EDITOR_SITUATIONS: readonly DiffEditorSituation[] = [
-  "conflict",
-  "history",
-  "deleted",
-  "other",
-];
-
 // The situations Settings show. Deleted is not one of them (owner,
 // 2026-10-31): a deleted version is always an empty side against a full one —
 // nothing to jump to, nothing to edit, nothing to highlight finely — so it
