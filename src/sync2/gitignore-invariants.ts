@@ -594,17 +594,13 @@ export default class GitignoreInvariants {
 
   // ── internal ────────────────────────────────────────────────────────
 
-  // `<configDir>/.gitignore`: user content untouched, our `final`
-  // section placed at the end. There is no `invariants` section here —
-  // everything we write into configDir protects data, and none of it is
-  // a default the user is invited to overrule (DOT-FILES §3.1.1).
-  //
-  // The body no longer depends on the data.json toggle: that switch is
-  // per-device now and lives in its own file one level down
-  // (§3.1.4), so this one is a plain function of `syncConfigDir`.
+  // `<configDir>/.gitignore`: user content untouched, our two sections
+  // around it (sectionsFor). The sections do not depend on the data.json
+  // toggle: that switch is per-device and lives in its own file one
+  // level down (§3.1.4), so this one is a plain function of
+  // `syncConfigDir`.
   private async enforceConfigDirGitignore(): Promise<void> {
     const path = this.configDirGitignorePath;
-    const body = configDirFinalBody({ syncConfigDir: this.syncConfigDir() });
 
     const stat = await this.vault.adapter.stat(path);
     if (!stat) {
@@ -621,13 +617,6 @@ export default class GitignoreInvariants {
       await this.noteSeedState(path, content);
       return;
     }
-
-    // Freshness gate (§3.1.2): skip the read when the file has not moved
-    // AND the section we want is the section we recorded. The second
-    // half is the one that was missing before — mtime+size cannot see a
-    // plugin upgrade that changes the constant while the file sits
-    // untouched, which is why the short-circuit had to be removed and
-    // can now come back.
 
     const content = await this.vault.adapter.read(path);
 
@@ -646,12 +635,6 @@ export default class GitignoreInvariants {
   private async enforceRootGitignore(): Promise<void> {
     const path = this.rootGitignorePath;
 
-    const finalBody = rootFinalBody(this.configDir);
-    const sections = {
-      invariants: ROOT_INVARIANTS_BODY,
-      final: finalBody,
-    };
-
     const stat = await this.vault.adapter.stat(path);
     if (!stat) {
       // Fresh install: dot-hide policy on top, recommended OS/editor
@@ -665,10 +648,6 @@ export default class GitignoreInvariants {
       await this.noteSeedState(path, content);
       return;
     }
-
-    // Same freshness gate as configDir — see the comment there for why
-    // the fingerprint half is load-bearing (a plugin upgrade changes a
-    // body while the file on disk never moves).
 
     const content = await this.vault.adapter.read(path);
 
