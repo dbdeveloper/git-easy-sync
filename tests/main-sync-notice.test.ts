@@ -41,7 +41,6 @@ interface NoticeHandle {
   syncProgressActive: boolean;
   syncProgressTimer: number | null;
   syncNotice: unknown;
-  syncNoticeHideTimer: number | null;
   noticeState: NoticeState;
   noticeDeadlineTimer: number | null;
   armSyncProgressNotice(): void;
@@ -87,7 +86,6 @@ function makePlugin(progress: unknown = null, indexFiles = 100): NoticeHandle {
   p.syncProgressActive = false;
   p.syncProgressTimer = null;
   p.syncNotice = null;
-  p.syncNoticeHideTimer = null;
   p.noticeState = EMPTY_NOTICE_STATE;
   p.noticeDeadlineTimer = null;
   p.lastDrainState = null;

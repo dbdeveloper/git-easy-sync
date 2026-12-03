@@ -124,7 +124,6 @@ describe("a failed BACKGROUND drain (interval tick, commit off)", () => {
     p.syncProgressActive = false;
     p.syncProgressTimer = null;
     p.syncNotice = null;
-    p.syncNoticeHideTimer = null;
     p.noticeState = EMPTY_NOTICE_STATE;
     p.noticeDeadlineTimer = null;
     p.lastDrainState = null;

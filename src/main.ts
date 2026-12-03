@@ -205,10 +205,6 @@ import {
 } from "./sync2/plugin-update-bootloader";
 import manifest from "../manifest.json";
 
-// How long the brief local-phase notices stay visible. 700ms is the
-// sweet spot — long enough to read "Commit 3 files" without rushing,
-// short enough that consecutive Sync clicks don't stack notices.
-const BRIEF_NOTICE_MS = 700;
 // §II.16 — how long a sync may stay silent before it starts reporting.
 // Owner decision 2026-09-25: the complaint was "pauses over 3-4 seconds
 // feel burdensome", so the notice appears BEFORE that becomes true.
@@ -279,9 +275,9 @@ const CANCEL_MODAL_MIN_SHOW_MS = 1500;
 // (owner, 2026-10-11: at least 5 s on screen).
 const TOO_LARGE_NOTICE_MS = 8000;
 
-// §35 — the automatic "Sync skipped: token expired" toast. Longer than
-// BRIEF_NOTICE_MS: it carries actionable words the user must actually read,
-// and (unlike a "Sync done" flash) it's a problem they need to notice.
+// §35 — the automatic "Sync skipped: token expired" toast. Long enough to
+// read: it carries actionable words the user must actually read, and
+// (unlike a "Sync done" flash) it's a problem they need to notice.
 const SYNC_SKIPPED_NOTICE_MS = 2000;
 
 // Delay before the startup sync fires after layout-ready. Long enough for
@@ -3476,7 +3472,6 @@ export default class GitHubSyncPlugin extends Plugin {
   // behaviour: a brief toast that expires on its own, because nothing is
   // coming to replace it.
   private syncNotice: Notice | null = null;
-  private syncNoticeHideTimer: number | null = null;
   private inFullSync = false;
   private syncCancelRequested = false;
   // Owner, 2026-11-20/21: raised by the token, owner, repository and branch
@@ -3774,10 +3769,6 @@ export default class GitHubSyncPlugin extends Plugin {
   // Take the box off screen WITHOUT touching the sections — the
   // difference from clearSyncNotice, which is the full teardown.
   private hideSyncNoticeBox(): void {
-    if (this.syncNoticeHideTimer !== null) {
-      window.clearTimeout(this.syncNoticeHideTimer);
-      this.syncNoticeHideTimer = null;
-    }
     this.syncNotice?.hide();
     this.syncNotice = null;
   }
@@ -3803,10 +3794,6 @@ export default class GitHubSyncPlugin extends Plugin {
   // Between them every exit is covered; a new exit path has to bypass
   // both to leak, and neither can be bypassed from inside the engine.
   private setSyncNotice(text: string): void {
-    if (this.syncNoticeHideTimer !== null) {
-      window.clearTimeout(this.syncNoticeHideTimer);
-      this.syncNoticeHideTimer = null;
-    }
     // A TAP on a notice hides it (Obsidian), and the old box was then
     // updated off-screen to the very end — the progress AND the final
     // "Sync done …" were never seen (owner's field report, 2026-10-10,
@@ -3821,30 +3808,6 @@ export default class GitHubSyncPlugin extends Plugin {
     }
     this.syncNotice.setMessage(text);
   }
-
-  // The finale: say the last word, leave it up long enough to read, then
-  // go. Not BRIEF_NOTICE_MS — that is tuned for a toast that appears out
-  // of nowhere; this one the user has been watching.
-  private finishSyncNotice(text: string): void {
-    // ⚠️ The progress machinery MUST be disarmed here, not only in
-    // clearSyncNotice. Field bug 2026-09-26: a 0.5 s sync left its 2 s
-    // timer pending, it fired 1.5 s later over an idle plugin, and
-    // `syncProgressActive` then stayed true FOREVER — so every later
-    // sync had its "Nothing to commit" instantly overwritten by a
-    // STALE progress line ("Pushing 1 of 1" from some earlier drain).
-    this.disarmSyncProgress();
-    this.setSyncNotice(text);
-    const notice = this.syncNotice;
-    this.syncNoticeHideTimer = window.setTimeout(() => {
-      this.syncNoticeHideTimer = null;
-      notice?.hide();
-      if (this.syncNotice === notice) this.syncNotice = null;
-    }, SYNC_SUMMARY_LINGER_MS);
-  }
-
-  // The commit pass has something to say. Inside a full sync it writes
-  // into the shared notice and STAYS — the drain will replace the text.
-  // Standalone, it is a brief toast with nothing following it.
 
   // The drain-status listener, extracted so its TRANSITION logic is
   // reachable by a test. Every emit while running repeats
@@ -4250,9 +4213,9 @@ export default class GitHubSyncPlugin extends Plugin {
   }
 
   // ⚠️ A `duration: 0` notice never dismisses itself. Every exit path
-  // must end in finishSyncNotice() or this — success, error, cancel — or
-  // it hangs on screen until Obsidian restarts, which is worse than
-  // showing no progress at all.
+  // must end in this, or in renderNotice() finding nothing left to show
+  // — success, error, cancel — or it hangs on screen until Obsidian
+  // restarts, which is worse than showing no progress at all.
   private clearSyncNotice(): void {
     this.noticeState = EMPTY_NOTICE_STATE;
     if (this.noticeDeadlineTimer !== null) {
@@ -4260,10 +4223,6 @@ export default class GitHubSyncPlugin extends Plugin {
       this.noticeDeadlineTimer = null;
     }
     this.disarmSyncProgress();
-    if (this.syncNoticeHideTimer !== null) {
-      window.clearTimeout(this.syncNoticeHideTimer);
-      this.syncNoticeHideTimer = null;
-    }
     this.syncNotice?.hide();
     this.syncNotice = null;
   }
