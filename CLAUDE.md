@@ -97,6 +97,7 @@ Package manager is **pnpm** (CI uses `pnpm@latest-10`).
 - `pnpm test:watch` — vitest watch mode.
 - `pnpm test:integration` — full integration suite against real GitHub (~20 min). Bootstrap suite included.
 - `pnpm test:integration:split` — the same suite with every helper-driven sync run as **Commit, then a standalone drain** (`INT_SYNC_MODE=split`) instead of `syncAll`. The plugin has both shapes; a scenario must hold in both.
+- `pnpm test:integration:blocks` / `pnpm test:integration:blocks:split` — the same full suite (either mode) one folder at a time, so the test account's hourly GitHub limit (5000) never runs out mid-run — one full run no longer fits the hour. Before each block it reads `/rate_limit` and waits for the reset if the block may not fit; each block's cost is remembered in `tmp/integration-blocks/costs.json`; a block that still runs the limit dry re-runs its failed files one by one after the reset, and any other failure is reported, never retried. Hours per mode, unattended; logs and `summary.txt` in `tmp/integration-blocks/<mode>-<time>/`. `--list` prints the blocks; `--only a,b` runs some. Use this for a full pre-push gate.
 - `pnpm test:integration:bootstrap` — bootstrap suite only (~3 min).
 - `pnpm test:integration:nonbootstrap` — everything except bootstrap (~17 min).
 - `pnpm test:perf` — opt-in performance baselines under `tests/perf/`. Not in CI; emits `PERF_BASELINE {…}` lines.
