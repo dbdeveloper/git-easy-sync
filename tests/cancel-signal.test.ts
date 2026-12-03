@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from "vitest";
 import { CancelSignal } from "../src/cancel-signal";
-import { CancelledError, NetworkError } from "../src/errors";
+import { CancelledError } from "../src/errors";
 import { retryUntil } from "../src/utils";
 import NetworkBoundary from "../src/sync2/network-boundary";
 

@@ -27,7 +27,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // Pseudo-merge stage 7b — conflict-branch lifecycle.

@@ -25,7 +25,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // Classifier row 6 — siblingSha == baseSha → accept-theirs.

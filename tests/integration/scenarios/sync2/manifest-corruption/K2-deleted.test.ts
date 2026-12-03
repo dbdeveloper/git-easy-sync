@@ -35,7 +35,6 @@ describe.skipIf(!integrationEnabled())(
   () => {
     let client: Sync2TestClient | undefined;
     let branch: string;
-    let baselineCommits = 0;
 
     beforeAll(async () => {
       await ensureRepoNotBare();
@@ -46,7 +45,6 @@ describe.skipIf(!integrationEnabled())(
       const head = await getDefaultBranchHead();
       if (!head) throw new Error("default branch missing");
       await createBranchFromHead(branch, head);
-      baselineCommits = await countBranchCommits(branch);
     });
 
     afterEach(async () => {

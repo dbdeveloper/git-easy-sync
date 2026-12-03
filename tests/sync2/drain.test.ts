@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as path from "path";
-import { mkdtempSync, readFileSync, rmSync } from "fs";
+import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { Vault } from "../../mock-obsidian";
 import SyncStore from "../../src/sync2/sync-store";
@@ -9,7 +9,6 @@ import NetworkBoundary from "../../src/sync2/network-boundary";
 import {
   drainOnce,
   DrainDeps,
-  DrainClient,
   DrainProgress,
   sweepSyncStore,
 } from "../../src/sync2/drain";

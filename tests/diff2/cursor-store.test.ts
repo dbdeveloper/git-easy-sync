@@ -10,7 +10,6 @@ import * as crypto from "crypto";
 import { Vault as MockVault, setMockPlatform } from "../../mock-obsidian";
 import type { Vault } from "obsidian";
 import {
-  autosaveDir,
   cursorSlotPath,
   startSession,
 } from "../../src/diff2/autosave-store";

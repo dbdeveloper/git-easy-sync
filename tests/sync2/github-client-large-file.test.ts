@@ -13,7 +13,7 @@
 //   3. Empty content + size > 0 → fall back to Blobs API, return
 //      content from blob response.
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";

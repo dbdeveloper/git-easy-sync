@@ -33,8 +33,6 @@ describe("BatchClaimer (§VIII H)", () => {
 
   const queueAbs = (): string =>
     path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "push-queue");
-  const storeAbs = (): string =>
-    path.join(dir, ".obsidian", "plugins", PLUGIN_ID, ".runtime", "sync_store");
 
   const makeClaimer = (opts?: {
     onSleep?: () => void;

@@ -211,7 +211,7 @@ describe("§2.2.12 last-group EOL-less editing (Delete removes the trailing \\n)
 
   it("ver2 of the last group: stored 'test\\n\\n' shows ↵; after [Delete] → 'test\\n' (no ↵) → sibling EOL-less", () => {
     const v = mount("x\n", "x\ntest\n"); // last group ver2 content "test\n" ⇒ stored "test\n\n"
-    const { r, line } = lastLine(v, 2);
+    const { line } = lastLine(v, 2);
     expect(glyphOf(v, 2, line.number)).toBe(true); // "X\n\n" → ↵
     expect(splitModel(v.state.doc.toString(), readStructure(v.state)).sibling).toBe("x\ntest\n");
     at(v, line.to); // caret at end of "test", before its content \n

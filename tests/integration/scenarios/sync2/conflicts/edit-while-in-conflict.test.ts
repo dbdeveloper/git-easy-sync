@@ -27,7 +27,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // Pseudo-merge stage 7c — edit-while-in-conflict routes to the

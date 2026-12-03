@@ -24,7 +24,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // G3 — two devices edit the SAME line of the same file. 3-way merge

@@ -25,7 +25,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // Pseudo-merge — paths currently in the ConflictStore are routed to

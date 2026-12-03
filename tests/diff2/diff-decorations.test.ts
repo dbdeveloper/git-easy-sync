@@ -27,7 +27,6 @@ describe("diff-decorations — verLineDecisions (§2.2.8)", () => {
 
   it("empty ver-block: terminal line HIDDEN when caret off it", () => {
     const m = model("a\nb\n", "a\nX\nb\n"); // ver1 empty
-    const v1 = m.ranges.find((r) => r.ver === 1)!;
     const d = verLineDecisions(m.text, m.ranges, 0).filter((x) => x.ver === 1);
     expect(d).toHaveLength(1); // empty ver = just the terminal line
     expect(d[0].collapsed).toBe(true);

@@ -35,14 +35,6 @@ function fixture() {
   fs.mkdirSync(path.join(root, CONFIG_DIR), { recursive: true });
   const mockVault = new MockVault(root);
 
-  // Deterministic clock for TrashStore (1 ms tick per now()).
-  let currentMs = Date.UTC(2026, 4, 26, 10, 30, 0, 0);
-  const now = () => {
-    const t = new Date(currentMs);
-    currentMs += 1;
-    return t;
-  };
-
   const syncStore = new SyncStore({
     vault: mockVault as never,
     selfPluginId: SELF_PLUGIN_ID,

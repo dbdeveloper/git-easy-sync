@@ -18,7 +18,6 @@
 import { describe, expect, it } from "vitest";
 import { isolateHistory, redo, undo, undoDepth } from "@codemirror/commands";
 import { Transaction } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
 import { mountDiffPaneV2 } from "../../../src/diff2/diff-pane-v2";
 import { fromRangeSet, readStructure, resolveCaret, setStructure, toRangeSet } from "../../../src/diff2/diff-structure";
 import { resolveGroup } from "../../../src/diff2/diff-resolve";
@@ -113,7 +112,7 @@ describe("1b-GATE SPIKE — coalesced bursts: undo-model reproduced byte-for-byt
       liveType(10, "q", false);
 
       // resolve group0 (keep1) — its own undo group; carries structure + caret
-      let before2 = -1, after2 = -1;
+      let before2 = -1;
       {
         const r = readStructure(live.state);
         const v1 = r.find((x) => x.group === 0 && x.ver === 1)!;
@@ -121,7 +120,6 @@ describe("1b-GATE SPIKE — coalesced bursts: undo-model reproduced byte-for-byt
         const spec = resolveGroup(live.state.doc, r, 0, "keep1", {}, before2)!;
         const beforeDepth = undoDepth(live.state);
         live.dispatch(spec);
-        after2 = live.state.selection.main.head;
         const effs = Array.isArray(spec.effects) ? spec.effects : [spec.effects!];
         log.push({
           kind: "edit",

@@ -6,7 +6,7 @@
 // classes are present; the accent tint stays). Uses the same Object.create(prototype)
 // harness as main-pre-sync-gate.test.ts — no onload, just the one method + a stub icon.
 
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import GitHubSyncPlugin from "../src/main";
 
 // The icon is an Obsidian-augmented HTMLElement (toggleClass). We only need a stub that

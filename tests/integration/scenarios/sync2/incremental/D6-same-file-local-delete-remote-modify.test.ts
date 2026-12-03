@@ -26,7 +26,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // D6 — same file: local-delete vs remote-modify.

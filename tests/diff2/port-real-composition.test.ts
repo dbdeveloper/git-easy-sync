@@ -45,7 +45,6 @@ const NOTE = "note.md";
 const V0 = "one\ntwo\nthree\n";
 const REMOTE_CLASH = "REMOTE\ntwo\nthree\n";
 const LOCAL_CLASH = "LOCAL\ntwo\nthree\n";
-const REMOTE_LABEL = "other-device";
 
 describe("diff2 port real composition (drainOnce → conflicts.json → findAllConflicts)", () => {
   let dir: string;

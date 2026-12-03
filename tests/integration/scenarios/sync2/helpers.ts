@@ -45,7 +45,6 @@ import DrainJournal from "../../../../src/sync2/drain-journal";
 import SiblingTx from "../../../../src/sync2/sibling-tx";
 import { calculateGitBlobSHA } from "../../../../src/utils";
 import { mergeText } from "../../../../src/sync2/three-way-merge";
-import { processConflicts } from "../../../../src/sync2/process-conflicts";
 import { buildSiblingFilePath } from "../../../../src/sync2/conflict-siblings";
 import * as crypto from "crypto";
 import { ConflictWatcher } from "../../../../src/sync2/conflict-watcher";

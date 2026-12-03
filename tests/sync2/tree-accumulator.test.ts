@@ -6,7 +6,6 @@ import { Vault } from "../../mock-obsidian";
 import {
   MAX_INLINE_BYTES,
   TreeAccumulatorClient,
-  TreeCommitAccumulator,
   TreeFile,
   UploadedBlobs,
   addFileToTree,

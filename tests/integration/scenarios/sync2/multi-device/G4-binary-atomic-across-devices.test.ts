@@ -24,7 +24,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // G4 (pseudo-merge rewrite) — binary conflict across two real

@@ -15,7 +15,6 @@ import GitignoreInvariants, {
   FINAL_BEGIN,
   FINAL_END,
   type SectionAnomalyReport,
-  findBeginLine,
   selfPluginGitignore,
 } from "../../src/sync2/gitignore-invariants";
 import GitignoreSeedStore from "../../src/sync2/gitignore-seeds";
@@ -546,7 +545,6 @@ describe("the restore pass over a DYNAMIC file set (DOT-FILES §3.1.2)", () => {
   const foreignDir = (root: string) =>
     path.join(root, CONFIG_DIR, "plugins", "brat");
   const foreign = (root: string) => path.join(foreignDir(root), ".gitignore");
-  const FOREIGN_REL = `${CONFIG_DIR}/plugins/brat/.gitignore`;
 
   beforeEach(async () => {
     f = fixture();

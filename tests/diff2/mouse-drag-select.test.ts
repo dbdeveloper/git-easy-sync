@@ -29,7 +29,6 @@ describe("markerBoundary — zone → canonical doc position", () => {
 
 describe("mouseDragSelection — §2.2.6 scenario table (start × current)", () => {
   const { ranges, v1, v2 } = model("A\nL1\nL2\nB\n", "A\nR1\nR2\nB\n");
-  const seam = v2.from; // === v1.to
   const above = 0; // inside normal "A"
   const v1in = v1.from + 1; // inside ver1 text
   const v2in = v2.from + 1; // inside ver2 text

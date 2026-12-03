@@ -26,7 +26,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // Pseudo-merge stage 5c: register-conflict + classifier resolution

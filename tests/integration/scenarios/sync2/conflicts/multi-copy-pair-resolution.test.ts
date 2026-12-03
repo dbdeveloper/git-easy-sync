@@ -25,7 +25,6 @@ import {
 } from "../helpers";
 import {
   trackedSiblingPathsFor,
-  conflictEntryCount,
 } from "../helpers";
 
 // Pseudo-merge multi-sibling resolution. Two consecutive
