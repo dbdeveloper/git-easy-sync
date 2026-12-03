@@ -353,10 +353,6 @@ export class Sync2Manager {
   // wins (a plugin removed and then re-added within one sync is updated).
   private pluginsThisSync = new Map<string, "updated" | "removed">();
 
-  // §II.16 — the most recent progress snapshot, kept so a listener that
-  // subscribes mid-drain (the notice arms itself 2 s in) can paint
-  // immediately instead of waiting for the next file.
-  private lastProgress: DrainProgress | null = null;
   // A cancelled drain returns NORMALLY (it is not an error), so without
   // this the closing summary would cheerfully announce "Sync done" over
   // a sync the user just stopped.
@@ -400,9 +396,9 @@ export class Sync2Manager {
 
   // ⚠️ THE SNAPSHOT MUST DIE AT THE *SYNC* START, NOT THE DRAIN START.
   //
-  // `drain()` already clears `lastProgress` — but main.ts arms the 2 s
-  // progress timer at `onSyncStarted`, deliberately, so the wait is
-  // measured from the CLICK ("a slow commit pass is silence too").
+  // `drain()` already clears the snapshot (`progress: null`) — but
+  // main.ts arms the 2 s progress timer at `onSyncStarted`, deliberately,
+  // so the wait is measured from the CLICK ("a slow commit pass is silence too").
   // Between those two points sits the commit pass, and on a large vault
   // it runs for seconds. A timer firing in that gap reads a snapshot
   // nobody has cleared yet — the PREVIOUS run's.
@@ -417,7 +413,6 @@ export class Sync2Manager {
   // front of it. Clearing it HERE covers both, and the one in `drain()`
   // stays for the entry points that do not come through a user sync.
   private clearProgressForNewUserSync(): void {
-    this.lastProgress = null;
     this.emitDrainStatus({ progress: null });
   }
 
@@ -1482,7 +1477,6 @@ export class Sync2Manager {
     // carry the PREVIOUS drain's snapshot into the next one, so a sync
     // with nothing to do could paint "Pushing 1 of 1" from a run that
     // had ended minutes ago (field bug 2026-09-26).
-    this.lastProgress = null;
     this.emitDrainStatus({
       state: "running",
       startedAt: startedAtMs,
@@ -1756,7 +1750,6 @@ export class Sync2Manager {
         : undefined,
       historyReferencedShas: this.deps.historyReferencedShas,
       onProgress: (p) => {
-        this.lastProgress = p;
         this.emitDrainStatus({
           // The Settings panel's per-file line keeps its old meaning:
           // the PUSH pair, which is what it always showed.

@@ -1805,7 +1805,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     // The numbers were the PREVIOUS run's, painted by the notice.
     //
     // ⚠️ THE EXISTING RESET IS IN THE WRONG PLACE, and the test above
-    // cannot see it: `lastProgress = null` happens when the DRAIN
+    // cannot see it: the snapshot is cleared when the DRAIN
     // starts, while main.ts arms the 2 s progress timer at
     // `onSyncStarted` — deliberately, so the wait is measured from the
     // CLICK ("a slow commit pass is silence too"). Between those two
