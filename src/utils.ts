@@ -4,7 +4,6 @@
 
 import { CancelSignal } from "./cancel-signal";
 import { CancelledError, NetworkError, RateLimitError } from "./errors";
-import { base64ToArrayBuffer } from "obsidian";
 
 // Dump everything reachable about a caught value into a plain object.
 // Use at catch sites where we want maximum debug signal regardless of

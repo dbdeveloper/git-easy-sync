@@ -1870,9 +1870,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       return null;
     };
 
-    const total = claimed.meta.entries.length;
-    let processed = 0;
-
     let batchAborted: DrainResult | null = null;
     let restartFromFlush = false;
 
@@ -1883,7 +1880,6 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       // §4.1/§II.16: progress by file count, numbers already in hand —
       // the progress bar is not worth a single extra request. Fired
       // BEFORE the work, so the number names what is happening now.
-      processed += 1;
       pushDone += 1;
       // A path that is BOTH in this batch and changed remotely is one
       // pull unit too — counted here, before the short-circuit below

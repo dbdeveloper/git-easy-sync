@@ -34,7 +34,6 @@ import {
   probeGitHubConnection,
   type ProbeHttpGet,
 } from "src/settings/connection-probe";
-import manifest from "../../manifest.json";
 import { runSettingsReset, type ResetChoice } from "src/settings/reset-choice";
 
 // Sync2-only settings tab. Mirrors the shape of GitHubSyncSettings —

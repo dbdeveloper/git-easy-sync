@@ -668,7 +668,7 @@ export class AtomicWriteRecovery {
         stagingPathFor(finalPath, "tmp"),
       ),
     );
-    for (const { stagingPath: tmpPath, finalPath: originalPath } of syncTmps) {
+    for (const { stagingPath: tmpPath } of syncTmps) {
       if (markedTmpPaths.has(tmpPath)) {
         // Modify-in-place owns this tmp — sweep branch 3 handles it.
         continue;
