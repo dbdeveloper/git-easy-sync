@@ -34,13 +34,14 @@ import {
 } from "../../src/sync2/gitignore-migrate";
 import {
   PLUGINS_DIR_MANAGED_LINES,
-  FINAL_BEGIN,
   FINAL_END,
-  INVARIANTS_BEGIN,
   INVARIANTS_END,
 } from "../../src/sync2/gitignore-invariants";
+import { beginMarker } from "../../src/sync2/gitignore-markers";
 import { MIGRATION_DEVICE_LABEL } from "../../src/sync2/conflict-siblings";
 
+const INVARIANTS_BEGIN = beginMarker("invariants");
+const FINAL_BEGIN = beginMarker("final");
 const CONFIG_DIR = ".obsidian";
 const SELF = "git-easy-sync";
 const PLUGIN_DIR = `${CONFIG_DIR}/plugins/${SELF}`;

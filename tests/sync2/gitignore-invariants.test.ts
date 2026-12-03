@@ -10,9 +10,7 @@ import * as path from "path";
 import * as os from "os";
 import * as crypto from "crypto";
 import GitignoreInvariants, {
-  INVARIANTS_BEGIN,
   INVARIANTS_END,
-  FINAL_BEGIN,
   FINAL_END,
   type SectionAnomalyReport,
   selfPluginGitignore,
@@ -47,12 +45,13 @@ function seedOf(f: { root: string }, p: string): string | undefined {
 // PINNED, not `manifest.version`: these tests assert bytes, and reading
 // the shipped version would rewrite every expectation on each release.
 const TEST_VERSION = "2.1.0";
-// What enforce() WRITES. The unversioned `INVARIANTS_BEGIN` /
-// `FINAL_BEGIN` constants still name the same sections and are still
-// recognised — they are used below wherever a fixture stands in for a
-// file an OLDER build left behind.
-// Since 2026-10-24 that is TWO lines: the constant BEGIN and the version
-// line under it (PLUGIN-UPDATE-COMPAT §5.11).
+// A BEGIN line with no version line under it — what a file an OLDER build
+// left behind carries. It still names the same section and is still
+// recognised; used below wherever a fixture stands in for such a file.
+const INVARIANTS_BEGIN = beginMarker("invariants");
+const FINAL_BEGIN = beginMarker("final");
+// What enforce() WRITES. Since 2026-10-24 that is TWO lines: the constant
+// BEGIN and the version line under it (PLUGIN-UPDATE-COMPAT §5.11).
 const I_BEGIN = `${beginMarker("invariants")}\n${versionLine("invariants", TEST_VERSION)}`;
 const F_BEGIN = `${beginMarker("final")}\n${versionLine("final", TEST_VERSION)}`;
 

@@ -46,7 +46,6 @@ import { refuseIfRetired } from "./live-drains";
 // the VERSION LINE right under BEGIN (since 2026-10-24; before that it
 // was inside BEGIN). BEGIN and END are constants, matched exactly. The
 // shapes live in gitignore-markers.ts, the one place that knows them.
-export const INVARIANTS_BEGIN = beginMarker("invariants");
 export const INVARIANTS_END = endMarker("invariants");
 
 // Markers of the managed `final` section — the one nothing may override.
@@ -55,12 +54,6 @@ export const INVARIANTS_END = endMarker("invariants");
 // about user authority (§3.1): `invariants` is a default the user is
 // invited to tune from below, `final` is not up for discussion. One pair
 // could not express that, since in gitignore position IS strength.
-// ⚠️ FINAL_BEGIN is also what `selfPluginGitignore` composes into
-// <self>/.gitignore, and THAT one stays UNVERSIONED: in that file the
-// version lives in the owned-file HEADER instead (§5.11), which is what
-// the yield rule reads there. Two stamps in one file would be two
-// answers to one question.
-export const FINAL_BEGIN = beginMarker("final");
 export const FINAL_END = endMarker("final");
 
 // Body of the invariant block in <configDir>/.gitignore. The plugin
