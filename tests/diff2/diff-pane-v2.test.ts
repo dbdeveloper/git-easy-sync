@@ -13,7 +13,6 @@ import { redo, undo } from "@codemirror/commands";
 import {
   applyResolve,
   applyResolveAll,
-  createBulkToolbar,
   resolveCurrentGroup,
 } from "../../src/diff2/diff-resolve";
 
@@ -220,13 +219,11 @@ describe("diff-pane-v2 — mounts without error (happy-dom)", () => {
     }
   });
 
-  it("bulk toolbar: 3 buttons; applyResolveAll resolves every group", () => {
+  it("applyResolveAll resolves every group", () => {
     const parent = document.createElement("div");
     document.body.appendChild(parent);
     const view = mountDiffPaneV2(parent, "a\nL1\nb\nL2\nc\n", "a\nR1\nb\nR2\nc\n");
     try {
-      const bar = createBulkToolbar(view);
-      expect(bar.querySelectorAll(".diff2-toolbar-btn").length).toBe(3);
       applyResolveAll(view, "keep2"); // apply all remote
       expect(view.state.doc.toString()).toBe("a\nR1\nb\nR2\nc\n");
       expect(readStructure(view.state)).toEqual([]);

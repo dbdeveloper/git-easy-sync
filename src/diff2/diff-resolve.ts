@@ -271,26 +271,3 @@ export function applyResolveAll(
   view.focus();
   return true;
 }
-
-// A bulk toolbar element (placed ABOVE the editor by the host view). Buttons map
-// to applyResolveAll; disabled when there are no conflicts.
-export function createBulkToolbar(view: EditorView, opts: ResolveOpts = {}): HTMLElement {
-  const bar = document.createElement("div");
-  bar.className = "diff2-toolbar";
-  const buttons: { label: string; choice: ResolveChoice }[] = [
-    { label: "Keep all (local)", choice: "keep1" },
-    { label: "Apply all (remote)", choice: "keep2" },
-    { label: "Join all", choice: "join" },
-  ];
-  for (const b of buttons) {
-    const btn = document.createElement("button");
-    btn.className = `diff2-toolbar-btn diff2-toolbar-${b.choice}`;
-    btn.textContent = b.label;
-    btn.addEventListener("click", (e) => {
-      e.preventDefault();
-      applyResolveAll(view, b.choice, opts);
-    });
-    bar.appendChild(btn);
-  }
-  return bar;
-}
