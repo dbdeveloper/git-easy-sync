@@ -18,7 +18,8 @@ import { buildDecorations, mountDiffPaneV2 } from "../../src/diff2/diff-pane-v2"
 import { caretOffTerminal, readStructure } from "../../src/diff2/diff-structure";
 import { applyResolve } from "../../src/diff2/diff-resolve";
 import { groupsOf } from "../../src/diff2/diff-selection";
-import { computeLineLabels, getDiffLineNumber } from "../../src/diff2/diff-line-numbers";
+import { getDiffLineNumber } from "../../src/diff2/diff-line-numbers";
+import { computeLineLabels } from "../helpers/diff-line-labels-walk";
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 interface Group {
