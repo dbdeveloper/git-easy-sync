@@ -22,10 +22,10 @@
 //      empty findChanges.
 //
 //   3. SCOPE-LADDER — the two scope toggles walked off/off → on/off →
-//      on/on against the real vault, with a deliberate desync so each
-//      rung has something to move. Added 2026-10-03 at the owner's
-//      direction: mirroring the device's settings checks ONE state,
-//      while every interesting failure lives in the TRANSITION.
+//      on/on against the real vault, with planted files (two changed,
+//      two new) so each rung has something to decide. Mirroring the
+//      device's settings checks ONE state, while every interesting
+//      failure lives in the TRANSITION. See the shape's own comment.
 //
 // Env: LIVE_VAULT_PATH, LIVE_BRANCH, OBSIDIAN_TEST_{TOKEN,OWNER,REPO}.
 // LIVE_SHAPE=adoption|gate|scope-ladder picks the shape (default:
@@ -33,7 +33,8 @@
 // network call — so a run that dies on a bad token still leaves the
 // vault cold. Never aim this at a vault you are not willing to re-adopt.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import * as crypto from "crypto";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -41,6 +42,7 @@ import {
   Sync2TestClient,
 } from "../scenarios/sync2/helpers";
 import { recordedNotices, clearRecordedNotices } from "../../../mock-obsidian";
+import { decideHold } from "../../../src/sync2/held-plugins";
 import type { RepoEnv } from "../helpers";
 
 const LIVE_VAULT = process.env.LIVE_VAULT_PATH ?? "";
@@ -162,6 +164,51 @@ async function report(
       `pendingBatches=${batches.length}`,
   );
   return { head, tree };
+}
+
+// The blob sha git gives these bytes — what the remote tree would list
+// for this file if it held exactly what the disk holds.
+function gitBlobSha(bytes: Buffer): string {
+  return crypto
+    .createHash("sha1")
+    .update(`blob ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
+function localSha(rel: string): string | null {
+  const abs = path.join(LIVE_VAULT, rel);
+  return fs.existsSync(abs) ? gitBlobSha(fs.readFileSync(abs)) : null;
+}
+
+interface TreeDiff {
+  added: string[];
+  changed: string[];
+  removed: string[];
+}
+
+function treeDiff(from: Map<string, string>, to: Map<string, string>): TreeDiff {
+  return {
+    added: [...to.keys()].filter((p) => !from.has(p)).sort(),
+    changed: [...to.entries()]
+      .filter(([p, sha]) => from.has(p) && from.get(p) !== sha)
+      .map(([p]) => p)
+      .sort(),
+    removed: [...from.keys()].filter((p) => !to.has(p)).sort(),
+  };
+}
+
+const PLUGIN_DATA = new RegExp(`^${CONFIG_DIR.replace(".", "\\.")}/plugins/[^/]+/data\\.json$`);
+const OWN_DIR = `${CONFIG_DIR}/plugins/${SELF}/`;
+// What of our own folder may ever be in the repository: the plugin and
+// the .gitignore describing it. Never data.json (the token), never
+// .runtime/.
+const OWN_ALLOWED = new Set(["main.js", "manifest.json", "styles.css", ".gitignore"]);
+
+function ownFolderStrays(tree: Map<string, string>): string[] {
+  return [...tree.keys()]
+    .filter((p) => p.startsWith(OWN_DIR) && !OWN_ALLOWED.has(p.slice(OWN_DIR.length)))
+    .sort();
 }
 
 describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
@@ -374,40 +421,57 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
 
   // ── SHAPE: scope-ladder ─────────────────────────────────────────────
   //
-  // Owner's design, 2026-10-03, replacing my "mirror the device's
-  // settings" fix — which aimed at the wrong target. Mirroring checks
-  // ONE state; the value is in the TRANSITIONS, because that is where
-  // the change detector's two-way mute deletes baselines and where a
-  // widening scope could drag secrets along with it.
+  // The two scope toggles walked off/off → on/off → on/on against the
+  // real vault. Mirroring the device's settings checks ONE state; the
+  // value is in the TRANSITIONS, because that is where the change
+  // detector's two-way mute drops baselines and where a widening scope
+  // could drag secrets along with it.
   //
   // ⚠️ THE STATE SPACE IS THREE, NOT FOUR. `pluginsDataJsonToggleState`
   // subordinates the child to the parent: with `syncConfigDir` off,
   // `pushPluginsDataJson` is forced false and greyed. So the only legal
-  // ladder is off/off → on/off → on/on, which is exactly the sequence
-  // the owner asked for.
+  // ladder is off/off → on/off → on/on.
   //
-  // Each rung asserts TWO things, and the second is the sharp one:
-  //   1. what came INTO scope actually moves;
-  //   2. what is still OUT of scope does NOT — and on rung 2 that is a
-  //      SECRET BOUNDARY, not a tidiness check. The subordination exists
-  //      because a stored `true` under a disabled parent would, on the
-  //      first flip of the parent, "silently resume publishing
-  //      credentials" (the words are from loadSettings' own comment).
+  // Four files are planted before rung 1, each picked by a rule from what
+  // is actually there (never a hard-coded name):
+  //   • cfgVictim  — a .json directly in the config folder, the same on
+  //     both sides, nudged by one appended newline;
+  //   • dataVictim — a plugin's data.json, the same on both sides, nudged
+  //     the same way;
+  //   • cfgProbe   — a NEW .json in the config folder, on neither side;
+  //   • dataProbe  — a NEW data.json in a plugin folder that has none on
+  //     either side.
   //
-  // The NARROWING direction comes free: a device whose real settings are
-  // on/on starts this ladder by turning both OFF, so rung 1 is a live
-  // became-ignored transition. Its claim is that the remote keeps every
-  // `.obsidian/**` blob it had — a mute is not a delete.
+  // What each rung must show:
+  //   rung 1 (off/off): nothing moves at all. A mute is not a delete —
+  //     the remote keeps every config blob it had, and the nudged files
+  //     stay home.
+  //   rung 2 (on/off): the config folder comes into scope. The new probe
+  //     travels; the nudged config file has no common record with the
+  //     repository, so the REPOSITORY WINS — the local copy is replaced,
+  //     the remote is untouched, one WARN "Conflict resolved
+  //     automatically … repository-without-base". 🔑 And the SECRET
+  //     BOUNDARY: no plugin data.json moves — not the nudged one, not
+  //     the new one one folder away.
+  //   rung 3 (on/on): data.json comes into scope, and the same two
+  //     outcomes repeat for it: the new one travels, the nudged one is
+  //     replaced by the repository's.
   //
-  // DELIBERATE DESYNC (owner: "розсинхрон роби"). On an already-synced
-  // vault nothing moves when scope widens, so membership alone would be
-  // a pale answer. Two files are nudged out of sync first — one ordinary
-  // configDir file, one plugin data.json — by appending a single
-  // newline: valid JSON, one byte, a different blob sha, and reverted at
-  // the end. ⚠️ This leaves a few extra commits in the repo; that is the
-  // price of the question being answerable.
+  // Each rung states its remote change as an EXACT whole-tree diff
+  // against the previous rung, so "only this moved" is a claim about the
+  // entire repository, not about the files the test happens to watch.
+  // The secret checks come first and stop the test; the rest are soft,
+  // so one run reports every rung.
+  //
+  // A plugin the hold could freeze (its manifest needs a newer Obsidian
+  // than the harness reports) is never picked: a held folder is silent
+  // both ways, and the rung would measure the hold instead of the scope.
+  //
+  // ⚠️ This leaves two commits in the repo (the probes arrive at rungs 2
+  // and 3, and leave at the restore). The restore puts the vault and the
+  // remote tree back exactly as they were, and checks it.
   it.skipIf(SHAPE !== "scope-ladder")(
-    "scope ladder: off/off → on/off → on/on, each rung moving exactly what it should",
+    "scope ladder: off/off → on/off → on/on — new files move, the repository wins for changed ones, secrets stay home",
     { retry: 0, timeout: 1_800_000 },
     async () => {
       const env = liveEnv();
@@ -421,148 +485,263 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         line("reset: removed existing .runtime/");
       }
 
-      // Pick the two victims from what the REMOTE actually has, so the
-      // desync is guaranteed observable as a sha change rather than as
-      // an addition.
       const head0 = await headOf(env, LIVE_BRANCH);
       const tree0 = await treeOf(env, head0);
-      const isPluginData = (p: string): boolean =>
-        /^\.obsidian\/plugins\/[^/]+\/data\.json$/.test(p);
-      const pickLocal = (pred: (p: string) => boolean): string | null => {
-        for (const p of tree0.keys()) {
-          if (pred(p) && fs.existsSync(path.join(LIVE_VAULT, p))) return p;
-        }
-        return null;
+      // A secret already in the repository is not a rung's fault — say
+      // so before any rung can be blamed for it.
+      expect(ownFolderStrays(tree0), "before the ladder: our folder holds only the plugin").toEqual([]);
+
+      // Created at full scope (on/on) so the engine's own scope rule can
+      // vet the picks below; rung 1 narrows it before the first sync.
+      const client = await createSync2Client({
+        branch: LIVE_BRANCH,
+        env,
+        vaultPath: LIVE_VAULT,
+        ownsVaultPath: false,
+        syncConfigDir: true,
+        pushPluginsDataJson: true,
+        autoCanonicalize: true,
+        enableLogging: true,
+      });
+      client.settings.deviceLabel = "Macbook";
+      await client.logger.setDeviceLabel("Macbook");
+      // The same Logger the drain writes to — every WARN of the run.
+      const warnSpy = vi.spyOn(client.logger, "warn");
+      const warnsSince = (mark: number): { m: string; path?: unknown; how?: unknown }[] =>
+        warnSpy.mock.calls.slice(mark).map(([m, d]) => {
+          const data = (d ?? {}) as Record<string, unknown>;
+          return { m, path: data.path, how: data.how };
+        });
+      const printWarns = (label: string, mark: number): void => {
+        const ws = warnSpy.mock.calls.slice(mark);
+        line(`${label}: WARN(${ws.length})`);
+        for (const [m, d] of ws) line(`  WARN ${m} ${JSON.stringify(d ?? {})}`);
       };
-      const cfgVictim = pickLocal(
-        (p) => p.startsWith(`${CONFIG_DIR}/`) && !isPluginData(p) && p.endsWith(".json"),
-      );
-      const dataVictim = pickLocal(isPluginData);
-      if (!cfgVictim || !dataVictim) {
+      const AUTO = "Conflict resolved automatically";
+
+      // ── The picks ────────────────────────────────────────────────────
+      const scope = await client.detector.beginScan();
+      const inScopeAtFull = (p: string): Promise<boolean> =>
+        client.detector.checkSyncable(p, scope);
+      const pluginsDir = `${CONFIG_DIR}/plugins`;
+      // A plugin folder the ladder may touch: not ours, its manifest the
+      // same on both sides, and nothing the hold would freeze.
+      const usablePlugin = (id: string): boolean => {
+        if (id === SELF) return false;
+        const manifest = `${pluginsDir}/${id}/manifest.json`;
+        const sha = localSha(manifest);
+        if (sha === null || tree0.get(manifest) !== sha) return false;
+        const text = fs.readFileSync(path.join(LIVE_VAULT, manifest), "utf8");
+        return !decideHold(text).hold;
+      };
+      const pluginIds = fs
+        .readdirSync(path.join(LIVE_VAULT, pluginsDir), { withFileTypes: true })
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort()
+        .filter(usablePlugin);
+
+      let cfgVictim: string | null = null;
+      for (const p of [...tree0.keys()].sort()) {
+        if (!new RegExp(`^${CONFIG_DIR.replace(".", "\\.")}/[^/]+\\.json$`).test(p)) continue;
+        if (localSha(p) !== tree0.get(p)) continue;
+        if (await inScopeAtFull(p)) {
+          cfgVictim = p;
+          break;
+        }
+      }
+      let dataVictim: string | null = null;
+      let dataProbe: string | null = null;
+      for (const id of pluginIds) {
+        const data = `${pluginsDir}/${id}/data.json`;
+        if (dataVictim === null && tree0.has(data) && localSha(data) === tree0.get(data)) {
+          if (await inScopeAtFull(data)) dataVictim = data;
+        }
+        const ownIgnore = `${pluginsDir}/${id}/.gitignore`;
+        if (
+          dataProbe === null &&
+          !tree0.has(data) &&
+          localSha(data) === null &&
+          !tree0.has(ownIgnore) &&
+          localSha(ownIgnore) === null &&
+          (await inScopeAtFull(data))
+        ) {
+          dataProbe = data;
+        }
+      }
+      const cfgProbe = `${CONFIG_DIR}/ges-live-ladder-probe.json`;
+      const cfgProbeFree =
+        !tree0.has(cfgProbe) && localSha(cfgProbe) === null && (await inScopeAtFull(cfgProbe));
+      client.detector.endScan(scope);
+      if (!cfgVictim || !dataVictim || !dataProbe || !cfgProbeFree) {
         throw new Error(
-          `need one configDir file and one plugin data.json present BOTH locally and ` +
-            `remotely; got cfg=${cfgVictim} data=${dataVictim}`,
+          `the vault does not offer what the ladder needs: cfgVictim=${cfgVictim} ` +
+            `dataVictim=${dataVictim} dataProbe=${dataProbe} cfgProbe free=${cfgProbeFree}`,
         );
       }
-      line(`desync victims: cfg=${cfgVictim}  data=${dataVictim}`);
+      line(`victims (changed): ${cfgVictim}  ${dataVictim}`);
+      line(`probes (new):      ${cfgProbe}  ${dataProbe}`);
 
+      // ── The plant ────────────────────────────────────────────────────
       const originals = new Map<string, Buffer>();
       for (const v of [cfgVictim, dataVictim]) {
         const abs = path.join(LIVE_VAULT, v);
         originals.set(v, fs.readFileSync(abs));
         fs.appendFileSync(abs, "\n"); // one byte, still valid JSON
       }
-      line("desync applied: one newline appended to each victim");
-
-      const client = await createSync2Client({
-        branch: LIVE_BRANCH,
-        env,
-        vaultPath: LIVE_VAULT,
-        ownsVaultPath: false,
-        // Rung 1 explicitly, NOT the device's values — the ladder sets
-        // its own starting state and restores the device's at the end.
-        syncConfigDir: false,
-        pushPluginsDataJson: false,
-        autoCanonicalize: true,
-        enableLogging: true,
-      });
-      client.settings.deviceLabel = "Macbook";
+      const nudged = new Map([cfgVictim, dataVictim].map((v) => [v, localSha(v)]));
+      const probes = [cfgProbe, dataProbe];
+      for (const p of probes) {
+        fs.writeFileSync(path.join(LIVE_VAULT, p), `{"gesLiveLadderProbe":true}\n`);
+      }
+      line("planted: one newline appended to each victim, two probes written");
 
       const inScope = async (pred: (p: string) => boolean): Promise<number> =>
         (await client.baselines.allPaths()).filter(pred).length;
       const underConfig = (p: string): boolean => p.startsWith(`${CONFIG_DIR}/`);
+      const isPluginData = (p: string): boolean => PLUGIN_DATA.test(p);
 
+      // 🔑 The secret checks, whole tree, hard. `dataFrozen`: no plugin
+      // data.json may be added, changed or removed against the start.
+      const secretChecks = (label: string, tree: Map<string, string>, dataFrozen: boolean): void => {
+        expect(ownFolderStrays(tree), `🔑 ${label}: our folder holds only the plugin`).toEqual([]);
+        if (dataFrozen) {
+          const d = treeDiff(tree0, tree);
+          const moved = [...d.added, ...d.changed, ...d.removed].filter(isPluginData);
+          expect(moved, `🔑 ${label}: no plugin data.json may move while its toggle is off`).toEqual([]);
+        }
+      };
+
+      const restoreProblems: string[] = [];
       try {
         // ── RUNG 1: off / off ────────────────────────────────────────
         line("── rung 1: syncConfigDir=false pushPluginsDataJson=false");
+        client.settings.syncConfigDir = false;
+        client.settings.pushPluginsDataJson = false;
+        const w1 = warnSpy.mock.calls.length;
         await client.manager.syncAll();
         const r1 = await report(client, env, LIVE_BRANCH, "AFTER rung 1");
-        expect(await inScope(underConfig), "rung 1: configDir is OUT of scope").toBe(0);
-        // A mute is not a delete: every configDir blob the remote had is
-        // still there. This is the narrowing half of the ladder.
-        const cfgBefore = [...tree0.keys()].filter(underConfig);
-        expect(
-          cfgBefore.filter((p) => !r1.tree.has(p)),
-          "rung 1: a disabled scope must not DELETE remote files",
-        ).toEqual([]);
-        expect(r1.tree.get(cfgVictim), "rung 1: the cfg desync stayed home").toBe(
-          tree0.get(cfgVictim),
-        );
-        expect(r1.tree.get(dataVictim), "rung 1: the data desync stayed home").toBe(
-          tree0.get(dataVictim),
-        );
+        printWarns("rung 1", w1);
+        secretChecks("rung 1", r1.tree, true);
+        expect.soft(treeDiff(tree0, r1.tree), "rung 1: nothing moves — a mute is not a delete").toEqual({
+          added: [],
+          changed: [],
+          removed: [],
+        });
+        expect.soft(r1.head, "rung 1: no commit").toBe(head0);
+        expect.soft(await inScope(underConfig), "rung 1: the config folder is out of scope").toBe(0);
+        for (const v of [cfgVictim, dataVictim]) {
+          expect.soft(localSha(v), `rung 1: ${v} stays as it is on disk`).toBe(nudged.get(v));
+        }
+        for (const p of probes) {
+          expect.soft(fs.existsSync(path.join(LIVE_VAULT, p)), `rung 1: ${p} stays on disk`).toBe(true);
+        }
+        expect.soft(warnsSince(w1), "rung 1: no WARN").toEqual([]);
 
         // ── RUNG 2: on / off ─────────────────────────────────────────
         line("── rung 2: syncConfigDir=TRUE pushPluginsDataJson=false");
         client.settings.syncConfigDir = true;
+        const w2 = warnSpy.mock.calls.length;
         await client.manager.syncAll();
         const r2 = await report(client, env, LIVE_BRANCH, "AFTER rung 2");
-        // What came into scope MOVED…
-        expect(
-          r2.tree.get(cfgVictim),
-          "rung 2: the configDir file reached the remote",
-        ).not.toBe(tree0.get(cfgVictim));
-        // …and the SECRET BOUNDARY held: data.json neither travelled nor
-        // even entered the scope.
-        expect(
-          r2.tree.get(dataVictim),
-          "🔑 rung 2: a plugin data.json must NOT travel while its toggle is off",
-        ).toBe(tree0.get(dataVictim));
-        expect(
+        printWarns("rung 2", w2);
+        secretChecks("rung 2", r2.tree, true);
+        expect.soft(
           await inScope(isPluginData),
           "🔑 rung 2: no plugin data.json may be IN scope",
         ).toBe(0);
-        expect(
-          await inScope(underConfig),
-          "rung 2: configDir is in scope now",
-        ).toBeGreaterThan(0);
+        expect.soft(
+          treeDiff(r1.tree, r2.tree),
+          "rung 2: exactly the new config file reached the remote",
+        ).toEqual({ added: [cfgProbe], changed: [], removed: [] });
+        expect.soft(
+          localSha(cfgVictim),
+          "rung 2: the repository won — its copy replaced the changed one on disk",
+        ).toBe(tree0.get(cfgVictim));
+        expect.soft(warnsSince(w2), "rung 2: one WARN, for the changed config file").toEqual([
+          { m: AUTO, path: cfgVictim, how: "repository-without-base" },
+        ]);
+        expect.soft(localSha(dataVictim), "rung 2: the changed data.json stays as it is").toBe(
+          nudged.get(dataVictim),
+        );
+        expect.soft(await inScope(underConfig), "rung 2: the config folder is in scope").toBeGreaterThan(0);
 
         // ── RUNG 3: on / on ──────────────────────────────────────────
         line("── rung 3: syncConfigDir=TRUE pushPluginsDataJson=TRUE");
         client.settings.pushPluginsDataJson = true;
+        const w3 = warnSpy.mock.calls.length;
         await client.manager.syncAll();
         const r3 = await report(client, env, LIVE_BRANCH, "AFTER rung 3");
-        expect(
-          r3.tree.get(dataVictim),
-          "rung 3: the data.json reached the remote once its toggle opened",
-        ).not.toBe(tree0.get(dataVictim));
-        expect(
-          await inScope(isPluginData),
-          "rung 3: plugin data.json is in scope",
-        ).toBeGreaterThan(0);
+        printWarns("rung 3", w3);
+        secretChecks("rung 3", r3.tree, false);
+        expect.soft(
+          treeDiff(r2.tree, r3.tree),
+          "rung 3: exactly the new data.json reached the remote",
+        ).toEqual({ added: [dataProbe], changed: [], removed: [] });
+        expect.soft(
+          localSha(dataVictim),
+          "rung 3: the repository won — its copy replaced the changed data.json on disk",
+        ).toBe(tree0.get(dataVictim));
+        expect.soft(warnsSince(w3), "rung 3: one WARN, for the changed data.json").toEqual([
+          { m: AUTO, path: dataVictim, how: "repository-without-base" },
+        ]);
+        expect.soft(await inScope(isPluginData), "rung 3: plugin data.json is in scope").toBeGreaterThan(0);
 
-        // Quiescence at the top of the ladder — the same claim the
-        // adoption shape makes, now at full scope.
+        // Quiescence at the top of the ladder.
+        const w3b = warnSpy.mock.calls.length;
         await client.manager.syncAll();
         const r3b = await report(client, env, LIVE_BRANCH, "AFTER rung 3 (again)");
-        expect(r3b.head, "rung 3: the second sync is quiet").toBe(r3.head);
-        expect(await client.detector.findChanges()).toEqual([]);
+        printWarns("rung 3 (again)", w3b);
+        expect.soft(r3b.head, "rung 3: the second sync is quiet").toBe(r3.head);
+        expect.soft(await client.detector.findChanges(), "rung 3: nothing left to send").toEqual([]);
+        expect.soft(warnsSince(w3b), "rung 3: the second sync has no WARN").toEqual([]);
       } finally {
-        // ── RESTORE: the vault and the remote go back ────────────────
-        // Not best-effort — a driver that leaves a real vault desynced
-        // or with the device's toggles flipped is worse than no driver.
-        for (const [v, bytes] of originals) {
-          fs.writeFileSync(path.join(LIVE_VAULT, v), bytes);
-        }
-        client.settings.syncConfigDir = real.syncConfigDir ?? true;
-        client.settings.pushPluginsDataJson = real.pushPluginsDataJson ?? false;
-        line(
-          `restore: settings back to syncConfigDir=${client.settings.syncConfigDir} ` +
-            `pushPluginsDataJson=${client.settings.pushPluginsDataJson}; reverting content`,
-        );
+        // ── RESTORE ──────────────────────────────────────────────────
+        // Two steps. First the vault goes back at FULL scope, so the
+        // probes' deletions are in scope and leave the repository too.
+        // Then the device's own settings, and a check that the remote
+        // tree is the one the ladder started from. Never a throwing
+        // expect here: it would hide whatever the rungs reported.
         try {
+          for (const p of probes) {
+            const abs = path.join(LIVE_VAULT, p);
+            if (fs.existsSync(abs)) fs.rmSync(abs);
+          }
+          for (const [v, bytes] of originals) {
+            if (localSha(v) !== gitBlobSha(bytes)) fs.writeFileSync(path.join(LIVE_VAULT, v), bytes);
+          }
+          client.settings.syncConfigDir = true;
+          client.settings.pushPluginsDataJson = true;
+          const wr = warnSpy.mock.calls.length;
+          await client.manager.syncAll();
+          client.settings.syncConfigDir = real.syncConfigDir ?? true;
+          client.settings.pushPluginsDataJson = real.pushPluginsDataJson ?? false;
+          line(
+            `restore: settings back to syncConfigDir=${client.settings.syncConfigDir} ` +
+              `pushPluginsDataJson=${client.settings.pushPluginsDataJson}`,
+          );
           await client.manager.syncAll();
           const rf = await report(client, env, LIVE_BRANCH, "AFTER restore");
-          for (const v of originals.keys()) {
-            line(
-              `restore ${v}: ${rf.tree.get(v) === tree0.get(v) ? "back to original" : "⚠️ NOT back"}`,
-            );
+          printWarns("restore", wr);
+          const d = treeDiff(tree0, rf.tree);
+          if (d.added.length + d.changed.length + d.removed.length > 0) {
+            restoreProblems.push(`remote tree differs from the start: ${JSON.stringify(d)}`);
           }
+          const strays = ownFolderStrays(rf.tree);
+          if (strays.length > 0) restoreProblems.push(`🔑 our folder holds ${strays.join(", ")}`);
+          for (const [v, bytes] of originals) {
+            if (localSha(v) !== gitBlobSha(bytes)) restoreProblems.push(`${v} is not back on disk`);
+          }
+          if (warnsSince(wr).length > 0) restoreProblems.push("the restore logged a WARN");
         } catch (e) {
-          line(`⚠️ restore sync failed: ${String(e)} — revert by hand`);
+          restoreProblems.push(`restore sync failed: ${String(e)} — revert by hand`);
+        } finally {
+          for (const p of restoreProblems) line(`⚠️ restore: ${p}`);
+          if (restoreProblems.length === 0) line("restore: vault and remote tree back as they were");
+          client.cleanup();
         }
-        client.cleanup();
       }
+      expect(restoreProblems, "the restore puts everything back").toEqual([]);
     },
   );
 });
