@@ -621,6 +621,49 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       );
     });
 
+    it("🔴 a cold start keeps a plugin whose files on disk already ARE the repo's — nothing to hold", async () => {
+      // Field (live gate on a copy of a real vault): the disk and the
+      // repo carried the same plugin build byte for byte, one that needs
+      // a newer Obsidian than the device runs. A cold start (first sync,
+      // or after Reset) has no base, so EVERY repo file counts as
+      // incoming, and the gate held the folder anyway: a WARN about an
+      // update that did not exist, no baselines, the folder silent in
+      // both directions. The hold keeps a build this Obsidian cannot
+      // load OFF the disk; when it is already on the disk, holding
+      // protects nothing.
+      const main = "NEW BUNDLE THAT NEEDS 1.13";
+      const manifest = manifestAt("2.24.3", "1.13.0");
+      await world.commitFiles({ [MAIN]: main, [MANIFEST]: manifest });
+      vaultFiles.files.set(MAIN, { content: main, mtime: 50 });
+      vaultFiles.files.set(MANIFEST, { content: manifest, mtime: 50 });
+      // baseCommit stays null and there are no baselines: a cold start.
+
+      const warns: string[] = [];
+      const r = await drainOnce(
+        makeDeps({ logger: { info: () => {}, warn: (m: string) => warns.push(m) } }),
+      );
+      expect(r.status).toBe("ok");
+      expect(heldState[ID]).toBeUndefined();
+      expect(warns.filter((w) => /HELD|held/.test(w))).toEqual([]);
+      expect(vaultFiles.writes).not.toContain(MAIN);
+      expect(baselines.get(MAIN)?.baselineSha).toBe(await sha(main));
+      expect(baselines.get(MANIFEST)?.baselineSha).toBe(await sha(manifest));
+    });
+
+    it("a cold start with a DIFFERENT build on disk is still held", async () => {
+      // The guard for the test above: only an exact match lets the folder
+      // through. One file of the folder differing is enough to hold it.
+      const manifest = manifestAt("2.24.3", "1.13.0");
+      await world.commitFiles({ [MAIN]: "NEW BUNDLE THAT NEEDS 1.13", [MANIFEST]: manifest });
+      vaultFiles.files.set(MAIN, { content: "OLD BUNDLE", mtime: 50 });
+      vaultFiles.files.set(MANIFEST, { content: manifest, mtime: 50 });
+
+      const r = await drainOnce(makeDeps());
+      expect(r.status).toBe("ok");
+      expect(heldState[ID]).toBeDefined();
+      expect(vaultFiles.files.get(MAIN)!.content).toBe("OLD BUNDLE");
+    });
+
     it("6.3.2 a version this Obsidian satisfies passes through untouched", async () => {
       await seedInstalled();
       await world.commitFiles({

@@ -908,6 +908,25 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   // which is what makes "read the manifest, never the bundle" true
   // (§5.12.2): blobs are pulled lazily at the Vault-step, and a held
   // folder never gets there.
+  // Whether the disk already holds what the repo has for every one of
+  // `paths` (a repo deletion counts as held when the file is absent).
+  // Read-only: the vault files are read and hashed, nothing is fetched.
+  const folderAlreadyOnDisk = async (paths: readonly string[]): Promise<boolean> => {
+    for (const path of paths) {
+      const tracked = state.trackedFiles.get(path);
+      if (tracked === undefined) return false;
+      const live = await deps.vaultFiles.read(path);
+      if (tracked.remote.mode === DELETED || tracked.remote.sha === DELETED_SHA_HASH) {
+        if (live !== null) return false;
+        continue;
+      }
+      if (tracked.remote.sha === null || live === null || live.sha !== tracked.remote.sha) {
+        return false;
+      }
+    }
+    return true;
+  };
+
   const applyHolds = async (): Promise<DrainResult | null> => {
     const groups = new Map<string, string[]>();
     for (const path of state.trackedFiles.keys()) {
@@ -944,6 +963,15 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       }
       const decision = decideHold(manifestText);
       if (!decision.hold) continue;
+      // Nothing to keep off the disk: every incoming file of the folder
+      // is already there, byte for byte. A cold start (no base) counts
+      // the whole repo as incoming, so without this a device that
+      // already runs this very build held it — a WARN about an update
+      // that does not exist, no baselines, the folder silent both ways.
+      // Exact sha only: comparing a canonical form could download the
+      // bundle, which is what this gate exists to avoid. One file that
+      // differs holds the folder.
+      if (await folderAlreadyOnDisk(paths)) continue;
       // Save the baselines of the WHOLE folder, not just the paths in
       // this change (§5.4): the hold makes every one of them ignored,
       // and Pass 2 deletes the baseline of every newly-ignored path.
