@@ -14,6 +14,7 @@
     "test:integration:nonbootstrap": "vitest run --config vitest.integration.config.ts --passWithNoTests --exclude 'tests/integration/scenarios/sync2/bootstrap/**'",
     "test:integration:blocks": "tsx scripts/integration-blocks.ts",
     "test:integration:blocks:split": "INT_SYNC_MODE=split tsx scripts/integration-blocks.ts",
+    "test:live": "tsx scripts/live-test.ts",
     "test:perf": "vitest run --config vitest.perf.config.ts",
     "version": "node version-bump.mjs",
     "benchmark": "tsx benchmark.ts"

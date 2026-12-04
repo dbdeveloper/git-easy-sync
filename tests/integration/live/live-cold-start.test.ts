@@ -8,8 +8,10 @@
 //
 // Not part of any suite run: the whole file is skipped unless
 // LIVE_VAULT_PATH is set, which never happens from .env.test. It points
-// the real engine at a real 63 MB vault and a real repo, so it is run by
-// hand, one shape at a time, and it reports rather than merely asserts.
+// the real engine at a real vault and a real repo, one shape at a time,
+// and it reports as well as asserts. `pnpm test:live <vault>`
+// (scripts/live-test.ts) runs a whole round on a fresh copy and a
+// scratch branch, and cleans up after it — use that, not a hand run.
 //
 // Three shapes, in order:
 //   1. ADOPTION — a vault with drift (files only here, files only
