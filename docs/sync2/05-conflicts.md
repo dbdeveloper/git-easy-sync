@@ -165,7 +165,10 @@ and the recovery that sends the whole vault again (§4.7) forget the branch name
 without deleting the branch. The branch stays on GitHub with the person's versions
 on it, never merged. The plugin never lists or deletes conflict branches it does not
 know: a branch on GitHub may be another device's open conflict, and deleting it
-would destroy work.
+would destroy work. So every Reset with an open conflict leaves one more branch, and
+that is accepted: Reset is an emergency step, and what it promises is that no data
+is lost, not that the repository stays tidy. The person may delete such branches when
+they no longer need them.
 
 ## 5.4 Conflict copies
 
