@@ -11,15 +11,18 @@
 // the real engine at a real 63 MB vault and a real repo, so it is run by
 // hand, one shape at a time, and it reports rather than merely asserts.
 //
-// Two shapes, in order:
-//   1. ADOPTION — a vault with genuine drift (files only here, files
-//      only there, one differing). This is the interesting one, and it
-//      is NOT the gate: drift legitimately produces pushes, pulls and
-//      possibly a manual conflict (§6.4 decision A).
+// Three shapes, in order:
+//   1. ADOPTION — a vault with drift (files only here, files only
+//      there, one differing). This is the interesting one, and it is
+//      NOT the gate: drift legitimately produces pushes, pulls and a
+//      manual conflict (§6.4 decision A). A vault that already matches
+//      its remote has no drift of its own; LIVE_DRIFT=1 plants some
+//      first (see plantDrift) and checks what became of each file.
 //   2. THE GATE — same vault after shape 1 converged it, with our
 //      runtime state deleted (that IS "reset"). A cold start against a
-//      corresponding remote must do NOTHING: no commit, no conflict,
-//      empty findChanges.
+//      corresponding remote must do NOTHING: no commit, no new conflict,
+//      no WARN, nothing held — and every path either side holds is
+//      accounted for: in the sync set, or kept out by the scope rules.
 //
 //   3. SCOPE-LADDER — the two scope toggles walked off/off → on/off →
 //      on/on against the real vault, with planted files (two changed,
@@ -29,9 +32,13 @@
 //
 // Env: LIVE_VAULT_PATH, LIVE_BRANCH, OBSIDIAN_TEST_{TOKEN,OWNER,REPO}.
 // LIVE_SHAPE=adoption|gate|scope-ladder picks the shape (default:
-// adoption). ⚠️ EVERY shape starts by deleting `.runtime/`, before any
-// network call — so a run that dies on a bad token still leaves the
-// vault cold. Never aim this at a vault you are not willing to re-adopt.
+// adoption). LIVE_EXPECTED_CONFLICTS: conflicts the vault is known to
+// carry (the gate allows these). LIVE_DRIFT=1: adoption plants drift —
+// a commit on LIVE_BRANCH and files in the vault, so only on a copy and
+// a scratch branch. ⚠️ EVERY shape starts by deleting `.runtime/`,
+// before any network call — so a run that dies on a bad token still
+// leaves the vault cold. Never aim this at a vault you are not willing
+// to re-adopt.
 
 import { describe, it, expect, vi } from "vitest";
 import * as crypto from "crypto";
@@ -40,6 +47,7 @@ import * as path from "path";
 import {
   createSync2Client,
   Sync2TestClient,
+  trackedSiblingPathsFor,
 } from "../scenarios/sync2/helpers";
 import { recordedNotices, clearRecordedNotices } from "../../../mock-obsidian";
 import { decideHold } from "../../../src/sync2/held-plugins";
@@ -48,8 +56,28 @@ import type { RepoEnv } from "../helpers";
 const LIVE_VAULT = process.env.LIVE_VAULT_PATH ?? "";
 const LIVE_BRANCH = process.env.LIVE_BRANCH ?? "";
 const SHAPE = process.env.LIVE_SHAPE ?? "adoption";
+const PLANT_DRIFT = process.env.LIVE_DRIFT === "1";
 const SELF = "git-easy-sync";
 const CONFIG_DIR = ".obsidian";
+
+// The drift adoption plants (LIVE_DRIFT=1). Fixed paths: the gate after
+// it must know the one conflict it may find, and a vault or branch that
+// already carries any of them refuses a second plant.
+const DRIFT_DIR = "ges-live-drift";
+const DRIFT = {
+  localOnly: `${DRIFT_DIR}/local-only.md`,
+  remoteOnly: `${DRIFT_DIR}/remote-only.md`,
+  bothDiffer: `${DRIFT_DIR}/both-differ.md`,
+  config: `${CONFIG_DIR}/ges-live-drift.json`,
+} as const;
+const DRIFT_TEXT = {
+  localOnly: "Planted on the disk only.\n",
+  remoteOnly: "Planted on GitHub only.\n",
+  bothDifferLocal: "The disk's version.\n",
+  bothDifferRemote: "GitHub's version.\n",
+  configLocal: `{"side":"disk"}\n`,
+  configRemote: `{"side":"github"}\n`,
+} as const;
 
 function liveEnv(): RepoEnv {
   const token = process.env.OBSIDIAN_TEST_TOKEN ?? "";
@@ -211,6 +239,149 @@ function ownFolderStrays(tree: Map<string, string>): string[] {
     .sort();
 }
 
+async function ghSend(
+  env: RepoEnv,
+  method: string,
+  urlPath: string,
+  body: unknown,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(`https://api.github.com${urlPath}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${env.token}`,
+      Accept: "application/vnd.github+json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`${method} ${urlPath} → ${res.status}`);
+  return (await res.json()) as Record<string, unknown>;
+}
+
+async function branchNames(env: RepoEnv): Promise<Set<string>> {
+  const refs = (await gh(
+    env,
+    `/repos/${env.owner}/${env.repo}/git/matching-refs/heads/`,
+  )) as unknown as { ref: string }[];
+  return new Set(refs.map((r) => r.ref.slice("refs/heads/".length)));
+}
+
+// Conflicts the vault is known to carry: the ones the human lists, plus
+// the one adoption plants on purpose (LIVE_DRIFT=1).
+function knownConflicts(): Set<string> {
+  const known = new Set(
+    (process.env.LIVE_EXPECTED_CONFLICTS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0),
+  );
+  known.add(DRIFT.bothDiffer);
+  return known;
+}
+
+// Every conflict decision is logged. After a reset the ledger is gone, so
+// a cold start finds a known conflict again and says so once — that line
+// is expected; any other WARN is not.
+const CONFLICT_COPY_WARN =
+  "Conflict: the server's version is saved as a conflict copy next to the file";
+function isKnownConflictNotice(message: string, data: unknown): boolean {
+  const p = (data as Record<string, unknown> | undefined)?.path;
+  return message === CONFLICT_COPY_WARN && typeof p === "string" && knownConflicts().has(p);
+}
+
+function readLocal(rel: string): string | null {
+  const abs = path.join(LIVE_VAULT, rel);
+  return fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : null;
+}
+
+// Every file of the vault, as vault-relative paths.
+function walkLocal(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string, rel: string): void => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(dir, e.name), r);
+      else if (e.isFile()) out.push(r);
+    }
+  };
+  walk(LIVE_VAULT, "");
+  return out;
+}
+
+// Conflict-copy files of `base` on disk, found by name rather than
+// through the ledger — after a reset the ledger is gone, and the
+// question is what the disk holds.
+function copyFilesOf(base: string): string[] {
+  const dir = path.dirname(base);
+  const ext = path.extname(base);
+  const prefix = `${path.basename(base, ext)}.conflict-from-`;
+  const abs = path.join(LIVE_VAULT, dir);
+  if (!fs.existsSync(abs)) return [];
+  return fs
+    .readdirSync(abs)
+    .filter((n) => n.startsWith(prefix))
+    .map((n) => (dir === "." ? n : `${dir}/${n}`))
+    .sort();
+}
+
+// Plant the drift adoption measures: one commit on the branch with the
+// GitHub side, then the disk side. Four outcomes are then checked:
+//   • a note only on the disk → reaches GitHub;
+//   • a note only on GitHub → reaches the disk;
+//   • a note on both, different, no common record → a manual conflict:
+//     the disk keeps its version, GitHub keeps its own, one conflict copy
+//     beside the note holds GitHub's;
+//   • a config file on both, different, no common record → the
+//     repository wins: the disk takes GitHub's, one WARN.
+// The config item is planted only when the device syncs the config
+// folder. The commit lands before the engine's first read and is waited
+// for, so it is part of the starting state, not of what the run moved.
+async function plantDrift(env: RepoEnv, withConfig: boolean): Promise<void> {
+  const head = await headOf(env, LIVE_BRANCH);
+  const tree = await treeOf(env, head);
+  const paths = [
+    DRIFT.localOnly,
+    DRIFT.remoteOnly,
+    DRIFT.bothDiffer,
+    ...(withConfig ? [DRIFT.config] : []),
+  ];
+  const taken = paths.filter((p) => tree.has(p) || fs.existsSync(path.join(LIVE_VAULT, p)));
+  if (taken.length > 0) {
+    throw new Error(
+      `drift is already planted here (${taken.join(", ")}) — use a fresh vault copy and a new branch`,
+    );
+  }
+  const repoPath = `/repos/${env.owner}/${env.repo}`;
+  const commit = await gh(env, `${repoPath}/git/commits/${head}`);
+  const remoteSide = [
+    { path: DRIFT.remoteOnly, content: DRIFT_TEXT.remoteOnly },
+    { path: DRIFT.bothDiffer, content: DRIFT_TEXT.bothDifferRemote },
+    ...(withConfig ? [{ path: DRIFT.config, content: DRIFT_TEXT.configRemote }] : []),
+  ];
+  const newTree = await ghSend(env, "POST", `${repoPath}/git/trees`, {
+    base_tree: (commit.tree as { sha: string }).sha,
+    tree: remoteSide.map((e) => ({ path: e.path, mode: "100644", type: "blob", content: e.content })),
+  });
+  const newCommit = await ghSend(env, "POST", `${repoPath}/git/commits`, {
+    // The trailing "(label)" is what names the device in a conflict
+    // copy's file name.
+    message: "Plant drift for the live adoption run (live-plant)",
+    tree: newTree.sha,
+    parents: [head],
+  });
+  const sha = newCommit.sha as string;
+  await ghSend(env, "PATCH", `${repoPath}/git/refs/heads/${encodeURIComponent(LIVE_BRANCH)}`, { sha });
+  for (let i = 0; (await headOf(env, LIVE_BRANCH)) !== sha; i++) {
+    if (i >= 20) throw new Error("the planted commit never showed as the branch head");
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  fs.mkdirSync(path.join(LIVE_VAULT, DRIFT_DIR), { recursive: true });
+  fs.writeFileSync(path.join(LIVE_VAULT, DRIFT.localOnly), DRIFT_TEXT.localOnly);
+  fs.writeFileSync(path.join(LIVE_VAULT, DRIFT.bothDiffer), DRIFT_TEXT.bothDifferLocal);
+  if (withConfig) fs.writeFileSync(path.join(LIVE_VAULT, DRIFT.config), DRIFT_TEXT.configLocal);
+  line(`drift planted: commit ${sha.slice(0, 8)} on GitHub, ${withConfig ? 3 : 2} files on disk`);
+}
+
 describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
   it.skipIf(SHAPE === "scope-ladder")(
     "runs the real engine against the real vault and reports what moved",
@@ -236,6 +407,14 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         line("reset: no .runtime/ present (genuinely first run)");
       }
 
+      const device = deviceSettings(LIVE_VAULT);
+      // Branches that exist now — a manual conflict makes one more on
+      // GitHub, and whoever cleans up needs its name.
+      const branchesBefore = await branchNames(env);
+      const planted = PLANT_DRIFT && SHAPE === "adoption";
+      const plantedConfig = planted && device.syncConfigDir !== false;
+      if (planted) await plantDrift(env, plantedConfig);
+
       const client = await createSync2Client({
         branch: LIVE_BRANCH,
         env,
@@ -258,11 +437,15 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         // A driver aimed at a REAL vault has no business inventing its
         // configuration. Anything the engine branches on comes from
         // the vault's data.json; only what is missing falls back.
-        ...deviceSettings(LIVE_VAULT),
+        ...device,
         autoCanonicalize: true,
         enableLogging: true,
       });
       client.settings.deviceLabel = "Macbook";
+      await client.logger.setDeviceLabel("Macbook");
+      // The same Logger the drain writes to — every WARN of the run.
+      const warnSpy = vi.spyOn(client.logger, "warn");
+      const AUTO = "Conflict resolved automatically";
 
       // Orphan sibling files already on disk, reported with their age
       // so a human can see WHO made them.
@@ -300,6 +483,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         const localFiles = (await client.vault.adapter.list("")).files.length;
         line(`local root entries=${localFiles}`);
         const before = await report(client, env, LIVE_BRANCH, "BEFORE");
+        const driftCopiesBefore = copyFilesOf(DRIFT.bothDiffer);
 
         clearRecordedNotices();
         const t0 = Date.now();
@@ -369,6 +553,58 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
           [],
         );
 
+        const ws = warnSpy.mock.calls;
+        line(`WARN(${ws.length})`);
+        for (const [m, d] of ws) line(`  WARN ${m} ${JSON.stringify(d ?? {})}`);
+
+        // What became of each planted file, after convergence. Only these
+        // four are pinned: a vault with drift of its own legitimately
+        // moves more, and that is reported above, not asserted.
+        if (planted) {
+          const final = await treeOf(env, settled);
+          expect.soft(final.has(DRIFT.localOnly), "drift: the disk-only note reached GitHub").toBe(true);
+          expect.soft(readLocal(DRIFT.localOnly), "drift: the disk-only note is unchanged").toBe(
+            DRIFT_TEXT.localOnly,
+          );
+          expect.soft(readLocal(DRIFT.remoteOnly), "drift: the GitHub-only note reached the disk").toBe(
+            DRIFT_TEXT.remoteOnly,
+          );
+          expect.soft(
+            readLocal(DRIFT.bothDiffer),
+            "drift: the differing note keeps the disk's version on disk",
+          ).toBe(DRIFT_TEXT.bothDifferLocal);
+          expect.soft(
+            final.get(DRIFT.bothDiffer),
+            "drift: the differing note keeps GitHub's version on GitHub",
+          ).toBe(before.tree.get(DRIFT.bothDiffer));
+          expect.soft(conflicted.has(DRIFT.bothDiffer), "drift: the differing note is a registered conflict").toBe(
+            true,
+          );
+          const copies = trackedSiblingPathsFor(client, DRIFT.bothDiffer);
+          line(`drift conflict copies: ledger=${copies.join(", ") || "—"} disk=${copyFilesOf(DRIFT.bothDiffer).join(", ") || "—"}`);
+          expect.soft(copies.length, "drift: one conflict copy in the ledger").toBe(1);
+          expect.soft(copyFilesOf(DRIFT.bothDiffer), "drift: that one copy, and no other, on disk").toEqual(copies);
+          if (copies.length === 1) {
+            expect.soft(readLocal(copies[0]), "drift: the copy holds GitHub's version").toBe(
+              DRIFT_TEXT.bothDifferRemote,
+            );
+          }
+          if (plantedConfig) {
+            expect.soft(readLocal(DRIFT.config), "drift: the repository's config file replaced the disk's").toBe(
+              DRIFT_TEXT.configRemote,
+            );
+            expect.soft(final.get(DRIFT.config), "drift: GitHub's config file is unchanged").toBe(
+              before.tree.get(DRIFT.config),
+            );
+            const configWarns = ws
+              .filter(([, d]) => (d as Record<string, unknown> | undefined)?.path === DRIFT.config)
+              .map(([m, d]) => ({ m, how: (d as Record<string, unknown>).how }));
+            expect.soft(configWarns, "drift: one WARN for the config file").toEqual([
+              { m: AUTO, how: "repository-without-base" },
+            ]);
+          }
+        }
+
         if (SHAPE === "gate") {
           // THE GATE: a cold start against a corresponding remote does
           // nothing at all.
@@ -383,13 +619,9 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
           // dot-directory is why nobody sees it in Obsidian), and
           // adopting that as a synthetic conflict is documented
           // behaviour. Those go in LIVE_EXPECTED_CONFLICTS, stated by
-          // the human up front. Everything else is a defect.
-          const expected = new Set(
-            (process.env.LIVE_EXPECTED_CONFLICTS ?? "")
-              .split(",")
-              .map((s) => s.trim())
-              .filter((s) => s.length > 0),
-          );
+          // the human up front. Everything else is a defect — except the
+          // one conflict adoption plants on purpose (LIVE_DRIFT=1).
+          const expected = knownConflicts();
           const conflicts = [
             ...client.conflictStore.getCachedState().entries.keys(),
           ];
@@ -408,12 +640,72 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
             unexplainedConflicts,
             "gate: no conflict may be created by the sync itself",
           ).toEqual([]);
+          // The reset took the ledger; the copy file stayed on disk. The
+          // cold start must take that copy back, not make a second one.
+          expect(
+            copyFilesOf(DRIFT.bothDiffer),
+            "gate: the cold start reuses the conflict copy on disk",
+          ).toEqual(driftCopiesBefore);
+          expect(
+            warnSpy.mock.calls.filter(([m, d]) => !isKnownConflictNotice(m, d)),
+            "gate: no WARN but the notice of a known conflict",
+          ).toEqual([]);
+          // A held plugin answers "out of scope" below and has no
+          // baseline — the accounting alone would call that tidy.
+          expect(client.hotMeta.getHeldPluginUpdates(), "gate: no plugin held").toEqual({});
+
           // Metadata must be populated, not empty.
           const baselinePaths = await client.baselines.allPaths();
           line(`baseline rows=${baselinePaths.length}`);
           expect(baselinePaths.length).toBeGreaterThan(100);
+
+          // THE ACCOUNTING: every path either side holds is in the sync
+          // set (it has a baseline) or kept out by the scope rules — and
+          // nothing else. Open conflicts are listed apart.
+          const baselined = new Set(baselinePaths);
+          const remote = await treeOf(env, settled);
+          const local = walkLocal();
+          const together = new Set([...remote.keys(), ...local]);
+          const inScopeUntracked: string[] = [];
+          const outOfScopeTracked: string[] = [];
+          const outOfScopeSame: string[] = [];
+          let inScopeCount = 0;
+          const scope = await client.detector.beginScan();
+          try {
+            for (const p of [...together].sort()) {
+              if (await client.detector.checkSyncable(p, scope)) {
+                inScopeCount += 1;
+                if (!baselined.has(p) && !conflicted.has(p)) inScopeUntracked.push(p);
+              } else {
+                if (baselined.has(p)) outOfScopeTracked.push(p);
+                if (remote.has(p) && localSha(p) === remote.get(p)) outOfScopeSame.push(p);
+              }
+            }
+          } finally {
+            client.detector.endScan(scope);
+          }
+          const baselineOfNothing = [...baselined].filter((p) => !together.has(p)).sort();
+          line(
+            `accounting: remote=${remote.size} local=${local.length} together=${together.size} ` +
+              `inScope=${inScopeCount} baselines=${baselined.size} openConflicts=${conflicted.size} ` +
+              `outOfScope=${together.size - inScopeCount}`,
+          );
+          line(
+            `out of scope yet the same on both sides (${outOfScopeSame.length}): ${
+              outOfScopeSame.join(", ") || "—"
+            }`,
+          );
+          expect(inScopeUntracked, "accounting: every path in scope has a baseline").toEqual([]);
+          expect(outOfScopeTracked, "accounting: no path out of scope keeps a baseline").toEqual([]);
+          expect(baselineOfNothing, "accounting: no baseline for a path neither side has").toEqual([]);
         }
       } finally {
+        try {
+          const made = [...(await branchNames(env))].filter((b) => !branchesBefore.has(b));
+          line(`branches made on GitHub during the run: ${made.join(", ") || "—"}`);
+        } catch (e) {
+          line(`could not list branches: ${String(e)}`);
+        }
         client.cleanup();
       }
     },
@@ -507,11 +799,19 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
       await client.logger.setDeviceLabel("Macbook");
       // The same Logger the drain writes to — every WARN of the run.
       const warnSpy = vi.spyOn(client.logger, "warn");
-      const warnsSince = (mark: number): { m: string; path?: unknown; how?: unknown }[] =>
-        warnSpy.mock.calls.slice(mark).map(([m, d]) => {
-          const data = (d ?? {}) as Record<string, unknown>;
-          return { m, path: data.path, how: data.how };
-        });
+      // `coldStart`: the first sync after the reset may also announce a
+      // known conflict once (the ledger went with the reset).
+      const warnsSince = (
+        mark: number,
+        coldStart = false,
+      ): { m: string; path?: unknown; how?: unknown }[] =>
+        warnSpy.mock.calls
+          .slice(mark)
+          .filter(([m, d]) => !(coldStart && isKnownConflictNotice(m, d)))
+          .map(([m, d]) => {
+            const data = (d ?? {}) as Record<string, unknown>;
+            return { m, path: data.path, how: data.how };
+          });
       const printWarns = (label: string, mark: number): void => {
         const ws = warnSpy.mock.calls.slice(mark);
         line(`${label}: WARN(${ws.length})`);
@@ -636,7 +936,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         for (const p of probes) {
           expect.soft(fs.existsSync(path.join(LIVE_VAULT, p)), `rung 1: ${p} stays on disk`).toBe(true);
         }
-        expect.soft(warnsSince(w1), "rung 1: no WARN").toEqual([]);
+        expect.soft(warnsSince(w1, true), "rung 1: no WARN but the notice of a known conflict").toEqual([]);
 
         // ── RUNG 2: on / off ─────────────────────────────────────────
         line("── rung 2: syncConfigDir=TRUE pushPluginsDataJson=false");
@@ -693,7 +993,13 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         const r3b = await report(client, env, LIVE_BRANCH, "AFTER rung 3 (again)");
         printWarns("rung 3 (again)", w3b);
         expect.soft(r3b.head, "rung 3: the second sync is quiet").toBe(r3.head);
-        expect.soft(await client.detector.findChanges(), "rung 3: nothing left to send").toEqual([]);
+        // A path held in an open conflict keeps reporting as changed —
+        // a vault after the adoption shape carries one on purpose.
+        const openConflicts = new Set(client.conflictStore.getCachedState().entries.keys());
+        expect.soft(
+          (await client.detector.findChanges()).filter((c) => !openConflicts.has(c.path)),
+          "rung 3: nothing left to send but open conflicts",
+        ).toEqual([]);
         expect.soft(warnsSince(w3b), "rung 3: the second sync has no WARN").toEqual([]);
       } finally {
         // ── RESTORE ──────────────────────────────────────────────────
