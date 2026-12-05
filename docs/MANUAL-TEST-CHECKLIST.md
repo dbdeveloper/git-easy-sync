@@ -55,6 +55,14 @@ Use it, and note which runs you did.
 
 ## 2. Sync — end-to-end flows (🌐 real GitHub)
 
+- [ ] 🖥️ **Before every version bump: the two live rounds.** `pnpm test:live ~/Obsidian-test`, then
+      `pnpm test:live:split ~/Obsidian-test` — both must end with exit code 0. Each takes about 2 minutes
+      and 150 GitHub requests; run one at a time. They run the real engine on a copy of a real vault
+      against the live test repository: a first sync with planted differences, a cold start that must
+      change nothing, and the *Sync configs* / plugin `data.json` toggles walked from off to on. The first
+      round syncs with `[Sync]`, the second with `[Commit]` then `[Sync]`. The copy and the branches they
+      make are deleted at the end, after a failure or Ctrl-C too. Note the two `tmp/live/…` folders in
+      your run notes.
 - [x] 🖥️ **Bare-repo bootstrap:** the first sync into an empty repo creates the structure and the managed `.gitignore` files. (⚠️ There is no "snapshot manifest" since THE SWITCH — local state lives in `.runtime/` as the hot metadata pair + `file-baselines`, and none of it is pushed.)
 - [x] 🖥️ **Adoption:** the first sync against a non-empty repo produces no duplicates or losses; conflicts are classified.
 - [x] 🖥️ **Incremental:** edit a file → `[Sync]` → it commits and pushes; delete a file → the deletion reaches the remote.
