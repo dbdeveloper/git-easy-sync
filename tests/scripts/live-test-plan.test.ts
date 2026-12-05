@@ -5,6 +5,7 @@ import {
   driverEnv,
   expandHome,
   keepInCopy,
+  liveSyncMode,
   OWN_KEPT,
   runStamp,
   scopeSettingsOnly,
@@ -26,9 +27,10 @@ describe("driverEnv", () => {
     LIVE_VAULT_PATH: "/Users/someone/RealVault",
     LIVE_BRANCH: "main",
     LIVE_EXPECTED_CONFLICTS: "a.md",
+    INT_SYNC_MODE: "split",
     PATH: "/bin",
   };
-  const env = driverEnv(base, { vault: "/tmp/copy/V", branch: "live-x", shape: "gate" });
+  const env = driverEnv(base, { vault: "/tmp/copy/V", branch: "live-x", shape: "gate", mode: "sync" });
 
   it("keeps every suite variable present and EMPTY, so .env.test cannot fill it back in", () => {
     for (const key of SUITE_VARS) {
@@ -44,6 +46,11 @@ describe("driverEnv", () => {
     expect(env.LIVE_DRIFT).toBe("1");
   });
 
+  it("sets the sync mode the round runs in, whatever the caller's environment said", () => {
+    expect(env.INT_SYNC_MODE).toBe("sync");
+    expect(driverEnv({}, { vault: "/v", branch: "b", shape: "adoption", mode: "split" }).INT_SYNC_MODE).toBe("split");
+  });
+
   it("passes the live repo's credentials and everything else through", () => {
     expect(env.OBSIDIAN_TEST_TOKEN).toBe("live-token");
     expect(env.OBSIDIAN_TEST_OWNER).toBe("lo");
@@ -55,6 +62,16 @@ describe("driverEnv", () => {
   it("does not change the caller's environment", () => {
     expect(base.GITHUB_TOKEN).toBe("suite-token");
     expect(base.LIVE_VAULT_PATH).toBe("/Users/someone/RealVault");
+    expect(base.INT_SYNC_MODE).toBe("split");
+  });
+});
+
+describe("liveSyncMode", () => {
+  it("is split only for INT_SYNC_MODE=split, as in the integration suite", () => {
+    expect(liveSyncMode({ INT_SYNC_MODE: "split" })).toBe("split");
+    expect(liveSyncMode({})).toBe("sync");
+    expect(liveSyncMode({ INT_SYNC_MODE: "" })).toBe("sync");
+    expect(liveSyncMode({ INT_SYNC_MODE: "Split" })).toBe("sync");
   });
 });
 
@@ -120,8 +137,9 @@ describe("names", () => {
     expect(runStamp(new Date(2026, 11, 5, 1, 30, 12))).toBe("20261205-013012");
   });
 
-  it("names the scratch branch after the stamp", () => {
-    expect(scratchBranchName("20261205-013012")).toBe("live-20261205-013012");
+  it("names the scratch branch after the mode and the stamp", () => {
+    expect(scratchBranchName("sync", "20261205-013012")).toBe("live-sync-20261205-013012");
+    expect(scratchBranchName("split", "20261205-013012")).toBe("live-split-20261205-013012");
   });
 
   it("runs adoption, then the gate, then the ladder", () => {

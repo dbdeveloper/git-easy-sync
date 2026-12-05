@@ -2,7 +2,8 @@
 // end to end on a fresh copy of a real vault, against a scratch branch of the
 // live test repo (OBSIDIAN_TEST_{TOKEN,OWNER,REPO} in .env.test):
 //
-//   pnpm test:live <vault>     the vault to copy (or LIVE_SOURCE_VAULT)
+//   pnpm test:live <vault>         the vault to copy (or LIVE_SOURCE_VAULT)
+//   pnpm test:live:split <vault>   the same, every sync as [Commit] then [Sync]
 //
 // 1. One look at the hourly GitHub limit; below LIMIT_FLOOR the round does
 //    not start.
@@ -10,15 +11,17 @@
 //    driver is only ever aimed at that copy. Our plugin's folder keeps its
 //    four synced files and a data.json holding only the two scope settings:
 //    the device's settings carry its GitHub token, and a copy must not.
-// 3. A branch live-<date>-<time> is made off the repo's default branch.
+// 3. A branch live-<mode>-<date>-<time> is made off the repo's default branch.
 // 4. adoption (with planted drift), gate, scope-ladder, one after another;
 //    the first one that does not pass ends the round.
 // 5. Always — after a failure or Ctrl-C too — the scratch branch and the
 //    conflict branches made during the round are deleted, then the copy.
 //
 // Exit code 0 only when all three shapes passed and the clean-up finished.
-// Logs, vitest's JSON reports and summary.txt land in tmp/live/<date>-<time>/
-// (tmp/ is gitignored).
+// Logs, vitest's JSON reports and summary.txt land in
+// tmp/live/<mode>-<date>-<time>/ (tmp/ is gitignored). One round at a time:
+// a round deletes the conflict branches made while it ran, and it cannot
+// tell another round's from its own.
 
 import { ChildProcess, spawn } from "child_process";
 import * as fs from "fs";
@@ -33,6 +36,8 @@ import {
   keepInCopy,
   LIMIT_FLOOR,
   LIVE_FILE,
+  LiveMode,
+  liveSyncMode,
   runStamp,
   scopeSettingsOnly,
   scratchBranchName,
@@ -58,6 +63,11 @@ function log(line: string): void {
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+const MODE_TEXT: Record<LiveMode, string> = {
+  sync: "sync — every sync is [Sync]",
+  split: "split — every sync is [Commit], then [Sync]",
+};
 
 const TOKEN = process.env.OBSIDIAN_TEST_TOKEN ?? "";
 const OWNER = process.env.OBSIDIAN_TEST_OWNER ?? "";
@@ -162,7 +172,13 @@ interface ShapeRun {
   teardownRan: boolean;
 }
 
-async function runShape(shape: Shape, vault: string, branch: string, runDir: string): Promise<ShapeRun> {
+async function runShape(
+  shape: Shape,
+  mode: LiveMode,
+  vault: string,
+  branch: string,
+  runDir: string,
+): Promise<ShapeRun> {
   const logPath = path.join(runDir, `${shape}.log`);
   const jsonPath = path.join(runDir, `${shape}.json`);
   const out = fs.openSync(logPath, "w");
@@ -180,7 +196,7 @@ async function runShape(shape: Shape, vault: string, branch: string, runDir: str
       `--outputFile.json=${jsonPath}`,
       LIVE_FILE,
     ],
-    { cwd: REPO, env: driverEnv(process.env, { vault, branch, shape }), stdio: ["ignore", out, out] },
+    { cwd: REPO, env: driverEnv(process.env, { vault, branch, shape, mode }), stdio: ["ignore", out, out] },
   );
   const running = child;
   await new Promise<void>((resolve) => {
@@ -241,14 +257,16 @@ async function main(): Promise<number> {
     return 1;
   }
 
+  const mode = liveSyncMode(process.env);
   const stamp = runStamp(new Date());
-  const runDir = path.join(REPO, "tmp", "live", stamp);
+  const runDir = path.join(REPO, "tmp", "live", `${mode}-${stamp}`);
   fs.mkdirSync(runDir, { recursive: true });
   const copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), `ges-live-${stamp}-`));
   const vault = path.join(copyRoot, path.basename(source));
-  const branch = scratchBranchName(stamp);
+  const branch = scratchBranchName(mode, stamp);
   // Said before anything is made, so a run killed hard can be cleaned by hand.
   log(`repo ${OWNER}/${REPO_NAME}, ${limit.remaining} requests left`);
+  log(`mode:   ${MODE_TEXT[mode]}`);
   log(`copy:   ${vault}`);
   log(`branch: ${branch}`);
   log(`logs:   ${runDir}`);
@@ -263,7 +281,7 @@ async function main(): Promise<number> {
     await makeScratchBranch(branch);
     for (const shape of SHAPES) {
       if (stopping) break;
-      const run = await runShape(shape, vault, branch, runDir);
+      const run = await runShape(shape, mode, vault, branch, runDir);
       runs.push(run);
       if (run.teardownRan) problems.push(`${shape}: the integration suite's teardown ran — it must not`);
       if (run.status !== "passed") break;
@@ -305,6 +323,7 @@ async function main(): Promise<number> {
     }
     const summary = [
       `live round ${stamp}`,
+      `mode:   ${MODE_TEXT[mode]}`,
       `source: ${source}`,
       `repo:   ${OWNER}/${REPO_NAME}   branch: ${branch}`,
       ...SHAPES.map((s) => {

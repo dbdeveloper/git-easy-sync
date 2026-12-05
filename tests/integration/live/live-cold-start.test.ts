@@ -41,6 +41,12 @@
 // before any network call — so a run that dies on a bad token still
 // leaves the vault cold. Never aim this at a vault you are not willing
 // to re-adopt.
+//
+// Every sync runs in the shape INT_SYNC_MODE picks, as in the integration
+// suite: [Sync] with "Sync starts with commit" on (syncAll), or — with
+// INT_SYNC_MODE=split, `pnpm test:live:split` — the [Commit] button and
+// then [Sync] with that toggle off (commitOnly, then resumeQueue). Every
+// shape must hold in both.
 
 import { describe, it, expect, vi } from "vitest";
 import * as crypto from "crypto";
@@ -48,6 +54,7 @@ import * as fs from "fs";
 import * as path from "path";
 import {
   createSync2Client,
+  intSyncMode,
   Sync2TestClient,
   trackedSiblingPathsFor,
 } from "../scenarios/sync2/helpers";
@@ -175,6 +182,18 @@ async function treeOf(
 function line(s: string): void {
   // eslint-disable-next-line no-console
   console.log(`LIVE  ${s}`);
+}
+
+const SYNC_MODE = intSyncMode();
+
+/** One user sync, in the round's shape (see the header). */
+async function syncOnce(c: Sync2TestClient): Promise<void> {
+  if (SYNC_MODE === "split") {
+    await c.manager.commitOnly();
+    await c.manager.resumeQueue();
+  } else {
+    await c.manager.syncAll();
+  }
 }
 
 async function report(
@@ -391,6 +410,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
     async () => {
       const env = liveEnv();
       line(`vault=${LIVE_VAULT}`);
+      line(`sync mode=${SYNC_MODE}`);
       line(`repo=${env.owner}/${env.repo} branch=${LIVE_BRANCH}`);
 
       // "reset": our runtime state is what makes a start cold. Deleting
@@ -489,9 +509,9 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
 
         clearRecordedNotices();
         const t0 = Date.now();
-        await client.manager.syncAll();
+        await syncOnce(client);
         const secs = ((Date.now() - t0) / 1000).toFixed(1);
-        line(`syncAll finished in ${secs}s`);
+        line(`sync finished in ${secs}s`);
         for (const n of recordedNotices) line(`notice: ${n.message}`);
 
         const after = await report(client, env, LIVE_BRANCH, "AFTER-1");
@@ -518,7 +538,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         let passes = 1;
         for (let i = 0; i < 3; i++) {
           clearRecordedNotices();
-          await client.manager.syncAll();
+          await syncOnce(client);
           passes += 1;
           const st = await report(client, env, LIVE_BRANCH, `AFTER-${passes}`);
           for (const n of recordedNotices) line(`notice(${passes}): ${n.message}`);
@@ -770,6 +790,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
     async () => {
       const env = liveEnv();
       line(`vault=${LIVE_VAULT}`);
+      line(`sync mode=${SYNC_MODE}`);
       line(`repo=${env.owner}/${env.repo} branch=${LIVE_BRANCH}`);
       const real = deviceSettings(LIVE_VAULT);
 
@@ -921,7 +942,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         client.settings.syncConfigDir = false;
         client.settings.pushPluginsDataJson = false;
         const w1 = warnSpy.mock.calls.length;
-        await client.manager.syncAll();
+        await syncOnce(client);
         const r1 = await report(client, env, LIVE_BRANCH, "AFTER rung 1");
         printWarns("rung 1", w1);
         secretChecks("rung 1", r1.tree, true);
@@ -944,7 +965,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         line("── rung 2: syncConfigDir=TRUE pushPluginsDataJson=false");
         client.settings.syncConfigDir = true;
         const w2 = warnSpy.mock.calls.length;
-        await client.manager.syncAll();
+        await syncOnce(client);
         const r2 = await report(client, env, LIVE_BRANCH, "AFTER rung 2");
         printWarns("rung 2", w2);
         secretChecks("rung 2", r2.tree, true);
@@ -972,7 +993,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
         line("── rung 3: syncConfigDir=TRUE pushPluginsDataJson=TRUE");
         client.settings.pushPluginsDataJson = true;
         const w3 = warnSpy.mock.calls.length;
-        await client.manager.syncAll();
+        await syncOnce(client);
         const r3 = await report(client, env, LIVE_BRANCH, "AFTER rung 3");
         printWarns("rung 3", w3);
         secretChecks("rung 3", r3.tree, false);
@@ -991,7 +1012,7 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
 
         // Quiescence at the top of the ladder.
         const w3b = warnSpy.mock.calls.length;
-        await client.manager.syncAll();
+        await syncOnce(client);
         const r3b = await report(client, env, LIVE_BRANCH, "AFTER rung 3 (again)");
         printWarns("rung 3 (again)", w3b);
         expect.soft(r3b.head, "rung 3: the second sync is quiet").toBe(r3.head);
@@ -1021,14 +1042,14 @@ describe.skipIf(!enabled)(`live cold-start [${SHAPE}]`, () => {
           client.settings.syncConfigDir = true;
           client.settings.pushPluginsDataJson = true;
           const wr = warnSpy.mock.calls.length;
-          await client.manager.syncAll();
+          await syncOnce(client);
           client.settings.syncConfigDir = real.syncConfigDir ?? true;
           client.settings.pushPluginsDataJson = real.pushPluginsDataJson ?? false;
           line(
             `restore: settings back to syncConfigDir=${client.settings.syncConfigDir} ` +
               `pushPluginsDataJson=${client.settings.pushPluginsDataJson}`,
           );
-          await client.manager.syncAll();
+          await syncOnce(client);
           const rf = await report(client, env, LIVE_BRANCH, "AFTER restore");
           printWarns("restore", wr);
           const d = treeDiff(tree0, rf.tree);

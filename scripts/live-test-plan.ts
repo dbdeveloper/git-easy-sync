@@ -11,6 +11,17 @@ export const LIVE_FILE = "tests/integration/live/live-cold-start.test.ts";
 export const SHAPES = ["adoption", "gate", "scope-ladder"] as const;
 export type Shape = (typeof SHAPES)[number];
 
+/** How the driver runs one user sync — the integration suite's two shapes:
+ *  "sync" is [Sync] (syncAll); "split" is [Commit], then [Sync] with "Sync
+ *  starts with commit" off (commitOnly, then resumeQueue). */
+export type LiveMode = "sync" | "split";
+
+/** The round's mode, read as the suite reads it (`pnpm test:live:split`
+ *  sets INT_SYNC_MODE=split). */
+export function liveSyncMode(env: NodeJS.ProcessEnv): LiveMode {
+  return env.INT_SYNC_MODE === "split" ? "split" : "sync";
+}
+
 /** Requests a round may need, with room to spare: a measured round of all
  *  three shapes took about 140. */
 export const LIMIT_FLOOR = 500;
@@ -29,11 +40,11 @@ export const SUITE_VARS = [
   "INT_BOOTSTRAP_TEST_REPO",
 ] as const;
 
-/** The environment of one shape's run. The vault and the branch are always
- *  the round's own, whatever the caller's environment says. */
+/** The environment of one shape's run. The vault, the branch and the sync
+ *  mode are always the round's own, whatever the caller's environment says. */
 export function driverEnv(
   base: NodeJS.ProcessEnv,
-  run: { vault: string; branch: string; shape: Shape },
+  run: { vault: string; branch: string; shape: Shape; mode: LiveMode },
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...base };
   for (const key of SUITE_VARS) env[key] = "";
@@ -41,6 +52,7 @@ export function driverEnv(
   env.LIVE_BRANCH = run.branch;
   env.LIVE_SHAPE = run.shape;
   env.LIVE_DRIFT = "1";
+  env.INT_SYNC_MODE = run.mode;
   return env;
 }
 
@@ -56,8 +68,8 @@ export function runStamp(d: Date): string {
   );
 }
 
-export function scratchBranchName(stamp: string): string {
-  return `live-${stamp}`;
+export function scratchBranchName(mode: LiveMode, stamp: string): string {
+  return `live-${mode}-${stamp}`;
 }
 
 /** The branches a round deletes: its own scratch branch, and the conflict
