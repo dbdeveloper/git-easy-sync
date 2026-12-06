@@ -120,9 +120,9 @@ SYNC2 never touches the person's file. It writes the other version into a **conf
 copy** (also called a *sibling*) next to it, and the rest of the sync carries on.
 The copy's name carries the name of the device the other version came from. When
 that side sends a newer version, it is carried into the existing copy; a second copy
-appears only when the two cannot be combined. The person can compare the two in
-Obsidian's own side-by-side editor, or in any other tool they like (`vimdiff`, a
-diff app on the phone). They resolve the conflict with the file operations they
+appears only when the two cannot be combined. The person can compare the two in the
+plugin's side-by-side diff editor (chapter 1, §1.5.1), in two Obsidian panes, or in any
+other tool they like (`vimdiff`, a diff app on the phone). They resolve the conflict with the file operations they
 already know:
 
 | What the person does | What it means |
