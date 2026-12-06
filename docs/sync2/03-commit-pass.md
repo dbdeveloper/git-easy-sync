@@ -423,7 +423,7 @@ Deletions are recorded after the additions and modifications.
 Each planned file is read, brought into the form a Commit records (§3.6),
 fingerprinted, and compared with its reference (§3.3). A file that differs is a
 change, and its bytes are stored in the sync store right then, while the Commit still
-holds them; the change carries their fingerprint and length to the batch writer. That
+holds them; the change carries their fingerprint and length to the batch writer (§3.8). That
 is what makes a batch faithful: the bytes stored are the bytes fingerprinted, with no
 second read for the file to change under. Unchanged files are never stored. A file
 that still owes its canonical form is not stored here either (§3.6).
@@ -770,8 +770,8 @@ Each batch folder can hold two marker files (chapter 1, §1.5.7):
 - `.attempted` — a drain has taken (*claimed*) this batch. It is never taken down; it
   leaves with the batch. A drain that crashed leaves it behind: the next drain claims
   the same batch again, and a Commit treats the batch as claimed and writes a new one
-  instead of folding — the cost is one fold, not a batch. The start-up repair does not
-  touch it.
+  instead of folding — the cost is one fold, not a batch. The start-up repair of
+  unfinished batches (below) does not touch it.
 
 A drain takes the oldest batch like this:
 
@@ -848,7 +848,8 @@ request during the run is never lost. If the requests asked for different things
 one file and another, or one file and all files — the extra run is a full Commit. An
 error ends the Commit; it never restarts itself (I6).
 
-When a Sync's Commit only rings the bell of a standalone Commit that is running, the
+When a Sync's Commit only rings the bell of a standalone Commit — one started on its own,
+not as part of a Sync (§3.11) — that is running, the
 Sync goes on to its drain at once. The drain takes the batches that are complete,
 waits on one being written (§3.9), and takes batches that become complete while it
 runs; an edit the extra run records after the drain has finished waits for the next
@@ -949,7 +950,7 @@ list" (§3.2) and "Sync plugin not configured".
 **Files too large for GitHub** (§3.6) are named in a notice, one per file — `File "…"
 is too large for the repo (… MB, max 40 MB). Add it to .gitignore (Settings).` — on
 every Commit or Sync the person starts, and at the start-up sync. While a periodic
-Sync runs, no Commit shows them: the quiet holds for the whole periodic Sync, its
+Sync — one the interval timer starts — runs, no Commit shows them: the quiet holds for the whole periodic Sync, its
 drain included, and for any standalone Commit during it; a periodic Sync that starts
 during a Commit silences the rest of that Commit's notices. The log names each file
 once per session.
@@ -1008,11 +1009,15 @@ Limits and accepted risks:
   — a `.gitignore` rule added and removed again, say. The next Commit records it as
   new and sends its unchanged content once more; if another device changed it in
   between, the drain finds two versions and no common base — a conflict, never a loss
-  (chapter 4, §4.3, row 5; inferred from the code — the test on real GitHub, I10,
-  covers only the unchanged case). Inside the settings folder — *Sync configs*
+  (chapter 4, §4.3, row 5; inferred from the code — the integration test I10 on real
+  GitHub, `settings-lifecycle/I10-sync-configs-on-mid-commit`, covers only the unchanged case). Inside the settings folder — *Sync configs*
   turned off and on again — there is no conflict: with no base, the repository's
   version wins (chapter 4, §4.3, "Obsidian's settings folder"), and the local version
-  is replaced, with a warning in the log.
+  is replaced, with a warning in the log. The baseline goes only with a Commit that
+  runs while the file is outside the set; with no Commit in between, the file keeps it
+  and a local edit is simply sent. The integration test I11 on real GitHub,
+  `settings-lifecycle/I11-sync-configs-back-on-repository-wins`, runs both cases for
+  the settings folder.
 - **A stopped scan leaves small traces** (§3.4), which the next scan and sweep clear.
 - **The counter has three cosmetic gaps.** A fold does not advance it by the
   deletions it records. The extra run after a bell does not repeat the opening line.
@@ -1151,7 +1156,10 @@ full Commit adds the scan's breakdown and the statistics summary.
   `gitignore/dot-scope-per-operation` (drains pulling an opt-in and its file during a
   Commit's scan); `settings-lifecycle/I10-sync-configs-on-mid-commit` (*Sync configs*
   turned back on, as the settings tab does it, between a Commit's listing and its
-  check of the baselines; a drain alone then sends); `normalization/`;
+  check of the baselines; a drain alone then sends);
+  `settings-lifecycle/I11-sync-configs-back-on-repository-wins` (a settings file
+  changed while *Sync configs* was off: the repository's version wins when a Commit
+  ran meanwhile, the edit is sent when none did); `normalization/`;
   `crash-safety/two-copies` (a
   reload in the middle of a Commit). The suite also runs with every Sync split into a
   Commit and a drain on its own.
@@ -1285,11 +1293,13 @@ be re-read thousands of times per Commit.
 starts and keeps it to its end. With one set for the whole plugin, an operation that
 started later would change it for the other: a set that widened between a scan's
 listing and its baseline pass would make a file the scan never listed look deleted,
-and a Commit starting during a drain would change what the drain's discovery keeps.
+and a Commit starting during a drain would change what the drain's discovery
+(chapter 4, §4.5) keeps.
 
 **The two settings are kept per operation too.** *Sync configs* and *Sync plugins
 data.json* are read when an operation starts and kept to its end. Read at each
 question, *Sync configs* turned back on between a Commit's listing and its check of the
 baselines would make every file of the settings folder with a baseline look deleted,
-and a drain would send the deletions to GitHub (I10 runs this on real GitHub). The
+and a drain would send the deletions to GitHub (the integration test I10 runs this on
+real GitHub). The
 `.gitignore` rules are read at each question: they only take files out.

@@ -118,7 +118,8 @@ deletion on GitHub").
 git-easy-sync-conflicts-<device label>-<YYYYMMDDhhmmss>-<mmm>
 ```
 
-(UTC time, milliseconds last; in the label every character other than a letter, a
+(the device label is the device's name, which the person gives it in the setting
+*Device label*, §0.1; UTC time, milliseconds last; in the label every character other than a letter, a
 digit, `-` or `_` becomes `_`, `-` and `_` are trimmed from both ends, and an empty
 result becomes `unknown` — "My Phone" gives `My_Phone`). The time in the name keeps two devices
 with the same label apart. One branch serves all the device's conflicts at once;
@@ -368,7 +369,8 @@ A copy that is gone, or that is byte-for-byte equal to the person's file, has no
 left to say. Every part of the plugin applies this rule. It is written more than once
 in the code — per copy, for the drain and the conflict editors, and in the *conflict
 model*, a picture of all conflicts that the Commit, the conflict counter, the
-conflict panel and the check before a Sync read (§5.10). One case is read
+conflict panel (the Diff Panel's list of conflicts, chapter 1, §1.5.1) and the check
+before a Sync (§5.8) read (§5.10). One case is read
 differently on purpose: a conflict whose first copy is not written yet holds the
 person's file back from the Commit, but the counter does not show it until the copy
 appears. If the person's file is gone and a copy exists, the
@@ -409,7 +411,7 @@ A file with two copies stays in conflict until every copy is gone or equal.
   the Commit see a resolution at once.
 - **The drain** applies it to the records: at its start, again each time GitHub
   refuses a batch and the drain starts that batch over (§4.8), and once more at the
-  end. A copy that is gone leaves the list; a
+  end — the *closing pass*. A copy that is gone leaves the list; a
   copy equal to the person's file is removed from disk and from the list; of two
   copies with the same content only one stays (below). An entry is removed only when
   this pass empties its list — an entry whose first copy is not written yet keeps its
@@ -617,7 +619,7 @@ anyway* road, because stopping would stop all syncing for a few files.
 | birth in a batch / file already in conflict / copy work | STEP1 / STEP2 / STEP3 |
 | replacement transaction, mark | `runReplaceTransaction`, `.sibling-tx-mark`, `lastSiblingTxGuid` |
 | applying resolutions | `processConflicts` (rules 2.1–2.4 in its comments) |
-| the record placeholder for an idle conflict | the seeded tracked record with an empty remote half |
+| the record placeholder for an idle conflict — the tracked record the drain makes, at its start and after each 422 restart, for every ledger entry it does not track yet. It is marked "in conflict" and holds no version. While GitHub brings nothing new for the file (the conflict is idle), its remote half stays empty, and the wrap-up writes no baseline from it | the seeded tracked record with an empty remote half |
 
 ### 5.10.3 Relation to PSEUDO-MERGE-MODE
 

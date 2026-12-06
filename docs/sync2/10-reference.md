@@ -42,6 +42,7 @@ given.
 | Bell | §3.10 | `restartCommit`, `bellTarget`; label R3a |
 | Birth in a batch | §4.9; §5.10.2 | STEP1 (`drainOnce`) |
 | Blob SHA (fingerprint) | §0.9; §1.3 | `sha`; `WorkerClient.hashGitBlob` |
+| Bootloader | §6.4 (step 2) | `runSelfUpdateBootloader` (`src/sync2/plugin-update-bootloader.ts`) |
 | Branch version | §1.5.6; §5.10.2 | `conflictBase` |
 | Cancel (of a drain) | §4.12; §6.7 | — |
 | Cancel signal | §3.9; §3.10; §4.12 | `cancelCpuJobs` |
@@ -51,6 +52,7 @@ given.
 | Check before a Sync | §5.8; §5.6 | `confirmTrackedConflicts` (`src/main.ts`); `PreSyncConflictModal` |
 | Claim (a batch) | §3.9 | `getBatch` (`BatchClaimer`, `src/sync2/get-batch.ts`) |
 | Clean send / clean receive | §0.5; §4.3 (rows 6–7) | rows 6–7 = 4.3–4.5.d in `diff3.ts` |
+| Closing pass | §5.6 | `processConflicts` at the drain's end (the *epilogue*, step 2) |
 | Commit (the step) | §0.5; §0.9; §3.1 | a commit pass |
 | Commit active file | §3.2 | `commitFile(path)`; command `commit-file` |
 | Commit all changed files (the full Commit) | §3.2 | `commitOnly()`; command `commit-all` |
@@ -61,6 +63,7 @@ given.
 | Conflict | §0.3; §5.1 | the `"manual-conflict"` answer of `_diff3` |
 | Conflict branch | §0.4; §0.9; §5.3 | `conflictBranch` (anchor field), `conflictBranchName` (journal); `buildConflictBranchName`, `CONFLICT_BRANCH_PREFIX` |
 | Conflict copy (sibling) | §0.4; §0.9; §5.4 | *sibling* (`siblings` in the ledger entry); `buildSiblingFilePath`, `saveConflictSiblingFile` |
+| Conflict counter | §1.5.6 | the count `ConflictAnalyzer` (`src/sync2/conflict-analyzer.ts`) gives; shown by `refreshConflictUI` (`src/main.ts`) |
 | Conflict ledger | §1.1; §1.5.6; §1.7.5 | `ConflictStoreV2` (`src/sync2/conflict-store-v2.ts`), `.runtime/conflicts.json` |
 | Conflict model | §5.6 | `buildConflictModel` (`src/sync2/conflict-model.ts`), held by `ConflictAnalyzer`; `ConflictWatcher` |
 | Conflict resolved automatically | §0.4; §5.4 | the reason `remote-deleted` |
@@ -72,12 +75,14 @@ given.
 | Data files / marker files | §1.5.7 | — |
 | `data.json` (last working connection) | §1.5.1; §1.5.7 | `.runtime/data.json` |
 | Decision rule | §4.3 | `_diff3` (`src/sync2/diff3.ts`); answers `{kind: "file"}`, `"manual-conflict"`, `"plugin-dispatch"` |
-| Deleted bin | §1.5.3; §1.5.7 | `deleted.json`; `deletedSha` in a batch entry |
+| Deleted bin | §0.4; §1.5.3; §1.5.7 | `deleted.json`; `deletedSha` in a batch entry |
 | Deleted version | §1.3; §4.3 | the `DELETED` mode and `DELETED_SHA_HASH` (40 zeros); `sha: null` in `BatchEntry` |
 | Deletions (deletion pass) | §3.4 | pass 2 |
 | Device (device name, device label) | §0.1; §5.3; §5.4 | — |
 | Device's own records (`.runtime/`) | §1.2 | `.runtime/` |
 | `diff2-layout-restore.json` | §1.5.7 | `.runtime/diff2-layout-restore.json` |
+| Diff editor (conflict editor; `[←]`, the ← arrow) | §1.5.1 | `DiffEditorView` (`src/diff2/diff-editor-view.ts`) |
+| Diff Panel (conflict panel; conflict views) | §1.5.1; §1.5.6; §5.6 | `DiffPanelView` (`src/diff2/diff-panel-view.ts`) |
 | Discovery (layer 1) | §4.5; §4.6 (named layer 1) | `src/sync2/discovery.ts` |
 | Dot-paths (opted-in) | §3.4 | the opted-in set (`ScanScope`) |
 | Drain | §0.5; §0.9; §4.1 | `drainOnce` (`src/sync2/drain.ts`); `resumeQueue()` |
@@ -89,6 +94,7 @@ given.
 | Empty-note guard | §3.6; §6.8 | the zero-byte guard; `applyZeroByteRestoreGuard`, `lastRecordedSha` |
 | File already in conflict | §4.9; §5.10.2 | STEP2 |
 | FileInfo | §1.7.4 | `FileInfo` |
+| Final block (root `.gitignore`) | §6.3 | the `final` section (`src/sync2/gitignore-invariants.ts`) |
 | Finalize | §4.10 | the `FINALIZE` block; `createMergeCommit`, `updateMainRef` |
 | First sync | §1.5.1; §3.2; §4.5 | — |
 | Folding (*Consolidate commits*) | §1.5.3; §3.8 | consolidation; setting `consolidateCommits`, manager dep `accumulateOfflineSyncs`; `consolidateIntoTail` → `foldIntoTail` |
@@ -97,14 +103,15 @@ given.
 | Forecast | §1.5.7; §3.11; §3.14.1 | `CommitStats` (`src/sync2/commit-stats.ts`); `COMMIT_FORECAST_MS` (1500); `.runtime/commit-stats.json` |
 | Forward / backward (replacement recovery) | §5.5 | `recoverIfNeeded` (`SiblingTx`) |
 | Full file list | §4.5 | — |
-| Full resend | §4.7 (unnamed); §6.7 | — |
+| Full resend | §4.7; §6.7 | — |
 | `.gitignore` migration (one-time) | §1.5.7; §6.4 (step 8) | `.gitignore-migration-done`, `../.gitignore-migration-in-progress` |
 | `.gitkeep` | §3.2; §3.6; §4.3 | `gitkeepPhase`, `ordinaryGitkeepRecords`, `planGitkeeps` (`src/sync2/gitkeep-plan.ts`) |
 | Guarded head read | §4.8 | `MainHeadGuard` (`src/sync2/drain-deps.ts`, 10-second window) |
 | H1–H18, Q4 | §6.11.2 | — |
 | Head (of `main`) | §1.4 | — |
 | Held plugin update | §1.5.1 | `heldPluginUpdates` (anchor field); `liftHolds`, `applyHolds` |
-| History (view, tab) | §1.5.3; §1.5.7 | `.runtime/history/<tab>.json` |
+| History (view, tab) | §1.5.1; §1.5.3; §1.5.7 | `.runtime/history/<tab>.json` |
+| Hot metadata slots | §1.5.1; §1.7.1 | `metadata-a.json` / `metadata-b.json` (`src/sync2/hot-metadata.ts`) |
 | I1 — No local change is lost silently | §0.7 | — |
 | I2 — No remote change is overwritten silently | §0.7 | — |
 | I3 — Synchronization settles | §0.7 | — |
@@ -112,7 +119,9 @@ given.
 | I5 — The bookkeeping stays consistent | §0.7 | — |
 | I6 — Nothing retries forever | §0.7 | — |
 | I7 — A crash after any batch is harmless | §0.7 | — |
+| I10 (an integration test, not a promise) | §3.12; §3.14.3 | `settings-lifecycle/I10-sync-configs-on-mid-commit` |
 | Identity (remote identity; identity check) | §1.5.1 | `remoteIdentity`; `Sync2Manager.reconcileRemoteIdentity`; `src/sync2/engine-connection.ts` |
+| Idle conflict (record placeholder) | §5.10.2 | the seeded tracked record with an empty remote half |
 | "In conflict" mark | §4.9; §5.10.2 | `isManualConflict` on the tracked file |
 | In force | §1.5.6; §5.6 | per copy: `copyMatchesBase`, `copyAtPathMatchesBase`, `baseFacts` (`src/sync2/conflict-live.ts`); the picture: `buildConflictModel` |
 | In-place way | §6.3 | modify-in-place (`MODIFY_IN_PLACE_MAX_BYTES` = 256 KiB) |
@@ -125,7 +134,7 @@ given.
 | List of folders to look at again | §3.6 | the folder journal (`FolderJournal`) |
 | Local | §0.5; §0.9 | — |
 | `main` | §0.4; §0.9 | — |
-| Managed `.gitignore` (managed rules; restoring) | §3.2 (stand-in); §4.3 | — |
+| Managed `.gitignore` (managed rules; restoring) | §1.2; §3.2 (stand-in); §4.3 | — |
 | Manual conflict | §1.4 | `isManualConflict`; `"manual-conflict"` |
 | Marker (in-place write) | §6.3 | `.<name>.ges-tmp.` |
 | Merge commit | §0.4; §4.10 | `createMergeCommit`; message `Merge conflict-branch at …` |
@@ -137,15 +146,18 @@ given.
 | No version | §4.3 | — |
 | Ordinary folder | §3.2 | — |
 | Origin (of a conflict copy) | §1.7.4; §5.4 | `originSha` |
+| Periodic Sync | §3.11 | the interval tick of `IntervalScheduler` (`src/sync2/interval-scheduler.ts`); `fullSync("interval")` |
 | Person's file | §5.10.2 | the *base* file (`basePath`) |
 | Pin | §1.5.3; §3.7; §6.3 | `retain(owner, sha, produce)`, `releaseOwner`, `PIN_OWNER_COMMIT` (`SyncStore`) |
-| Plain write | §6.3 | — |
+| Plain write | §1.7.3; §6.3 | — |
 | Plugin data damaged | §1.5.1; §6.8 | `isDataDamaged`, `PluginDataDamagedError`; `src/ui/plugin-data-damaged-modal.ts` |
 | Plugin version rule (ask the plugin's version) | §0.5; §4.3 | `resolvePluginCollision` (`drain.ts`); the answer `"plugin-dispatch"` |
 | Power loss (stop (b)) | §0.6; §6.1 | (b) in code comments and tests |
 | Process stop (stop (a)) | §6.1 | (a) in code comments and tests |
 | Progress log | §1.1; §1.5.5; §1.7.5 | `.runtime/vault-step-progress.jsonl` (`src/sync2/vault-step-progress.ts`) |
 | Proved text | §4.7 | — |
+| Pull | §0.9 | — |
+| Push | §0.9 | — |
 | Put back old settings | §1.5.1 | — |
 | Queue | §0.5; §0.9; §1.5.3 | `.runtime/push-queue/<id>/` |
 | Queue index | §3.3 | `buildQueueShaIndex` (`src/sync2/queue-sha-index.ts`); `peekLatestPathSha`, `queuedPaths` |
@@ -176,7 +188,8 @@ given.
 | Scope per operation | §3.4 | `beginScan` / `endScan`, `ScanScope` |
 | Second copy | §0.4; §5.4 | — |
 | Seeds (`gitignore-seeds.json`) | §1.5.7 | `.runtime/gitignore-seeds.json` |
-| Self-update | §1.5.2; §1.5.7 | `.self-update-applied`; `src/sync2/self-update-applied.ts` |
+| Self-update | §1.5.1; §1.5.2; §1.5.7 | `.self-update-applied`; `src/sync2/self-update-applied.ts` |
+| Settled | §0.6 | a line in the progress log (`noteProgress` in `drain.ts`) |
 | Shortcut (equal size and time) | §1.3; §3.3 | the stat short-circuit, in `planFor` |
 | Size proves a difference | §1.3 | — |
 | Stage 1 | §3.4 | pass 1 |
@@ -185,9 +198,10 @@ given.
 | Staged copy | §6.3 | `<stem>.ges-tmp<ext>` |
 | Staging folder (`push-queue-staging/`) | §1.5.7 | `.runtime/push-queue-staging/` |
 | Stale head read | §4.1; §4.8 | — |
+| Standalone Commit | §3.10 | `commitOnly()` / `commitFile(path)` outside `syncAll()` |
 | Start-up recovery (the plugin's start) | §6.4 | `src/main.ts` (`onload`, `initSync2`) |
 | Start-up sweep | §6.4 (step 9) | `AtomicWriteRecovery.sweep` |
-| Start-up sync | §6.4 | — |
+| Start-up sync | §1.5.1; §6.4 | — |
 | Start-up wait | §6.4 (step 0); §6.7 | `untilPreviousCopyStopped` |
 | Status bar ↑ N | §3.11 | — |
 | Sweep (of the sync store) | §1.5.3; §6.3 | `sweepSyncStore` |
@@ -205,18 +219,20 @@ given.
 | Text (for merging) | §4.3 | `TEXT_EXTENSIONS` (`src/utils.ts`) |
 | Three-way merge | §0.5; §0.9; §4.3 | `mergeBlobs` (worker); line endings in `three-way-merge.ts` |
 | Timing line | §3.14.1; §3.11 | `Sync2 commit pass timing` |
+| Token | §1.5.1 | `githubToken` (the setting *GitHub token*) |
 | Token expired | §4.12; §1.5.7 | `.runtime/.token_expired` |
 | Too many pushes (five refusals) | §4.8; §4.12 | `ERROR_422_CAP` = 5 |
 | Too-large file | §0.8; §3.6 | `MAX_SYNC_FILE_BYTES` (40 000 000) |
-| Tracked conflict / tracked copy | §5.6; §5.7 | — |
+| Tracked conflict / tracked copy | §1.5.1; §5.6; §5.7 | — |
 | Tracked file | §1.5.4; §4.2 | `TrackedFile {base, remote, isManualConflict}` in `state.trackedFiles` |
-| Tree (partial tree, final tree) | §4.7 | `src/sync2/tree-accumulator.ts` (`addFileToTree`, `MAX_INLINE_BYTES` = 1 000 000); `pushCommitFromTree` |
+| Tree (partial tree, final tree) | §4.3; §4.7 | `src/sync2/tree-accumulator.ts` (`addFileToTree`, `MAX_INLINE_BYTES` = 1 000 000); `pushCommitFromTree` |
 | Two alternating copies | §0.6; §1.7.1; §6.3 | `seq`; `metadata-a.json` / `metadata-b.json` (`hot-metadata.ts`); `tracked-files-a.json` / `tracked-files-b.json` |
 | Unknown repo | §4.12; §4.7 | — |
 | Uploaded blobs record | §1.5.7; §4.7 | `UploadedBlobs` in `push-queue/<batch>/uploaded-blobs.json` |
 | Vault | §0.1; §0.9; §1.2 | — |
 | Vault phase | §4.2; §4.11 | the *Vault-step* (the loop over `state.trackedFiles`) |
 | Version line (managed `.gitignore`) | §4.3; §5.4 | managed `.gitignore` version lines = inside 4.2 and before the merge (`diff3.ts`) |
+| Worker | §6.4 (step 0) | `WorkerClient` (`src/worker/worker-client.ts`): a pool of CPU workers and one network worker |
 | Working copy | §1.5.4; §1.5.6 | — |
 | Wrap-up | §4.2; §4.11 | the *epilogue*, steps 1–5 |
 

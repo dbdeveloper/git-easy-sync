@@ -58,9 +58,10 @@ A file under synchronization exists in up to three places:
   identical to its note. The Commit writes there too, but only to keep the vault
   fit to sync, each case named in chapter 3: it renames a file whose name some
   platform cannot hold (making its new folder, and removing the old folder once it
-  is empty), rewrites a note in canonical form when that setting is on, puts back a
+  is empty), rewrites a note in canonical form (§1.3) when that setting is on, puts back a
   note that suddenly became empty, writes `.gitkeep` files into empty folders, and
-  restores the plugin's managed `.gitignore` files.
+  restores the plugin's managed `.gitignore` files — the `.gitignore` files it writes
+  rules of its own into (chapter 2).
 - **The Repo** — one branch of one GitHub repository, identified by the triple
   *(owner, repository, branch)*. It is the shared truth all devices converge on,
   and the engine reaches it only through GitHub's web API. Each device may also own
@@ -247,7 +248,7 @@ usual.
 
 Ann resolves the conflict by deleting the copy: her version wins. Her file holds
 **L2**, the baseline still says **P**. With the copy gone, the conflict is no longer
-in force, so the Commit goes back to comparing the file with its baseline: **L2 ≠
+in force (§1.5.6), so the Commit goes back to comparing the file with its baseline: **L2 ≠
 P**, an ordinary change, recorded once. The drain sees that the copy is gone, drops
 the ledger entry, and sends **L2** to `main`. Once no conflict is left on this
 device — the branch serves all of them — it joins the conflict branch to `main` with
@@ -299,10 +300,12 @@ pulling that "deletion" would empty the vault. Only the identity tells the two
 apart.
 
 **No change on the fly.** Owner, repository and branch are the
-cornerstone of a vault's link to its Repo: changing them is in effect a Reset, meant
+cornerstone of a vault's link to its Repo: changing them is in effect a Reset (a
+command in the settings that wipes the device's own records, below), meant
 to be rare and conscious, and the plugin's job is to keep the harm smallest. So the
 engine never reads them from the Settings fields while an identity is recorded: every
-request to GitHub, the drain's main branch, History and the remote `.gitignore`
+request to GitHub, the drain's main branch, History (the plugin's view of a file's
+versions on GitHub) and the remote `.gitignore`
 cleanup address the **recorded** Repo (`src/sync2/engine-connection.ts`). The fields
 count only while nothing is recorded — the first sync of a device, and the first after
 a Reset — and that sync records them. A field the person changes therefore does
@@ -315,7 +318,8 @@ branch: …) need a full re-initialization from GitHub." — the NEW values, as 
 asked about them; an emptied field reads "(empty)", an empty branch "main".
 
 - **Continue** — GitHub is asked about the new repository first; if it does
-  not know it, the token cannot read it, or there is no network, nothing changes and
+  not know it, the token (the GitHub access token the person enters in Settings) cannot
+  read it, or there is no network, nothing changes and
   the window says why. A missing branch is the usual question, "create it from this
   vault?", and "no" changes nothing. Then everything the plugin keeps about the old Repo
   is cleared but the settings stay (`resetRuntimeState` with `keepSettings`, its own
@@ -331,6 +335,11 @@ settings go too, the token included (`resetPluginState`) — and **Reinit plugin
 Settings** — the same wipe as the window's Continue, the settings stay
 (`resetKeepingSettings`).
 
+The plugin's *diff editor* shows two versions of a file side by side for the person to
+compare and combine: a file and its conflict copy (then it is a *conflict editor*), a
+version from History, or any two files. Leaving it with its `[←]` button (the ← arrow)
+writes the result into the vault.
+
 Every Reset — this one and the ones in the settings — closes every open diff editor (a
 conflict, a History version, any origin) and every History list, without saving: their
 autosave sessions, the History caches and the conflict ledger go with `.runtime/`, and an
@@ -340,8 +349,10 @@ moment it is certain, it closes every window a diff editor opened (each closed o
 "do nothing") and kills every editor — a `[←]` in flight stops before it writes the vault,
 says nothing and goes nowhere. The one thing it lets finish is a `[←]` already writing the
 vault, a few milliseconds, and the wipe waits for that alone. A Reset that gives up closes
-nothing. The Diff Panel stays and reads the
-vault again: a copy that was tracked shows as one without a record (synthetic).
+nothing. The Diff Panel — the plugin's list of conflicts, from which their editors open
+— stays and reads the
+vault again: a copy that was tracked (listed in the conflict ledger) shows as one
+without a record (synthetic, §1.5.6).
 
 An emptied owner or repository field opens the window only when there is a copy to put
 back; otherwise it is plain "not configured". A plugin reload changes nothing of this:
@@ -361,7 +372,7 @@ vault, unasked.
 **Plugin data damaged.** Nothing recorded normally means the first
 sync of a device or the first after a Reset, with no sync state either; the fields are
 then recorded, nothing is wiped. But the record lives in the two hot metadata slots
-(§1.5.7), and one damaged slot is covered by the other. If both are damaged or removed
+— the anchor's two alternating copies (§1.7.1) — and one damaged slot is covered by the other. If both are damaged or removed
 while the rest stays — baselines, a drain journal, a queued batch, the progress log —
 taking the fields
 would run the old Repo's state against whatever they name now: with another branch,
@@ -369,7 +380,8 @@ every file that branch lacks reads as "deleted on GitHub" and leaves the vault (
 against real GitHub). In normal operation, and after a kill, the plugin
 should not get there by itself: the writers of that state check the record first, and
 an interrupted Reset is finished at the next start. One writer does not check — the
-start that records a self-update's baselines — but a Reset throws a staged build of
+start that records a self-update's baselines (a self-update: a new build of this plugin
+that arrived through sync and was installed at start, chapter 7) — but a Reset throws a staged build of
 the plugin away, so that start has nothing to record (chapter 6, §6.9). After a power loss it can, because
 neither platform forces writes onto storage (chapter 6, §6.1): the write that recorded
 the Repo on the first sync may be lost while later state survives, or a Reset cut off in the middle may
@@ -381,7 +393,8 @@ is refused before GitHub is asked, whatever the fields say (`isDataDamaged`,
 `PluginDataDamagedError`), and the person reads "Plugin data damaged. Please open
 Settings and press [Reset] to recreate all needed data." — in a window at start and on
 every Commit or Sync (one at a time), and as the failure text. While it stands the
-timer and the start-up sync do not run. Either way of the Settings Reset clears it.
+timer and the start-up sync (the Sync the plugin runs shortly after it starts, when
+*Sync on startup* is on; chapter 6, §6.4) do not run. Either way of the Settings Reset clears it.
 
 
 **Not while the fields are being typed.** A change of the token, owner, repository or
@@ -647,7 +660,8 @@ drains — a person may take a week to decide — so they need a record of their
   is the version received from GitHub, until the person's next edit goes to the
   branch;
 - the list of conflict copies in the vault, in the order they were created. The
-  newest is the working copy (chapter 5). An empty list is a valid state: the
+  newest is the working copy, the one new versions from GitHub are merged into
+  (chapter 5, §5.4). An empty list is a valid state: the
   file is still in conflict, and its version is still held on the conflict branch,
   although no copy is in the vault at the moment. "No entry" means the file is not
   in conflict at all.
@@ -662,12 +676,14 @@ half exactly as it was.
 back (§4.7), which empties it, the plugin's start, which finishes or undoes a
 copy replacement the drain left unfinished (§5.5), and both Resets (§1.5.1), which
 delete it.
-Everything else — the plugin's conflict views, the Commit — only reads it, together
+Everything else — the plugin's conflict views (the Diff Panel and the conflict editors),
+the Commit — only reads it, together
 with the files on disk, to answer one question: *is this conflict still in force?*
 Every part of the plugin answers it by the same rule: a copy that is gone, or
 byte-equal to the person's file, no longer holds the conflict. The rule is written
 twice in the code, once for one copy at a time and once in the picture the Commit
-and the conflict counter read (chapter 5).
+and the conflict counter — the number of open conflicts shown in the status bar and on
+the Diff Panel's ribbon button — read (chapter 5).
 
 **If lost.** The ledger is written atomically (the new content goes to a temporary
 file that then replaces the old one, chapter 6), so an interrupted write leaves
@@ -712,7 +728,7 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `data.json` | A copy of the plugin's settings file as it was when a drain last ended ok while owner / repository / branch still matched the recorded identity and nobody was editing them in Settings — the settings of the last **working** connection, token included (§1.5.1). Written only when missing or different in content. Its presence says the device has reached its Repo at least once; it goes only with `.runtime/` (a Reset).  What **Put back old settings** restores the token from (§1.5.1). Never logged, never synced. |
 | `commit-stats.json` | Timings from which the Commit estimates how long it will take, to decide whether to show a progress notice (chapter 9). It can never affect data. |
 | `push-queue/<batch>/uploaded-blobs.json` | Contents of a batch already uploaded to GitHub, so a retried send continues instead of uploading again (chapter 4). |
-| `push-queue-staging/` | Where a new batch folder is born, holding only its `.attempted-commit` marker, before it is moved into the queue in one step (its metafile and contents are then written in the queue while the marker is up); and where a batch leaving the queue — sent by the drain, left empty by a Commit, or discarded by the repair — is moved in one step, as `<id>.removed/`, before it is removed (chapter 6, §6.3). |
+| `push-queue-staging/` | Where a new batch folder is born, holding only its `.attempted-commit` marker, before it is moved into the queue in one step (its metafile and contents are then written in the queue while the marker is up); and where a batch leaving the queue — sent by the drain, left empty by a Commit, or discarded by the repair of a batch a Commit left unfinished (chapter 3, §3.9) — is moved in one step, as `<id>.removed/`, before it is removed (chapter 6, §6.3). |
 | `history/<tab>.json` | One per open History tab (not part of the engine), named by a fingerprint of the file's path: the file's whole list of GitHub versions, and for each version opened in it, its fingerprint in the sync store or "the file is absent there". The sweep keeps the versions it names. A restored tab shows the list at once. Deleted when the tab closes, and at start for a tab that did not come back; the sweep then removes the versions nothing else names. |
 | `deleted.json`, `diff2-autosave/` | The state of the plugin's conflict editor and of its **Deleted bin**, which keeps recently deleted files for a while so they can be restored. Not part of the engine; the sweep keeps the versions the bin still needs. |
 | `../.reset-in-progress`, `../.gitignore-migration-in-progress` | Markers that must survive **Reset** — a command in the settings that returns the plugin to a clean state and deletes `.runtime/` entirely — so they live one folder up. |
@@ -859,10 +875,10 @@ interface BatchEntry {
   Commit into the last batch when `consolidateCommits` is on — rebuilds each entry from the fields the parser
   knows. A field the parser does not carry is erased by ordinary operation.
 - Folding into the last batch rewrites its metafile with the crash-safe write
-  (`atomicWriteFile`): a stop inside it leaves the whole old file or the whole new one
-  in its staging copies, and the batch repair puts one back before deciding anything;
-  the sweep reads those staging copies too, since the metafile is absent for a moment.
-  A plain write truncates first: a process killed inside it would leave the
+  (`atomicWriteFile`, chapter 6, §6.3): a stop inside it leaves the whole old file or the whole new one
+  in its staged copies, and the batch repair puts one back before deciding anything;
+  the sweep reads those staged copies too, since the metafile is absent for a moment.
+  A plain write (an ordinary write in place) truncates first: a process killed inside it would leave the
   metafile torn, the batch would be discarded, and the Deleted-bin copies it alone
   refers to would be removed.
 - The sync store names each file by its fingerprint. A Commit in progress *pins*

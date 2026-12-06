@@ -29,7 +29,8 @@ copy in step with it. The repository is the meeting point: each device sends its
 own changes there and takes everyone else's changes from there. As a bonus, the
 repository keeps the full history of every note. To the engine, another person is
 simply another device. Each device carries a name the person gives it in the
-settings, and that name appears in its commits and in the conflict copies it causes.
+settings, and that name appears in its commits and in the conflict copies it causes
+(§0.4).
 
 The person this is built for **has no time to learn how synchronization works**.
 They want to write, close the laptop, open the phone, and find the same note there.
@@ -74,7 +75,8 @@ interruptions. The rest of this reference describes how.
 A short example runs through the rest of this overview. Ann keeps her vault on a
 laptop and a phone.
 
-1. On the laptop she edits `ideas.md` and presses **Sync**. Within a moment a
+1. On the laptop she edits `ideas.md` and presses the plugin's **Sync** button
+   (§0.5). Within a moment a
    notice says the change is recorded, and she keeps typing; she does not wait for
    the network. The sending happens in the background, and the same notice reports
    the result when it is done.
@@ -134,7 +136,8 @@ on the next sync and acts on it. When the person has made the two files identica
 the copy has nothing left to say, and the next sync removes it. One conflict ends
 without the person: if the other device deletes the file on GitHub, its version is
 withdrawn and nothing is left to choose, so the person's version wins and the copy
-is moved to the plugin's Deleted bin (chapter 5). A conflict copy is never synchronized itself: it is
+is moved to the plugin's Deleted bin, where recently deleted files are kept for a while
+(chapter 1, §1.5.3). A conflict copy is never synchronized itself: it is
 this device's unfinished business, and sending it to other devices would spread
 the disagreement instead of a decision.
 
@@ -246,7 +249,8 @@ the assumption that this *will* happen, in the middle of any step.
   the larger one — the last good state — survives whatever happens to the write in
   progress.
 - The drain records its progress on disk as it goes — which files it has already
-  settled, which uploads have already finished. The plugin makes the person's files
+  settled (agreed with GitHub: sent, received or found already equal, once GitHub took
+  the commit or the vault write was confirmed), which uploads have already finished. The plugin makes the person's files
   whole as soon as it starts, and the next sync continues from where the last one
   stopped: no duplicated commits, no files sent twice, and no finished work mistaken
   for new edits — a file finished just before the stop may be recorded once more,
@@ -312,6 +316,8 @@ Chapter 6 (§6.9) names the narrow cases where a power loss can break I1, I2 and
 | **Batch** | One recorded set of changes; becomes one commit on GitHub. |
 | **Queue** | The batches waiting on this device to be sent. |
 | **Drain** | Empties the queue: brings in remote changes, merges, sends, updates the vault. |
+| **Push** | The drain sends a commit to GitHub and moves `main`, or the conflict branch, to it. |
+| **Pull** | The drain receives a version from GitHub and writes it into the vault, or removes the file there when GitHub deleted it. |
 | **base / local / remote** | The three versions of a file compared by the drain (§0.5). |
 | **Baseline** | The stored record of a file's base: the version this device and the Repo last agreed on. |
 | **Three-way merge** | Combining two edited versions of a text relative to their common base. |
@@ -324,8 +330,8 @@ Chapter 6 (§6.9) names the narrow cases where a power loss can break I1, I2 and
 
 Each chapter opens with what its subject is for, then what it does, then how it is
 stored; implementation notes come last and can be skipped on a first reading. The
-two terms in the table above that this overview does not use — *blob SHA* and
-*configDir* — appear from chapter 1 on.
+terms in the table above that this overview does not use — *push*, *pull*, *blob SHA*
+and *configDir* — appear from chapter 1 on.
 
 | # | Chapter | What it covers | Status |
 |---|---|---|---|

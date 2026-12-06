@@ -216,7 +216,7 @@ a marker that survived while the staged bytes did not would install a damaged co
 over a good note.
 
 Staged copies, backups and markers never reach GitHub: the root `.gitignore`'s final
-block, which nothing overrides, excludes `*.ges-tmp*` and `*.ges-bak*` (chapter 2), so
+block — the managed block at its bottom, whose rules nothing overrides — excludes `*.ges-tmp*` and `*.ges-bak*` (chapter 2), so
 a Commit that runs while one is left over does not record it.
 
 The plugin's own files — `main.js`, `manifest.json`,
@@ -255,7 +255,7 @@ over the list. On a phone a move cannot replace an existing file, so the list is
 removed first; a stop right there would leave only the `.rewriting` file. The reader
 therefore takes the paths of both files, and the next shortening
 removes both. The suffix is `.rewriting`, not the crash-safe write's `.ges-tmp`, so
-the start-up sweep never takes the file for an unfinished write of its own.
+the start-up sweep (§6.4, step 9) never takes the file for an unfinished write of its own.
 
 ### Content named by its fingerprint
 
@@ -386,7 +386,8 @@ given with the step.
    was the drain's last file, the next Commit could send the old version over the
    newer one on GitHub. The old
    copy's own unload gave its place up first and stopped its drain, its requests and
-   its worker before anything else, so the wait is about the length of one write. It has no time limit; a wait over three seconds writes
+   its worker (the background threads of §0.2, where hashing, merging and network calls
+   run) before anything else, so the wait is about the length of one write. It has no time limit; a wait over three seconds writes
    one line in the developer console, saying what it waits for. The place and the
    counts are kept where a reload does not reset them (a value shared by every copy in
    the window); a killed process starts from nothing, as it should.
@@ -402,7 +403,8 @@ given with the step.
    installed.
 2. **The plugin's own update is installed**, if another device's newer `main.js`,
    `manifest.json` or `styles.css` is staged next to the running ones and its
-   fingerprint matches. The plugin then reloads itself with the new code, and this
+   fingerprint matches. The code that installs it is the *bootloader*
+   (`src/sync2/plugin-update-bootloader.ts`). The plugin then reloads itself with the new code, and this
    start ends here — before the settings are read, because the old code would only
    run for a moment before the reload replaces it (chapter 7).
 3. The settings and the log are opened. Nothing is repaired here.
@@ -934,7 +936,7 @@ more Reset.
 | The conflict-copy replacement and its recovery | `src/sync2/sibling-tx.ts` |
 | Two plugin copies: the place, the lock, the start-up wait, the reload queue | `src/sync2/live-drains.ts`, `src/main.ts` (`onload`'s first lines, `onunload`, `runQueuedAfterReload`) |
 | "Plugin data damaged" | `src/sync2/sync2-manager.ts` (`isDataDamaged`, `reconcileRemoteIdentity`), `src/errors.ts`, `src/ui/plugin-data-damaged-modal.ts` |
-| The zero-byte guard | `src/sync2/sync2-manager.ts` |
+| The empty-note guard | `src/sync2/sync2-manager.ts` |
 
 ### 6.11.2 Names in the code and in this chapter
 

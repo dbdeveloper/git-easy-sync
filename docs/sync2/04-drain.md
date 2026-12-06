@@ -201,8 +201,8 @@ Some explanations:
 - **Rows 3 and 4 without a base.** Row 3 means one side has the file and the other
   knows nothing of it — a new file on one device. A local *deletion* does not count as
   "having the file": a deletion with no base and no remote version is a deletion of a
-  file nobody has, and nothing is sent (GitHub refuses to delete a path its tree
-  lacks). Row 4 means one side has it and the
+  file nobody has, and nothing is sent (GitHub refuses to delete a path its tree —
+  the commit's list of files, §4.7 — lacks). Row 4 means one side has it and the
   other reports it deleted: for example, this device created a note, while another
   device created and then deleted a note with the same name before syncing. Both
   rows keep the side that has the file.
@@ -238,7 +238,7 @@ would only be noise. These files **never** produce a conflict copy:
 - if both sides changed it, the **newer edit** wins. "Newer" compares the time of
   the local edit — the file's modification time as the Commit recorded it, or, in
   phase 5, as the vault reports it — with the time of the remote commit (the date
-  the other device's Commit recorded, §4.7). Discovery does not report that date, so
+  the other device's Commit recorded, §4.7). Discovery (§4.5) does not report that date, so
   the drain asks GitHub for it — one request, made only when the decision depends on
   it, in phase 3 and in phase 5 alike. When either time is still unknown, the remote
   wins.
@@ -414,7 +414,7 @@ A file can be left out of a drain on purpose: in phase 5 the drain skips a file 
 cannot write correctly — for example, GitHub cannot deliver the content of a
 version it listed (§4.11). Once the anchor has moved past the commit that changed
 that file, no later comparison will mention it again. So every skipped file is
-written into a small list, `.runtime/.recheck-paths` (chapter 1, §1.5.7), and the
+written into a small list, the *recheck list* (`.runtime/.recheck-paths`, chapter 1, §1.5.7), and the
 next drain asks GitHub about each one directly. If GitHub has the file, it is
 tracked like any other change; if it does not, the question is simply dropped — a
 file that is absent from the repository has not necessarily been deleted, it may
@@ -588,7 +588,7 @@ If GitHub refuses with 422, §4.8 applies.
   - **It cannot be put back** — GitHub no longer has that commit, or the repository was
     recreated empty: the plugin clears its sync state (baselines, anchor, journal,
     conflict records; the vault and the queued batches stay) and sends the whole
-    vault again — within the same Sync, as a new device would. A device that syncs
+    vault again — within the same Sync, as a new device would: a *full resend*. A device that syncs
     while the files are still arriving may briefly see the ones not yet sent as
     deleted; it gets them back on its next sync.
   - **GitHub does not know the repository** (or the token cannot see it): "unknown
