@@ -486,6 +486,9 @@ export default class ChangeDetector {
   private readonly logWalkIncomplete:
     | ((target: string) => void)
     | undefined;
+  // Files already named in the log as kept out by a .gitignore rule —
+  // once per file for the detector's life, i.e. per session (keptOutLine).
+  private readonly keptOutLogged = new Set<string>();
   private readonly hashBlob: (
     bytes: ArrayBuffer,
   ) => Promise<{ sha: string; bytes: ArrayBuffer }>;
@@ -565,6 +568,35 @@ export default class ChangeDetector {
       logger: this.logger,
     });
     return { optIn, syncConfigDir, pushPluginsDataJson, open: true };
+  }
+
+  // Owner, 2026-12-02 (chapter 2, item 7): two files a person expects to
+  // sync can be kept out by a .gitignore rule without a word — the root
+  // .gitignore made local by a `/.gitignore` line in it, and a plugin's
+  // data.json hidden (by its own folder's .gitignore or any other rule)
+  // while BOTH toggles are on. Said in the log, once per file per session;
+  // no notice. Asked only for a path checkSyncable just refused, and only
+  // where a .gitignore rule IS the cause: for the root file every other
+  // rule lets it through; for data.json the toggles, our own file and a
+  // held plugin are refused for other reasons and are left out here.
+  private logKeptOut(path: string, scope: ScanScope): void {
+    if (this.logger === undefined || this.keptOutLogged.has(path)) return;
+    let line: string | null = null;
+    if (path === ".gitignore") {
+      line = "root .gitignore not synced — a rule in it keeps it on this device";
+    } else if (
+      scope.syncConfigDir &&
+      scope.pushPluginsDataJson &&
+      isPluginDataJson(path, this.configDir) &&
+      path !== `${this.configDir}/plugins/${this.selfPluginId}/data.json` &&
+      !isHeldPath(path, this.configDir, this.hotMeta.getHeldPluginUpdates())
+    ) {
+      line =
+        "plugin data.json not synced although Sync plugins data.json is on — a .gitignore rule keeps it out";
+    }
+    if (line === null) return;
+    this.keptOutLogged.add(path);
+    this.logger.warn(line, { path });
   }
 
   // End an operation's scope. Load-bearing for the fail-loud: a scope
@@ -658,6 +690,7 @@ export default class ChangeDetector {
       // silently, the two-way mute).
       if (!(await this.checkSyncable(file.path, scope))) {
         seenIgnored.add(file.path);
+        this.logKeptOut(file.path, scope);
         continue;
       }
       seenSyncable.add(file.path);

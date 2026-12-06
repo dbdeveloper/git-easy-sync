@@ -11,7 +11,7 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as crypto from "crypto";
-import GI from "../../src/gi";
+import GI, { whitelistedGitignoreDirs } from "../../src/gi";
 import HotMetadataStore from "../../src/sync2/hot-metadata";
 import FileBaselinesStore from "../../src/sync2/file-baselines";
 import ChangeDetector, {
@@ -43,7 +43,14 @@ interface Settings {
   pushPluginsDataJson: boolean;
 }
 
-function fixture(settings?: Settings): {
+function fixture(
+  settings?: Settings,
+  // `logger`: the detector's log (absent = silent, as before).
+  // `pluginGitignores`: the matcher reads the .gitignore files the plugin
+  // reads — root, config folder and each plugin folder — as main.ts builds
+  // it. Off by default: the tests above were written against root only.
+  opts?: { logger?: { warn(message: string, data?: unknown): void }; pluginGitignores?: boolean },
+): {
   root: string;
   vault: Vault;
   hot: HotMetadataStore;
@@ -65,7 +72,9 @@ function fixture(settings?: Settings): {
     vault: vault as unknown as import("obsidian").Vault,
     selfPluginId: SELF_PLUGIN_ID,
   });
-  const gi = new GI(root);
+  const gi = opts?.pluginGitignores
+    ? new GI(root, undefined, whitelistedGitignoreDirs(CONFIG_DIR))
+    : new GI(root);
   const detector = new ChangeDetector({
     vault: vault as unknown as import("obsidian").Vault,
     hotMeta: hot,
@@ -76,6 +85,7 @@ function fixture(settings?: Settings): {
     vaultRoot: root,
     syncConfigDir: () => settings?.syncConfigDir ?? true,
     pushPluginsDataJson: () => settings?.pushPluginsDataJson ?? false,
+    logger: opts?.logger,
   });
   return { root, vault, hot, store, gi, detector };
 }
@@ -2938,3 +2948,93 @@ describe("GITKEEP — sync membership of a .gitkeep (I8, I34, I35)", () => {
     expect(isOrdinaryFolderGitkeep("notes/.hidden/.gitkeep")).toBe(false);
   });
 });
+
+// Owner, 2026-12-02 (chapter 2, item 7a/7b): two files a person expects
+// to sync, kept out by a .gitignore rule — said in the log, once per file
+// per session, never as a notice.
+//   a) the root .gitignore made local by a `/.gitignore` line in it;
+//   b) a plugin's data.json while BOTH toggles are on — its own folder's
+//      .gitignore (or any other rule) hides it.
+// Only where a .gitignore rule IS the cause: a toggle that is off, our own
+// data.json and a held plugin are refused for other reasons, and the line
+// would name the wrong one.
+describe("files kept out by a .gitignore rule are named in the log, once", () => {
+  const ROOT_LINE = "root .gitignore not synced — a rule in it keeps it on this device";
+  const DATA_LINE =
+    "plugin data.json not synced although Sync plugins data.json is on — a .gitignore rule keeps it out";
+  const ON = { syncConfigDir: true, pushPluginsDataJson: true };
+  let f: ReturnType<typeof fixture>;
+  let warns: Array<[string, unknown]>;
+  const logger = { warn: (m: string, d?: unknown) => void warns.push([m, d]) };
+  const setup = (settings?: Settings): void => {
+    warns = [];
+    f = fixture(settings, { logger, pluginGitignores: true });
+  };
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+  const ours = (): Array<[string, unknown]> => warns.filter(([m]) => m === ROOT_LINE || m === DATA_LINE);
+
+  it("a) the root .gitignore with `/.gitignore` in it: one line, and not again on the next Commit", async () => {
+    setup();
+    writeFile(f.root, ".gitignore", "/.gitignore\n");
+    await f.detector.findChanges();
+    expect(ours()).toEqual([[ROOT_LINE, { path: ".gitignore" }]]);
+    await f.detector.findChanges();
+    expect(ours()).toHaveLength(1);
+  });
+
+  it("a) the same when the file had a record — it leaves the set silently, the log still says why", async () => {
+    setup();
+    writeFile(f.root, ".gitignore", "/.gitignore\n");
+    await f.store.set(".gitignore", { baselineSha: await shaOf("old"), mtime: 1, size: 1 });
+    const out = await f.detector.findChanges();
+    expect(out.some((c) => c.kind === "deleted")).toBe(false);
+    expect(ours()).toEqual([[ROOT_LINE, { path: ".gitignore" }]]);
+  });
+
+  it("a) a root .gitignore that syncs: nothing", async () => {
+    setup();
+    writeFile(f.root, ".gitignore", "*.tmp\n");
+    await f.detector.findChanges();
+    expect(ours()).toEqual([]);
+  });
+
+  it("b) both toggles on, a plugin's own .gitignore hides its data.json: one line for it, none for the plugin beside it", async () => {
+    setup(ON);
+    writeFile(f.root, `${CONFIG_DIR}/plugins/hider/.gitignore`, "data.json\n");
+    writeFile(f.root, `${CONFIG_DIR}/plugins/hider/data.json`, "{}");
+    writeFile(f.root, `${CONFIG_DIR}/plugins/plain/data.json`, "{}");
+    const out = await f.detector.findChanges();
+    expect(out.map((c) => c.path)).toContain(`${CONFIG_DIR}/plugins/plain/data.json`);
+    expect(ours()).toEqual([[DATA_LINE, { path: `${CONFIG_DIR}/plugins/hider/data.json` }]]);
+    await f.detector.findChanges();
+    expect(ours()).toHaveLength(1);
+  });
+
+  it("b) nothing when the cause is not a .gitignore rule: a toggle off, our own data.json, a held plugin", async () => {
+    for (const settings of [
+      { syncConfigDir: true, pushPluginsDataJson: false },
+      { syncConfigDir: false, pushPluginsDataJson: false },
+    ]) {
+      setup(settings);
+      writeFile(f.root, `${CONFIG_DIR}/plugins/hider/.gitignore`, "data.json\n");
+      writeFile(f.root, `${CONFIG_DIR}/plugins/hider/data.json`, "{}");
+      await f.detector.findChanges();
+      expect(ours(), JSON.stringify(settings)).toEqual([]);
+      fs.rmSync(f.root, { recursive: true, force: true });
+    }
+
+    setup(ON);
+    writeFile(f.root, `${CONFIG_DIR}/plugins/${SELF_PLUGIN_ID}/data.json`, '{"token":"x"}');
+    await f.hot.update({
+      heldPluginUpdates: {
+        held: { minAppVersion: "9.9.9", heldVersion: "1.0.0", baselines: [] },
+      },
+    });
+    writeFile(f.root, `${CONFIG_DIR}/plugins/held/data.json`, "{}");
+    await f.detector.findChanges();
+    expect(ours()).toEqual([]);
+  });
+});
+

@@ -533,7 +533,8 @@ Settings tab layout matches what you'll see in Obsidian under
   between two devices out of ten. While the switch is on, a plugin
   can still keep its own `data.json` out with a `.gitignore` in its
   own folder — the escape hatch for "share everything except this
-  one". While it is off, no `.gitignore` brings a `data.json` back.
+  one"; the log names each such `data.json` once per session. While
+  it is off, no `.gitignore` brings a `data.json` back.
 
 ### Interface
 
@@ -876,7 +877,9 @@ others share one.
 
 The price is real, so decide knowingly: that machine's rules stop
 reaching the others, and if *every* machine does this there is no
-copy of your rules in the repo at all.
+copy of your rules in the repo at all. So that a line written by
+accident does not go unnoticed, the log says once per session that
+the root `.gitignore` stays on this device.
 
 ### Where the plugin deliberately differs from git
 
