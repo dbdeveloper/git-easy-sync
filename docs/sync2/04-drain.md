@@ -261,11 +261,11 @@ Two kinds of files inside configDir are exceptions:
 ### Two smaller special cases
 
 - **`.gitkeep` files** (the empty files that keep an empty folder on GitHub,
-  chapter 2): if one side deleted one that both sides had (it has a base), the
+  chapter 2, §2.11): if one side deleted one that both sides had (it has a base), the
   deletion wins. Its content means
   nothing, so a "change" to it can never matter more than a deletion.
 - **The `.gitignore` files the plugin manages** — the one at the root of the vault
-  and the one directly in configDir (chapter 2) — carry a line with the plugin's
+  and the one directly in configDir (chapter 2, §2.5) — carry a line with the plugin's
   version. Two copies that differ only in that line are not a conflict: the copy
   with the higher version wins. When they differ in more than that, they are merged
   without the version lines, and the result gets the higher version. A device
@@ -377,7 +377,7 @@ harmless special case: a repository whose every file was deleted has an empty fi
 list, which GitHub answers with 404; the drain recognizes it and treats it as
 "no files", not as an error.
 
-Discovery works only with files that are synchronized at all (chapter 2); changes to
+Discovery works only with files that are synchronized at all (chapter 2, §2.2); changes to
 other paths in the repository are ignored. The dot-paths it covers and the settings
 *Sync configs* and *Sync plugins data.json* are read when the drain starts and kept to
 its end, whatever a Commit started meanwhile reads or the person changes; the `.gitignore` rules are read as they are at each question (chapter 3,
@@ -454,7 +454,7 @@ recorded as "synced" without ever being checked.
 
 Each correction is recorded (path, expected and actual version) and returned with
 the drain's result, not only logged. Some corrections are routine — for example,
-after the person widens what is synchronized (chapter 2), files appear that the
+after the person widens what is synchronized (chapter 2, §2.9), files appear that the
 device never had baselines for. In the ordinary test scenarios the list is empty and
 the tests assert that, so a discovery that starts missing changes shows up as a
 failing test, not as lost data.
@@ -798,7 +798,7 @@ A few cases are handled on the way:
 - **Files the drain never removes.** A received deletion is not applied to the
   plugin's own folder (`<configDir>/plugins/git-easy-sync/`), to the root
   `.gitignore` and `<configDir>/.gitignore`, or to files directly inside configDir
-  (chapter 2). (The plugin also manages `<configDir>/plugins/.gitignore`, but that
+  (chapter 2, §2.8). (The plugin also manages `<configDir>/plugins/.gitignore`, but that
   file never reaches GitHub: its first rule hides it.) The file's baseline is still
   removed, so the next Commit finds it as a new file and
   sends it back: these files protect the plugin and the vault, and are restored on
@@ -830,7 +830,7 @@ leaves the tracked files (no baseline is written for it) and is asked about agai
 edit stays, the next Commit records it, and the next drain merges it with the remote
 version. What remains is the instant between that last check and the write itself.
 
-After the last file, the drain removes folders that the sync left empty (chapter 2).
+After the last file, the drain removes folders that the sync left empty (chapter 2, §2.11).
 
 ### Wrapping up
 
@@ -955,7 +955,7 @@ The drain is one function, `drainOnce` in `src/sync2/drain.ts`. `Sync2Manager`
 (`src/sync2/sync2-manager.ts`) starts it: `syncAll()` runs a Commit and then a drain,
 `resumeQueue()` only a drain, `commitOnly()` only a Commit. One guard lets only one
 Sync or drain run at a time; a second request is answered "busy". Before
-`drainOnce`, the manager restores the managed `.gitignore` files (chapter 2) and
+`drainOnce`, the manager restores the managed `.gitignore` files (chapter 2, §2.5) and
 checks which repository it works with. While one is recorded, that is the one — the
 Settings fields are not read (chapter 1, §1.5.1: no change on the fly). With none
 recorded (the first sync of a device, or the first after a Reset) it takes the fields,

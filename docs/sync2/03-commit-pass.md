@@ -4,8 +4,8 @@ Part of the SYNC2 reference ([overview](../SYNC2.md)). This chapter assumes the
 overview and chapter 1 ([Data Model](./01-data-model.md)): it uses the records
 described there — baselines, the queue with its batches and their markers, the sync
 store, the progress log and the conflict ledger — without explaining them again.
-Which files are synchronized at all is the subject of chapter 2, which is not written
-yet; where this chapter needs one of its rules, it says the rule in one sentence. What
+Which files are synchronized at all is the subject of chapter 2 ([Scope](./02-scope.md));
+this chapter uses its rules and points to them. What
 a stop in the middle of a Commit leaves on disk, and how the next start repairs it, is
 chapter 6's (§6.3, §6.5); this chapter points there instead of repeating it.
 
@@ -31,7 +31,7 @@ How to read it:
 - §3.12 lists errors, limits and accepted risks; §3.13 shows which part keeps which
   of the promises I1–I7.
 - §3.14 holds implementation notes — code locations, tests, and the design decisions
-  with the alternatives they replaced. It can be skipped on a first reading.
+  with their reasons. It can be skipped on a first reading.
 
 ---
 
@@ -150,14 +150,14 @@ Unlike a Sync started by hand, a Commit does not first ask about open conflicts
                 "Nothing to commit" (§3.11)
 ```
 
-Two words need a sentence each until chapter 2 is written. The plugin keeps blocks
-of rules of its own in a few `.gitignore` files — at the top of the vault, in
-Obsidian's settings folder and in plugin folders — that keep its records, Obsidian's
-per-device files and plugins' secrets out of the repository; *restoring* them writes
-those blocks back as the plugin defines them, if they were edited or removed. And git
-keeps no empty folders, so the plugin puts an empty file, `.gitkeep`, into every
-ordinary folder — one whose name, and whose parents' names, do not start with a dot —
-so that an emptied folder still exists on every device.
+Two words from chapter 2. The plugin keeps rules of its own in a few `.gitignore`
+files — at the root of the vault, in Obsidian's settings folder, in its plugins folder
+and in its own folder — that keep its records, Obsidian's per-device files and
+plugins' secrets out of the repository; *restoring* them writes those rules back as
+the plugin defines them, if they were edited or removed (§2.5). And git keeps no empty
+folders, so the plugin puts an empty file, `.gitkeep`, into every ordinary folder —
+one whose name, and whose parents' names, do not start with a dot — so that an
+emptied folder still exists on every device (§2.11).
 
 When steps 6 and 7 find nothing, the Commit ends there with "Nothing to commit".
 
@@ -337,9 +337,9 @@ The full Commit lists two sources:
   path with a part that starts with a dot.
 - **The dot-paths the person opted into.** Files and folders whose names start with a
   dot are not synchronized unless a rule in the vault's top `.gitignore` names them
-  (chapter 2). Such named files are looked up one by one, and such folders walked.
+  (§2.3). Such named files are looked up one by one, and such folders walked.
 
-Whether each listed file is synchronized is answered by chapter 2's rules, one file at
+Whether each listed file is synchronized is answered by chapter 2's rules (§2.2), one file at
 a time: the `.gitignore` rules, the setting *Sync configs*, which decides whether
 Obsidian's settings folder syncs at all, the setting *Sync plugins data.json*, which
 decides whether other plugins' `data.json` files do, and fixed rules for the plugin's
@@ -397,7 +397,7 @@ Every baseline whose path was not seen as synchronized is looked at, except a
 `.gitkeep` in an ordinary folder:
 
 - **the file is on disk but now excluded** → its baseline is forgotten, silently: a
-  file that leaves the synchronized set is not deleted on GitHub (chapter 2); when it
+  file that leaves the synchronized set is not deleted on GitHub (§2.9); when it
   comes back, the next Commit records it as new (§3.12);
 - **under an opted-in dot-folder whose walk did not finish** → nothing is concluded;
 - **the file is gone, and its path is now excluded** → forgotten, silently;
@@ -555,7 +555,7 @@ its file. What the person is told is in §3.11.
 - **`.gitkeep` files in ordinary folders** are not the scan's. Folder events, the
   start-up scan and the drain add folders to a list of folders to look at again; the
   full Commit's `.gitkeep` step goes through that list, decides which folders need a
-  `.gitkeep` (chapter 2), writes an empty one where it is missing — only if the folder
+  `.gitkeep` (§2.11), writes an empty one where it is missing — only if the folder
   is still there; otherwise the folder stays on the list — and adds the results as
   ordinary additions, updates and deletions. A Commit that fails at any point after
   this, even after some of its batches were written, or that is stopped between two

@@ -151,7 +151,7 @@ helper, the crash-safe write (`atomicWriteFile`). So do several of the engine's 
 records: the baselines, the conflict ledger, the replacement mark of a conflict copy
 (§5.5), a folded batch's metafile and the copy of the last working settings. The
 exceptions are a `.gitkeep`, which is empty and written plainly, and the one-time
-`.gitignore` migration, which has a resume of its own (chapter 2). The helper has two
+`.gitignore` migration, which has a resume of its own (chapter 2, §2.10). The helper has two
 ways of writing, chosen by the file.
 
 **Rename (most files).** Used for a new file, a file over 256 KiB, and every file
@@ -216,7 +216,7 @@ a marker that survived while the staged bytes did not would install a damaged co
 over a good note.
 
 Staged copies, backups and markers never reach GitHub: the root `.gitignore`'s final
-block — the managed block at its bottom, whose rules nothing overrides — excludes `*.ges-tmp*` and `*.ges-bak*` (chapter 2), so
+block — the managed block at its bottom, whose rules nothing overrides — excludes `*.ges-tmp*` and `*.ges-bak*` (chapter 2, §2.5), so
 a Commit that runs while one is left over does not record it.
 
 The plugin's own files — `main.js`, `manifest.json`,
@@ -428,7 +428,7 @@ given with the step.
    read at all is discarded. Its changes are still in the vault, so the next Commit
    records them again (§6.5).
 8. The conflict ledger is read, for the views that show conflicts. The one-time
-   `.gitignore` migration resumes if it was cut off (chapter 2). **A save of the
+   `.gitignore` migration resumes if it was cut off (chapter 2, §2.10). **A save of the
    conflict editor that was cut off is recovered**: the editor writes the person's
    note and the copy as one pair — it first records the fingerprints both files will
    have, then stages and writes them — and at start each file is judged by its

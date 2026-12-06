@@ -283,6 +283,10 @@ by number.
   is consistent, and a restart continues from there.
 
 Chapter 6 (§6.9) names the narrow cases where a power loss can break I1, I2 and I7.
+One exception to I1 is deliberate: when a file in Obsidian's settings folder differs
+between the device and the repository with no common base — on a device's first sync,
+or when the file returns to the synchronized set — the repository's version wins and
+the local one is not kept (chapter 4, §4.3; chapter 2, §2.6).
 
 ## 0.8 What the engine deliberately does not do
 
@@ -336,7 +340,7 @@ and *configDir* — appear from chapter 1 on.
 | # | Chapter | What it covers | Status |
 |---|---|---|---|
 | 1 | [Data Model](./sync2/01-data-model.md) | What the engine stores on the device and why | written, under review |
-| 2 | [Scope: What Is Synchronized](./sync2/02-scope.md) | Which files sync, `.gitignore`, Obsidian's settings folder | not yet written |
+| 2 | [Scope: What Is Synchronized](./sync2/02-scope.md) | Which files sync, `.gitignore`, Obsidian's settings folder | written, under review |
 | 3 | [The Commit Pass](./sync2/03-commit-pass.md) | How changes are found and recorded quickly | written, under review |
 | 4 | [The Drain](./sync2/04-drain.md) | Receiving, merging and sending | written, under review |
 | 5 | [Conflicts](./sync2/05-conflicts.md) | Conflict copies, the conflict branch, resolution | written, under review |
@@ -344,7 +348,7 @@ and *configDir* — appear from chapter 1 on.
 | 7 | [Plugins and Obsidian Versions](./sync2/07-plugins.md) | Syncing plugins between devices with different Obsidian versions | not yet written |
 | 8 | [Platform Contracts and Performance](./sync2/08-platform-performance.md) | Mobile constraints, threads, limits, scale | not yet written |
 | 9 | [What the User Sees](./sync2/09-user-facing.md) | Notices, progress, the log, errors | not yet written |
-| 10 | [Reference](./sync2/10-reference.md) | Terms, module map, rules and tests, old-to-new section map | filled chapter by chapter: chapters 0, 1 and 3–6 |
+| 10 | [Reference](./sync2/10-reference.md) | Terms, module map, rules and tests, old-to-new section map | filled chapter by chapter: chapters 0–6 |
 
 The conflict model of §0.4 — conflict copies, the private conflict branch, keeping
 every version — is worked through in depth, with scenarios, in a companion text,

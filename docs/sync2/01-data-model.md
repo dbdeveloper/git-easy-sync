@@ -55,13 +55,15 @@ A file under synchronization exists in up to three places:
   there only what a decision produced — a version received from GitHub, a merge
   result, a conflict copy — and deletes there only for a reason it can name: another
   device deleted a file this device had not changed, or a conflict copy has become
-  identical to its note. The Commit writes there too, but only to keep the vault
-  fit to sync, each case named in chapter 3: it renames a file whose name some
-  platform cannot hold (making its new folder, and removing the old folder once it
-  is empty), rewrites a note in canonical form (§1.3) when that setting is on, puts back a
-  note that suddenly became empty, writes `.gitkeep` files into empty folders, and
-  restores the plugin's managed `.gitignore` files — the `.gitignore` files it writes
-  rules of its own into (chapter 2).
+  identical to its note. Two more writes are its own upkeep: at its start it restores
+  the plugin's managed `.gitignore` files, as the Commit does, and at its end it removes
+  the folders its deletions left empty (chapter 2, §2.5, §2.11). The Commit writes there too, but only
+  to keep the vault fit to sync, each case named in chapter 3: it renames a file whose
+  name some platform cannot hold (making its new folder, and removing the old folder
+  once it is empty), rewrites a note in canonical form (§1.3) when that setting is on,
+  puts back a note that suddenly became empty, writes an empty `.gitkeep` into every
+  ordinary folder that lacks one, and restores the plugin's managed `.gitignore` files
+  — the four `.gitignore` files that hold the plugin's own rules (chapter 2, §2.5).
 - **The Repo** — one branch of one GitHub repository, identified by the triple
   *(owner, repository, branch)*. It is the shared truth all devices converge on,
   and the engine reaches it only through GitHub's web API. Each device may also own
@@ -720,9 +722,9 @@ a glance, and outside `.runtime/` the dot also hides it from Obsidian's file lis
 | `push-queue/<batch>/.attempted-commit`, `.attempted` | Which batches the Commit and the drain may touch (chapter 3). |
 | `.sync_network_error` | The last network failure that outlasted every retry, so the settings page can still show it after a restart; removed by the first network call that succeeds (chapter 6). |
 | `diff2-layout-restore.json` | Which conflict-editor tabs to reopen after a restart. Not part of the engine. |
-| `gitignore-seeds.json` | The plugin writes rules into `.gitignore` files to keep its own and Obsidian's private files out of the Repo (chapter 2). This file holds the fingerprints of what it wrote, so the first sync treats that content as a base and not as the person's edit. |
+| `gitignore-seeds.json` | The plugin writes rules into `.gitignore` files to keep its own and Obsidian's private files out of the Repo (chapter 2, §2.5). This file holds the fingerprints of what it wrote, so the first sync treats that content as a base and not as the person's edit. |
 | `.sibling-tx-mark` | A replacement of a conflict copy that is in progress — a newer version of the other side taking an existing copy's place — so a crash in the middle can be completed or undone (chapter 5, §5.5). |
-| `.gitignore-migration-done` | A one-time cleanup of older `.gitignore` rules has run (chapter 2). |
+| `.gitignore-migration-done` | A one-time cleanup of older `.gitignore` rules has run (chapter 2, §2.10). |
 | `.self-update-applied` | What the plugin's start-up code installed when a new version of the plugin arrived through sync, so the baselines can learn it (chapter 7). |
 | `.token_expired` | The last known state of the GitHub token, for the settings page and the status bar. The value in memory decides; the file only carries it across restarts. |
 | `data.json` | A copy of the plugin's settings file as it was when a drain last ended ok while owner / repository / branch still matched the recorded identity and nobody was editing them in Settings — the settings of the last **working** connection, token included (§1.5.1). Written only when missing or different in content. Its presence says the device has reached its Repo at least once; it goes only with `.runtime/` (a Reset).  What **Put back old settings** restores the token from (§1.5.1). Never logged, never synced. |

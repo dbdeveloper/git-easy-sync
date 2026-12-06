@@ -804,9 +804,15 @@ Ordinary files are the opposite: visible by default, unless a
    file or folder you want back:
 
    ```gitignore
-   !/.editorconfig        # this one file
-   !/.myconfig/           # this folder, and its ordinary contents
+   # this one file
+   !/.editorconfig
+   # this folder, and its ordinary contents
+   !/.myconfig/
    ```
+
+   A comment must be a line of its own: text after a rule on the
+   same line becomes part of the rule, and the rule then matches
+   nothing.
 
 ### Rules that look right but do nothing
 
@@ -838,7 +844,8 @@ Your root `.gitignore` gets two managed sections, and the
 difference between them is deliberate:
 
 ```gitignore
-# ===== git-easy-sync invariants v2.0.2-beta - DO NOT EDIT =====
+# ===== git-easy-sync invariants - DO NOT EDIT =====
+# ===== plugin version: 2.0.10-beta            =====
 .*                       ← hide dot-space
 .*/
 !/.gitignore
@@ -847,7 +854,8 @@ difference between them is deliberate:
 
 ...your rules go here, and they OVERRIDE the block above...
 
-# ===== git-easy-sync final v2.0.2-beta - DO NOT EDIT =====
+# ===== git-easy-sync final - DO NOT EDIT =====
+# ===== plugin version: 2.0.10-beta       =====
 !/.obsidian/             ← these cannot be overridden
 !.gitkeep                ← every folder's .gitkeep (see "Empty folders")
 *.conflict-from-*
@@ -857,15 +865,17 @@ difference between them is deliberate:
 ```
 
 *(Abridged — the real blocks carry explanatory comments between these
-lines. The rules themselves are exactly as shown. `v2.0.2-beta` stands for
+lines. The rules themselves are exactly as shown. `2.0.10-beta` stands for
 the version of the plugin that wrote the block.)*
 
 The **top** block is a default you are invited to change — your
 rules sit below it and win. The **bottom** block is not: it holds
 conflict-sibling files and the plugin's own temporary files, and a
 rule resurrecting those would break syncing rather than customise
-it. Both blocks are rewritten to their canonical form on every
-sync; everything between them is yours and is never touched.
+it. Both blocks are put back to their canonical form before every
+Commit and Sync; everything between them is yours and is never touched.
+A device running an older version of the plugin leaves a newer
+version's blocks alone, so two devices never fight over them.
 
 ### Keeping a control file to one machine
 
@@ -885,15 +895,16 @@ the root `.gitignore` stays on this device.
 
 If you ever run `git status` in your vault, expect it to disagree
 with the plugin in one place: **a `.gitignore` in an arbitrary
-subfolder is read by git and ignored by the plugin.** Only three
-locations are honoured — the vault root, `.obsidian/`, and one
-level under `.obsidian/plugins/`.
+subfolder is read by git and ignored by the plugin.** Only four
+locations are honoured — the vault root, `.obsidian/`,
+`.obsidian/plugins/`, and each plugin's own folder one level
+below it.
 
 This is a choice, not an oversight. It keeps what-syncs-where
 answerable by looking at one file, and it keeps the plugin from
 obeying a control file it would then refuse to sync — which would
 leave your other devices governed by rules they never received. A
-`.gitignore` outside those three places is, for the plugin, a file
+`.gitignore` outside those four places is, for the plugin, a file
 you did not write.
 
 ### Empty folders and `.gitkeep`

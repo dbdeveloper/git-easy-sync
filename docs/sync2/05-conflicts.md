@@ -193,7 +193,7 @@ needs it computes it from the file's path, the label and the time.
 
 **Never synchronized.** A file with a copy's name is never recorded by the Commit,
 pulled or pushed. The rule is built into the engine and repeated in the managed root
-`.gitignore` (chapter 2). Edits made in a copy therefore exist only in this vault.
+`.gitignore` (chapter 2, §2.5). Edits made in a copy therefore exist only in this vault.
 
 **What the ledger keeps per copy.** Three things:
 
@@ -280,7 +280,7 @@ that drain, whatever the copies contain:
   bin is best-effort: if that fails, the log
   says so and the copy is removed anyway. A copy directly in the settings folder
   (a copy of `<configDir>/.gitignore`) is never removed by a deletion from GitHub
-  (chapter 2); it stays as a synthetic copy (§5.7);
+  (chapter 2, §2.8); it stays as a synthetic copy (§5.7);
 - the ledger entry is removed at once, and the log says "Conflict resolved
   automatically", with the reason `remote-deleted`;
 - the person's file is not touched. With the file gone from `main` its baseline is
@@ -294,8 +294,9 @@ renamed on the other device looks to GitHub like a deletion plus a new file, so 
 result is both files: the person's version under the old name, the other side's
 under the new one.
 
-**A managed `.gitignore` in conflict.** The plugin's own `.gitignore` files carry a
-line with the version of the plugin that wrote them (chapter 2). When a copy of one
+**A managed `.gitignore` in conflict.** Two of the plugin's managed `.gitignore`
+files — the root one and the one in the settings folder — carry a line with the
+version of the plugin that wrote them (§2.5). When a copy of one
 is written, the person's file is given the copy's version lines, so the version line
 never shows up as a difference between the two.
 
@@ -448,7 +449,7 @@ A *synthetic* copy is a file with a copy's name that the ledger does not track (
 *tracked* copy is one the drain wrote and the ledger lists). They appear when the
 ledger is lost or reset, when the person moves a file with its copy, when the plugin
 proposes rules for an old `.gitignore` (it borrows the copy naming, with the device
-label `Old gitignore files`, chapter 2), or when the person makes one by hand.
+label `Old gitignore files`, chapter 2, §2.10), or when the person makes one by hand.
 
 Synthetic copies are listed in the conflict panel with their own mark and resolved
 the same way, with files. They are not counted by the conflict counter, do not hold
@@ -457,7 +458,7 @@ before a Sync: only a tracked conflict holds a version back from `main`, so only
 tracked conflict leaves other devices waiting for a decision. One exception: a copy
 of a `.gitignore` (tracked, or synthetic in the vault's top folder) that differs from
 its file stops every Commit, every Sync and every "Pull … push stored commits" until
-the person decides — the rules decide what a Commit records at all (chapter 2). A run
+the person decides — the rules decide what a Commit records at all (chapter 2, §2.10). A run
 the person started shows a window that names the files and offers to open the
 conflict panel; an automatic run stops quietly, with a line in the log. Until the
 person decides, their own rules apply, never the copy's.
