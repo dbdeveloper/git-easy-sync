@@ -36,8 +36,10 @@ import {
 //      WARN "Conflict resolved automatically" {path, how:
 //      "repository-without-base"}.
 //
-// Without the sync in step 2 the record would survive, and step 4 would
-// be an ordinary local edit that is sent — so step 2 is the scenario.
+// Without the sync in step 2 the record survives, and step 4 is an
+// ordinary local edit that is sent — the second case below pins that, so
+// the rule's boundary is a tested fact: a sync while OFF is what makes
+// the repository win.
 //
 // Every sync goes through sync2AllAndAssertNoErrors, so the scenario runs
 // as [Sync] and as [Commit]-then-[Sync] (pnpm test:integration:split).
@@ -118,6 +120,45 @@ describe.skipIf(!integrationEnabled())(
         expect(await getBranchHead(branch), "the next sync sends nothing").toBe(head);
         expect(fs.readFileSync(abs, "utf8")).toBe(REPO_TEXT);
         expect(warn.mock.calls.slice(mark).filter(([m]) => m === AUTO), "and decides nothing again").toEqual([]);
+      },
+      300_000,
+    );
+
+    it(
+      "OFF → config file changed on disk → ON with no sync in between → the record survived, the change is sent",
+      async () => {
+        const c = await createSync2Client({ branch, syncConfigDir: true });
+        client = c;
+        const abs = path.join(c.vaultPath, FILE);
+
+        // 1. ON: the file travels and gets its record.
+        await c.vault.adapter.write(FILE, REPO_TEXT);
+        await sync2AllAndAssertNoErrors(c);
+        expect(await readRemoteFile(branch, FILE)).toBe(REPO_TEXT);
+        const record = await c.baselines.get(FILE);
+        expect(record, "step 1: the file has a record").toBeDefined();
+
+        // 2. OFF, as the toggle does it — and NO sync while OFF.
+        c.settings.syncConfigDir = false;
+        c.settings.pushPluginsDataJson = false;
+        await c.invariants.enforce();
+
+        // 3. Changed on this device while OFF.
+        await c.vault.adapter.write(FILE, DISK_TEXT);
+
+        // 4. ON again: the record is still the one from step 1.
+        c.settings.syncConfigDir = true;
+        await c.invariants.enforce();
+        expect(await c.baselines.get(FILE), "the toggle alone keeps the record").toEqual(record);
+        const warn = vi.spyOn(c.logger, "warn");
+        await sync2AllAndAssertNoErrors(c);
+
+        expect(await readRemoteFile(branch, FILE), "the change is sent").toBe(DISK_TEXT);
+        expect(fs.readFileSync(abs, "utf8"), "the disk keeps it").toBe(DISK_TEXT);
+        expect(warn.mock.calls.filter(([m]) => m === AUTO), "nothing to decide, nothing logged").toEqual([]);
+        expect(conflictEntryCount(c), "no conflict is registered").toBe(0);
+        const copies = fs.readdirSync(path.dirname(abs)).filter((n) => n.includes(".conflict-from-"));
+        expect(copies, "no conflict copy is written").toEqual([]);
       },
       300_000,
     );
