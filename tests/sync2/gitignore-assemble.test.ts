@@ -19,7 +19,7 @@ import {
 // Shapes deliberately close to the real ones: the top section carries a
 // blank line in the middle (the blank-line hazard), and BOTH sections
 // share their second line (the order dependency).
-const SHARED = "# Editing this block triggers a rewrite to canonical on next load.";
+const SHARED = "# Edits to this block are undone before the next Commit or Sync.";
 
 // ⚠️ `beginPattern` is REQUIRED (§5.11): every comparison against
 // `begin` goes through it, and the real sections match their own marker

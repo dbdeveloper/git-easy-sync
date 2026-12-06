@@ -145,13 +145,13 @@ function configDirFinalBody(opts: { syncConfigDir: boolean }): string {
     // toggle (that is what lets it travel between devices), so dropping
     // the line would silently reset the user's opt-in every time they
     // turned configDir sync off and on again. Inert, not absent.
-    return `# Editing this block triggers a rewrite to canonical on next load.
+    return `# Edits to this block are undone before the next Commit or Sync.
 
 # syncConfigDir is OFF on this device.
 /.gitignore
 *`;
   }
-  return `# Editing this block triggers a rewrite to canonical on next load.
+  return `# Edits to this block are undone before the next Commit or Sync.
 
 # Control files, re-admitted at their own node (anchored - bare forms
 # would also resurrect nested ones).
@@ -223,7 +223,7 @@ const SELF_HEADER = [
   "# your token, the sync queue, conflict records - and must never",
   "# leave this device. Only the files that ARE the plugin travel.",
   "# Edit the plugin's settings, not this file: it is rewritten whole",
-  "# on every load.",
+  "# before every Commit and Sync.",
 ].join("\n");
 
 export function selfPluginGitignore(syncConfigDir: boolean): string {
@@ -258,7 +258,7 @@ export function selfPluginGitignore(syncConfigDir: boolean): string {
 //   `!/.gitignore` ANCHORED to root, so only the root control file
 //         comes back. NOT `!.gitignore` (would un-hide `notes/.gitignore`
 //         and break D6) and NOT `!./.gitignore` (matches nothing at all).
-const ROOT_INVARIANTS_BODY = `# Editing this block triggers a rewrite to canonical on next load.
+const ROOT_INVARIANTS_BODY = `# Edits to this block are undone before the next Commit or Sync.
 # Rules BELOW this block override it - that is how you opt a dot-file
 # or an anchored dot-directory back into sync.
 
@@ -298,7 +298,7 @@ const ROOT_INVARIANTS_BODY = `# Editing this block triggers a rewrite to canonic
 // down, inside <configDir>/.gitignore and the plugin files, so both root
 // sections stay constants and all the state lives in one place.
 function rootFinalBody(configDir: string): string {
-  return `# Editing this block triggers a rewrite to canonical on next load.
+  return `# Edits to this block are undone before the next Commit or Sync.
 # These rules are final - nothing below or above overrides them.
 
 # The config subtree, governed by its own .gitignore files from here on.

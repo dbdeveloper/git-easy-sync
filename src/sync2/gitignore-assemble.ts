@@ -266,7 +266,7 @@ function separateAbove(lines: string[], at: number): void {
 // sections need — those, and only those, are the user's duplicates.
 //
 // ⚠️ "Beyond what we need" is not "more than one". The line
-// "# Editing this block triggers a rewrite to canonical on next load."
+// "# Edits to this block are undone before the next Commit or Sync."
 // belongs to BOTH root sections, so two copies are correct and a naive
 // count would report one as removed on every single pass — the content
 // would be idempotent while the report was not.
@@ -299,7 +299,7 @@ function countExtras(lines: string[], sections: ManagedSection[]): string[] {
 //
 // ⚠️ ORDER IS LOAD-BEARING — top first, then bottom. It is not symmetry
 // that can be swapped for tidiness: the line
-// "# Editing this block triggers a rewrite to canonical on next load."
+// "# Edits to this block are undone before the next Commit or Sync."
 // belongs to BOTH root sections. The top pass purges every occurrence,
 // including the bottom's; the bottom pass then finds it missing and
 // creates it. Reverse the passes and the bottom section loses its first

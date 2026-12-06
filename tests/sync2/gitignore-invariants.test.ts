@@ -1450,3 +1450,32 @@ describe("the per-device data.json switch (DOT-FILES §3.1.4)", () => {
     expect(body).toContain("*/data.json");
   });
 });
+
+// Owner, 2026-12-02 (chapter 2, item 6): the managed files say WHEN an
+// edit to our rules is undone, and say it truly. enforce() runs at the
+// plugin's start and again before every Commit and every drain (Sync), so
+// "on next load" told a person their edit would last until the next
+// start — it lasts until the next Commit or Sync.
+describe("the managed files say when an edit to our rules is undone", () => {
+  const UNDONE = "# Edits to this block are undone before the next Commit or Sync.";
+  for (const syncConfigDir of [true, false]) {
+    it(`Sync configs ${syncConfigDir ? "on" : "off"}: every block says it, none says "load"`, async () => {
+      const f = fixture(syncConfigDir);
+      try {
+        await f.inv.enforce();
+        const root = fs.readFileSync(path.join(f.root, ".gitignore"), "utf8");
+        const cd = fs.readFileSync(cdGitignore(f.root), "utf8");
+        const self = fs.readFileSync(selfGitignore(f.root), "utf8");
+        const count = (c: string) => c.split("\n").filter((l) => l === UNDONE).length;
+        expect(count(root), "root: both blocks").toBe(2);
+        expect(count(cd), "config folder: the final block").toBe(1);
+        expect(self).toContain("it is rewritten whole\n# before every Commit and Sync.");
+        for (const [name, c] of [["root", root], ["config folder", cd], ["own folder", self]]) {
+          expect(c, name).not.toMatch(/next load|every load/);
+        }
+      } finally {
+        fs.rmSync(f.root, { recursive: true, force: true });
+      }
+    });
+  }
+});
