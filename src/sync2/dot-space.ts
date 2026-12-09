@@ -233,7 +233,8 @@ async function readIfPresent(
 
 // How deep below a walk target the enumeration may go. Generous for a
 // notes vault and irrelevant to a healthy one; its only job is to make
-// a symlink loop terminate instead of hanging (§4.1).
+// a symlink loop terminate instead of hanging (§4.1). A folder below it
+// is not listed, so a walk that reaches it has NOT finished.
 const WALK_MAX_DEPTH = 64;
 
 export interface WalkedFile {
@@ -279,12 +280,18 @@ export async function walkDotDir(
   const visited = new Set<string>();
   const baseDepth = prefix.split("/").length;
   const stack: string[] = [prefix];
+  // A folder below the cap was not listed: what is in it is unknown, and
+  // a baseline down there must not read as a deletion (§3.3).
+  let cut = false;
   try {
     while (stack.length > 0) {
       const dir = stack.pop() as string;
       if (visited.has(dir)) continue;
       visited.add(dir);
-      if (dir.split("/").length - baseDepth > WALK_MAX_DEPTH) continue;
+      if (dir.split("/").length - baseDepth > WALK_MAX_DEPTH) {
+        cut = true;
+        continue;
+      }
       if (!(await vault.adapter.exists(dir))) continue;
       const { files, folders } = await vault.adapter.list(dir);
       for (const filePath of files) {
@@ -311,5 +318,5 @@ export async function walkDotDir(
     // we did collect is still usable.
     return { files: out, completed: false };
   }
-  return { files: out, completed: true };
+  return { files: out, completed: !cut };
 }

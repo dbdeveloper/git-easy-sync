@@ -295,8 +295,8 @@ not in it, so the Commit looks for them itself:
   `<configDir>/plugins/git-easy-sync/.runtime/`, whatever the rules say. It remembers
   the folders it has seen, so a link that loops
   back cannot make it run forever, and it stops at 64 levels below the folder. What
-  lies deeper is not listed, and the listing still counts as finished — so a file
-  down there that has a baseline reads as deleted (§2.13).
+  lies deeper is not listed, so the listing then counts as unfinished (below): no file
+  down there is recorded as deleted.
 
 If a listing fails part-way, the Commit knows exactly which folder's listing did not
 finish, logs "dot-space walk did not complete" (the code's word for dot-paths is
@@ -1323,7 +1323,10 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   not a fault.
 - **An unfinished listing of an opted-in folder** makes that Commit conclude nothing
   about the folder's files — no deletion is recorded, which is the safe side (§2.3). A
-  file deleted there is recorded by the next Commit whose listing finishes.
+  file deleted there is recorded by the next Commit whose listing finishes. A folder
+  whose tree goes more than 64 levels deep never finishes, so no deletion under it is
+  recorded until the tree is made shallower; the log line "dot-space walk did not
+  complete" names it on every Commit.
 - **An excluded folder still gets a `.gitkeep`** in every ordinary subfolder (§2.11); in
   a large excluded tree that is many small files on the device, none of them sent.
 - **A folder deleted on one device comes back empty** when another device still holds
@@ -1336,9 +1339,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
   widening should also bring in what changed meanwhile is not decided.
-- **Files more than 64 levels below an opted-in folder are not listed** (§2.3), and the
-  listing still counts as finished: a file down there that has a baseline is recorded as
-  deleted.
 - **A rule that opens something inside an opted-in folder can be logged as granting
   nothing** (§2.3): a rule for a dot-file there, although the file is synchronized, and
   the unanchored `!.name/`, although it opens the dot-folders of that name there.
@@ -1425,7 +1425,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   conflict copies, the dot-path rules TD7.1–TD7.5 (an operation without a scope throws),
   "scope belongs to the OPERATION, not to the detector", the held folder, "files kept
   out by a .gitignore rule are named in the log, once", and the listing of opted-in
-  folders ("pass 3 — walkDotDir…", "PER TARGET…", "reports the incomplete target…").
+  folders ("pass 3 — walkDotDir…", "PER TARGET…", "reports the incomplete target…", a
+  tree deeper than 64 levels counting as unfinished, one exactly 64 deep listed in full).
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out
@@ -1485,7 +1486,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **Not pinned by any test**, known from reading the code and from probes run against
   the real code with a scratch test: deleting the root `.gitignore` sending the defaults (§2.8, read); a discarded
   proposal still removing the old files from GitHub (§2.10, read); a copy's newer
-  version line making the device leave the file alone (§2.5, read); the 64-level stop counting as finished (§2.3, probed); the warning for a
+  version line making the device leave the file alone (§2.5, read); the warning for a
   dot-file inside an opted-in folder (§2.3, probed).
 
 ### 2.15.4 Design decisions

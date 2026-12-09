@@ -1608,6 +1608,47 @@ describe("pass 3 — walkDotDir: only what was opted in, and no way to hang", ()
     expect(out).toContain(".myconfig/near.md");
     expect(out).not.toContain(`${deep}/far.md`);
   });
+
+  // What lies below the cap was never listed, so the listing has not
+  // finished: a file down there that has a baseline must not read as
+  // deleted. The walk of a deep tree counts as unfinished, as one cut
+  // short by an error does.
+  it("🔑 a tree deeper than 64 levels: the walk is unfinished — a baseline down there is not read as deleted", async () => {
+    let deep = ".myconfig";
+    for (let i = 0; i < 70; i++) deep += `/d${i}`;
+    writeFile(f.root, `${deep}/far.md`, "x");
+    writeFile(f.root, ".gitignore", "!/.myconfig/\n");
+    const st = fs.statSync(path.join(f.root, `${deep}/far.md`));
+    await f.store.set(`${deep}/far.md`, { baselineSha: await shaOf("x"), mtime: st.mtimeMs, size: st.size });
+
+    const seen: string[] = [];
+    const detector = new ChangeDetector({
+      vault: f.vault as unknown as import("obsidian").Vault,
+      hotMeta: f.hot,
+      baselines: f.store,
+      gi: f.gi,
+      configDir: CONFIG_DIR,
+      selfPluginId: SELF_PLUGIN_ID,
+      vaultRoot: f.root,
+      syncConfigDir: () => true,
+      logWalkIncomplete: (t) => seen.push(t),
+    });
+    const out = await detector.findChanges();
+    expect(out.filter((c) => c.path === `${deep}/far.md`)).toEqual([]);
+    expect(await f.store.get(`${deep}/far.md`)).toBeDefined();
+    expect(seen).toEqual([".myconfig"]);
+  });
+
+  it("a tree exactly 64 levels below the folder is listed in full and finishes", async () => {
+    let deep = ".myconfig";
+    for (let i = 0; i < 64; i++) deep += `/d${i}`;
+    writeFile(f.root, `${deep}/edge.md`, "x");
+    writeFile(f.root, ".gitignore", "!/.myconfig/\n");
+    const { walkDotDir } = await import("../../src/sync2/dot-space");
+    const walked = await walkDotDir(f.vault as never, ".myconfig", async () => false);
+    expect(walked.files.map((w) => w.path)).toContain(`${deep}/edge.md`);
+    expect(walked.completed).toBe(true);
+  });
 });
 
 describe("TD4.3 — a root dotfile that is no longer opted in leaves scope SILENTLY", () => {
