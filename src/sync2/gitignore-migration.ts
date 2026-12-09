@@ -309,6 +309,9 @@ async function renameSourcesAway(
 async function finish(
   deps: MigrationDeps,
   sources: string[],
+  // Also owed a removal from GitHub, though not moved by this run: the
+  // files earlier runs moved aside (MigrationWalkResult.setAside).
+  setAside: string[] = [],
 ): Promise<void> {
   refuseIfRetired();
   // The owed record goes FIRST, before the done marker: the proposal that
@@ -322,7 +325,7 @@ async function finish(
   // nested `.gitignore` files would stay on the remote forever, which is
   // the one thing the deletion step exists to prevent.
   const prior = await readDoneMarker(deps);
-  const pending = new Set([...(prior?.remotePending ?? []), ...sources]);
+  const pending = new Set([...(prior?.remotePending ?? []), ...sources, ...setAside]);
   const marker: DoneMarker = {
     migratedAt: deps.nowMs(),
     sources: [...new Set([...(prior?.sources ?? []), ...sources])],
@@ -511,6 +514,7 @@ export async function runMigrationFull(
     dirsScanned: walk.dirsScanned,
     dirsPruned: walk.dirsPruned,
     candidates: walk.candidates.length,
+    setAside: walk.setAside.length,
   });
 
   // What earlier runs (and the rescue above) set aside and no proposal has
@@ -525,7 +529,7 @@ export async function runMigrationFull(
       inProgressPath(deps),
       serializeMigrationList([]),
     );
-    await finish(deps, []);
+    await finish(deps, [], walk.setAside);
     return { kind: "nothing-found", ...none };
   }
 
@@ -601,7 +605,7 @@ export async function runMigrationFull(
       inProgressPath(deps),
       serializeMigrationList([]),
     );
-    await finish(deps, []);
+    await finish(deps, [], walk.setAside);
     return { kind: "nothing-found", ...none };
   }
 
@@ -634,7 +638,7 @@ export async function runMigrationFull(
   // was harmless (the tree filter drops what is not on the server) but it
   // is a path we would be asking about for no reason, and the field log
   // showed it sitting in `pending` where a reader would wonder why.
-  await finish(deps, toRename);
+  await finish(deps, toRename, walk.setAside);
 
   deps.logger?.info("gitignore migration: done", {
     sources,

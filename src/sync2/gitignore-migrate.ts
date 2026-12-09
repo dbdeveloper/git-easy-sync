@@ -209,7 +209,17 @@ export interface MigrationWalkResult {
   // find what keeps the collection from finishing — and how many more.
   // Only the first is named: a link loop yields a new path on every turn.
   stopped: { folder: string; cause: WalkStopCause; more: number } | null;
+  // `<dir>/.gitignore` for every folder holding a `<dir>/.gitignore.bak*`
+  // and no `<dir>/.gitignore`: a file an earlier collection moved aside.
+  // Its copy on GitHub is still owed a removal, and the list that said so
+  // lives in `.runtime/`, which a Reset wipes — so it is rebuilt from the
+  // disk on every run. Only a path the collection itself would move
+  // (needsMigration), never `<configDir>/plugins/.gitignore`, the one
+  // such file that is ours.
+  setAside: string[];
 }
+
+const SET_ASIDE_NAME = /^\.gitignore\.bak\d*$/;
 
 export type WalkStopCause = "could not be listed" | "more than 64 levels deep";
 
@@ -238,6 +248,7 @@ export async function findMigrationCandidates(
   deps: MigrationWalkDeps,
 ): Promise<MigrationWalkResult> {
   const candidates: MigrationCandidate[] = [];
+  const setAside = new Set<string>();
   const visited = new Set<string>();
   let dirsScanned = 0;
   let dirsPruned = 0;
@@ -276,6 +287,12 @@ export async function findMigrationCandidates(
           dir: slash === -1 ? "" : filePath.slice(0, slash),
         });
       }
+      const slash = filePath.lastIndexOf("/");
+      if (!SET_ASIDE_NAME.test(filePath.slice(slash + 1))) continue;
+      const source = `${filePath.slice(0, slash + 1)}.gitignore`;
+      if (source === `${deps.configDir}/plugins/.gitignore`) continue;
+      if (!needsMigration(source, deps.configDir) || listing.files.includes(source)) continue;
+      setAside.add(source);
     }
     for (const folder of listing.folders) {
       if (deps.links && (await deps.links.behind(folder))) continue;
@@ -295,7 +312,14 @@ export async function findMigrationCandidates(
   // the guarantee independent of the traversal — a later switch to a
   // stack must not silently invert rule precedence.
   candidates.sort(shallowestFirst);
-  return { candidates, dirsScanned, dirsPruned, completed: stopped === null, stopped };
+  return {
+    candidates,
+    dirsScanned,
+    dirsPruned,
+    completed: stopped === null,
+    stopped,
+    setAside: [...setAside].sort(),
+  };
 }
 
 // ── §8.1.3 assembling the proposal, and §8.1.4's marker format ───────

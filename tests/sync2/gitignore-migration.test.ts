@@ -39,6 +39,8 @@ import {
 } from "../../src/sync2/gitignore-invariants";
 import { beginMarker } from "../../src/sync2/gitignore-markers";
 import { MIGRATION_DEVICE_LABEL } from "../../src/sync2/conflict-siblings";
+import { wipeRuntimeDir } from "../../src/sync2/reset";
+import { deleteMigratedFromRemote, type RemoteCleanupClient } from "../../src/sync2/gitignore-remote-cleanup";
 
 const INVARIANTS_BEGIN = beginMarker("invariants");
 const FINAL_BEGIN = beginMarker("final");
@@ -934,5 +936,83 @@ describe("rules set aside in a .bak are offered by the next run that finishes", 
       fs.rmSync(path.join(root, PROPOSAL));
       expect((await runMigrationFull(deps, { force: true })).kind).toBe("nothing-found");
     });
+  });
+});
+
+// The list of what to remove from GitHub lives in `.runtime/`, which a
+// Reset wipes. The files the collection moved aside are still on disk as
+// `<dir>/.gitignore.bak*`, so every run that finishes rebuilds the list
+// from them: a `.bak` whose `<dir>/.gitignore` is gone here puts that
+// path on the list. Only GitHub's copy is then removed, and only if it
+// is there (deleteMigratedFromRemote reads the tree first).
+describe("the GitHub-removal list is rebuilt from the .bak files after a Reset", () => {
+  const cleanupClient = (treePaths: string[]) => {
+    const pushes: Array<Array<{ path: string; sha: string | null }>> = [];
+    const client: RemoteCleanupClient = {
+      getBranchHeadSha: async () => "head",
+      getCommit: async () => ({ tree: { sha: "tree" } }),
+      getRepoTree: async () => ({ files: treePaths.map((p) => ({ path: p })), truncated: false }),
+      pushCommitToBranch: async (args) => {
+        pushes.push(args.entries);
+        return { sha: "new" };
+      },
+    };
+    return { client, pushes };
+  };
+  const pending = async (deps: MigrationDeps) => (await readDoneMarker(deps))?.remotePending ?? [];
+
+  it("🔑 collection → Reset → a new run → the Sync removes the old file from GitHub", async () => {
+    const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "*.tmp\n", "a/b/.gitignore": "x/\n" });
+    expect((await runMigrationFull(deps)).kind).toBe("migrated");
+    expect(exists("a/.gitignore.bak")).toBe(true);
+
+    await wipeRuntimeDir(deps.vault, SELF); // what Reset does, before any Sync removed them
+    expect(await readDoneMarker(deps)).toBe(null);
+
+    expect((await runMigrationFull(deps)).kind).toBe("nothing-found");
+    expect((await pending(deps)).sort()).toEqual(["a/.gitignore", "a/b/.gitignore"]);
+
+    const { client, pushes } = cleanupClient(["a/.gitignore", "a/b/.gitignore", "note.md"]);
+    const r = await deleteMigratedFromRemote({ migration: deps, client, branch: "main", deviceLabel: "Mac" });
+    expect(r.outcome).toBe("deleted");
+    expect(pushes).toEqual([[{ path: "a/.gitignore", sha: null }, { path: "a/b/.gitignore", sha: null }]]);
+  });
+
+  it("`.bak2` counts the same; a path already gone from GitHub is cleared without a push", async () => {
+    const deps = setup({ ".gitignore": ROOT, "a/.gitignore.bak2": "*.tmp\n" });
+    expect((await runMigrationFull(deps)).kind).toBe("nothing-found");
+    expect(await pending(deps)).toEqual(["a/.gitignore"]);
+    const { client, pushes } = cleanupClient(["note.md"]);
+    expect((await deleteMigratedFromRemote({ migration: deps, client, branch: "main", deviceLabel: "Mac" })).outcome)
+      .toBe("nothing-on-remote");
+    expect(pushes).toEqual([]);
+  });
+
+  it("🔑 the managed files and a plugin's own folder are never put on the list", async () => {
+    const deps = setup({
+      ".gitignore": ROOT,
+      ".gitignore.bak": "x\n",
+      [`${CONFIG_DIR}/.gitignore.bak`]: "x\n",
+      [`${CONFIG_DIR}/plugins/.gitignore.bak`]: "x\n",
+      [`${PLUGIN_DIR}/.gitignore.bak`]: "x\n",
+      [`${CONFIG_DIR}/plugins/foo/.gitignore.bak`]: "x\n",
+    });
+    expect((await runMigrationFull(deps)).kind).toBe("nothing-found");
+    expect(await pending(deps)).toEqual([]);
+  });
+
+  it("a `.bak` next to a `.gitignore` that is there puts nothing on the list", async () => {
+    // `a/.gitignore` is empty: no rule to move, so it stays
+    // where it is, and it is not removed from GitHub.
+    const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "", "a/.gitignore.bak": "*.tmp\n" });
+    expect((await runMigrationFull(deps)).kind).toBe("nothing-found");
+    expect(exists("a/.gitignore")).toBe(true);
+    expect(await pending(deps)).toEqual([]);
+  });
+
+  it("only a name git would read is a source: `my.gitignore.bak` and `.gitignore.bak.old` are not", async () => {
+    const deps = setup({ ".gitignore": ROOT, "a/my.gitignore.bak": "x\n", "a/.gitignore.bak.old": "x\n" });
+    expect((await runMigrationFull(deps)).kind).toBe("nothing-found");
+    expect(await pending(deps)).toEqual([]);
   });
 });

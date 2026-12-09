@@ -1185,10 +1185,16 @@ running — the outcome would describe that other drain, and the step would push
 — and not while the plugin is waiting to reload itself (chapter 7). A collection run
 again by Check now adds its paths to the list; it never replaces it.
 
-A Reset before the removal has run loses the list with the done marker. The collection
-that runs again after the Reset finds no `.gitignore` to collect — the originals are
-`.bak` files by then — so the old files stay on GitHub until the person deletes them
-there (§2.13).
+The list is also rebuilt from the disk, because a Reset wipes it with the done marker.
+Every collection run that finishes — the first, one after a Reset, Check now — puts on
+the list `<folder>/.gitignore` for each folder that holds a `<folder>/.gitignore.bak`
+(or `.bak2`, `.bak3`…) and no `<folder>/.gitignore`: a file an earlier collection moved
+aside. Only a folder whose `.gitignore` the collection itself would move counts — never
+the four files the plugin manages, and never a plugin's own folder. Since only paths
+still on GitHub are deleted, such a path costs nothing when it is gone there already;
+a run that rebuilt the list makes the next drain read the repository's file list once.
+A `.gitignore.bak` the person made by hand counts the same: the `.gitignore` of that
+folder is then removed from GitHub, where it matches the vault, which has none.
 
 ---
 
@@ -1393,8 +1399,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   person accepts. Pinned by `tests/sync2/change-detector.test.ts`.
 - **The notice for a collection stopped between renaming the originals and saving the
   proposal** says the rules "were not saved"; the next full run offers them (§2.10).
-- **A Reset before the old `.gitignore` files were removed from GitHub** leaves them
-  there (§2.10); the person deletes them on GitHub by hand.
 
 ---
 
@@ -1514,7 +1518,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   folder is an error), `tests/sync2/gitignore-migrate.test.ts` (the walk names where it stopped),
   `tests/sync2/gitignore-migration.test.ts` (including stops at every step; rules set
   aside in a `.bak` offered by the next run that finishes — after a refusal, a walk that
-  could not finish, an error, a stall, a power loss after each write),
+  could not finish, an error, a stall, a power loss after each write; "the GitHub-removal
+  list is rebuilt from the .bak files after a Reset"),
   `tests/sync2/gitignore-remote-cleanup.test.ts`,
   `tests/main-remote-cleanup-gate.test.ts`.
 - **Folders and `.gitkeep`.** `tests/sync2/gitkeep-plan.test.ts`,
