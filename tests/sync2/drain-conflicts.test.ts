@@ -1226,7 +1226,7 @@ describe("drain conflict lifecycle (§VIII C + E.1-E.5 + J.1/J.6 + L.3)", () => 
         await cleanSyntheticConflicts({
           vault: vault as never,
           store: conflictStore,
-          scope: { configDir: ".obsidian", syncConfigDir: () => true, enterDotFolder: async () => false },
+          scope: { configDir: ".obsidian", syncConfigDir: () => true, enterFolder: async (folder: string, isTarget: boolean) => isTarget || !folder.slice(folder.lastIndexOf("/") + 1).startsWith(".") },
         });
         survivedAtBirth.push(fs.existsSync(path.join(dir, copyPath)));
       };

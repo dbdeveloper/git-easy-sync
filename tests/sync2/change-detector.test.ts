@@ -1645,9 +1645,148 @@ describe("pass 3 — walkDotDir: only what was opted in, and no way to hang", ()
     writeFile(f.root, `${deep}/edge.md`, "x");
     writeFile(f.root, ".gitignore", "!/.myconfig/\n");
     const { walkDotDir } = await import("../../src/sync2/dot-space");
-    const walked = await walkDotDir(f.vault as never, ".myconfig", async () => false);
+    const walked = await walkDotDir(f.vault as never, ".myconfig", async () => true);
     expect(walked.files.map((w) => w.path)).toContain(`${deep}/edge.md`);
     expect(walked.completed).toBe(true);
+  });
+});
+
+// A link to a folder, on the computer. Obsidian's adapter lists through
+// a link (the mock does too, on "desktop"); the walk must survive a loop,
+// must not list a second name for files the vault already syncs, and must
+// follow a link to a folder outside the vault. Built with real links on
+// disk and the production probe.
+describe("a link to a folder, on the computer", () => {
+  let root: string;
+  let vault: Vault;
+  let store: FileBaselinesStore;
+  let detector: ChangeDetector;
+  let incomplete: string[];
+  const outside: string[] = [];
+
+  const make = async (tag = ""): Promise<void> => {
+    root = path.join(os.tmpdir(), `change-detector-links-${tag}${crypto.randomBytes(4).toString("hex")}`);
+    fs.mkdirSync(path.join(root, CONFIG_DIR), { recursive: true });
+    root = fs.realpathSync(root);
+    vault = new Vault(root);
+    const hot = new HotMetadataStore({ vault: vault as unknown as import("obsidian").Vault, selfPluginId: SELF_PLUGIN_ID });
+    await hot.load();
+    store = new FileBaselinesStore({ vault: vault as unknown as import("obsidian").Vault, selfPluginId: SELF_PLUGIN_ID });
+    incomplete = [];
+    const { desktopLinkProbe } = await import("../../src/sync2/link-check");
+    detector = new ChangeDetector({
+      vault: vault as unknown as import("obsidian").Vault,
+      hotMeta: hot,
+      baselines: store,
+      gi: new GI(root),
+      configDir: CONFIG_DIR,
+      selfPluginId: SELF_PLUGIN_ID,
+      vaultRoot: root,
+      syncConfigDir: () => true,
+      logWalkIncomplete: (t) => incomplete.push(t),
+      linkProbe: desktopLinkProbe(root),
+    } as ConstructorParameters<typeof ChangeDetector>[0]);
+    writeFile(root, ".gitignore", "!/.myconfig/\n");
+  };
+  afterEach(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    for (const d of outside.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+  const link = (target: string, at: string): void => fs.symlinkSync(target, path.join(root, at), "dir");
+  const paths = async (): Promise<string[]> => (await detector.findChanges()).map((c) => c.path).sort();
+  const syncable = async (p: string): Promise<boolean> => {
+    const scope = await detector.beginScan();
+    try {
+      return await detector.checkSyncable(p, scope);
+    } finally {
+      detector.endScan(scope);
+    }
+  };
+  const withBaseline = async (rel: string, content: string): Promise<void> => {
+    const st = fs.statSync(path.join(root, rel));
+    await store.set(rel, { baselineSha: await shaOf(content), mtime: st.mtimeMs, size: st.size });
+  };
+
+  it("🔑 a loop inside an opted-in folder: each file is listed once, and the walk finishes", async () => {
+    await make();
+    writeFile(root, ".myconfig/note.md", "n");
+    link(path.join(root, ".myconfig"), ".myconfig/loop");
+    expect(await paths()).toEqual([".gitignore", ".myconfig/note.md"]);
+    expect(incomplete).toEqual([]);
+  });
+
+  it("🔑 a link into the vault: the files behind it are not listed, and a baseline there is not read as deleted", async () => {
+    await make();
+    writeFile(root, "Notes/a.md", "a");
+    writeFile(root, ".myconfig/own.md", "o");
+    link(path.join(root, "Notes"), ".myconfig/notes");
+    // An older listing went through the link and gave `a.md` a baseline
+    // under the link's name.
+    await withBaseline(".myconfig/notes/a.md", "a");
+    writeFile(root, "Notes/b.md", "b");
+    const out = await detector.findChanges();
+    const listed = out.map((c) => c.path);
+    expect(listed).toContain("Notes/b.md");
+    expect(listed).toContain(".myconfig/own.md");
+    // Neither the new file nor the old one under the link's name: no
+    // addition, no deletion — the baseline leaves without a word.
+    expect(listed.filter((p) => p.startsWith(".myconfig/notes/"))).toEqual([]);
+    expect(await store.get(".myconfig/notes/a.md")).toBeUndefined();
+    expect(incomplete).toEqual([]);
+  });
+
+  it("🔑 the drain's question: a path behind a skipped link is not synchronized, without any walk", async () => {
+    await make();
+    writeFile(root, "Notes/a.md", "a");
+    fs.mkdirSync(path.join(root, ".myconfig"));
+    link(path.join(root, "Notes"), ".myconfig/notes");
+    link(path.join(root, ".myconfig"), ".myconfig/loop");
+    expect(await syncable(".myconfig/notes/a.md")).toBe(false);
+    expect(await syncable(".myconfig/notes/new.md")).toBe(false);
+    expect(await syncable(".myconfig/loop/x.md")).toBe(false);
+    expect(await syncable(".myconfig/x.md")).toBe(true);
+  });
+
+  it("a link to the vault root itself is skipped", async () => {
+    await make();
+    writeFile(root, ".myconfig/note.md", "n");
+    writeFile(root, "Notes/a.md", "a");
+    link(root, ".myconfig/up");
+    expect(await paths()).toEqual([".gitignore", ".myconfig/note.md", "Notes/a.md"]);
+    expect(incomplete).toEqual([]);
+  });
+
+  it("🔑 a link to a folder outside the vault is followed: its files are listed and synchronized", async () => {
+    await make();
+    const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ges-ext-")));
+    outside.push(ext);
+    fs.writeFileSync(path.join(ext, "x.md"), "x");
+    fs.mkdirSync(path.join(root, ".myconfig"));
+    link(ext, ".myconfig/ext");
+    expect(await paths()).toEqual([".gitignore", ".myconfig/ext/x.md"]);
+    expect(await syncable(".myconfig/ext/x.md")).toBe(true);
+  });
+
+  it("a vault whose path has `й` in it: a link into it is still skipped, a plain folder `й` is walked", async () => {
+    await make("й-");
+    writeFile(root, "Notes/a.md", "a");
+    writeFile(root, ".myconfig/й/b.md", "b");
+    link(path.join(root, "Notes"), ".myconfig/notes");
+    expect(await paths()).toEqual([".gitignore", ".myconfig/й/b.md", "Notes/a.md"]);
+  });
+
+  it("today: a link whose target is gone fails the listing — the walk is unfinished, nothing is read as deleted", async () => {
+    // Obsidian's own list stats every entry with no try, so one dangling
+    // link fails the listing of its folder (mock-obsidian-platform pins
+    // it). The walk then counts as unfinished on every Commit until the
+    // link is removed or mended.
+    await make();
+    writeFile(root, ".myconfig/note.md", "n");
+    await withBaseline(".myconfig/note.md", "n");
+    fs.symlinkSync(path.join(root, "nowhere"), path.join(root, ".myconfig/dangling"));
+    const out = await detector.findChanges();
+    expect(out.filter((c) => c.kind === "deleted")).toEqual([]);
+    expect(incomplete).toEqual([".myconfig"]);
   });
 });
 
@@ -3291,7 +3430,7 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
       await f.detector.mayEnterDotFolder(runtime).then((v) => expect(v).toBe(false));
       // (the Commit would rewrite our .gitignore first; the walk alone:)
       const { walkDotDir } = await import("../../src/sync2/dot-space");
-      await walkDotDir(f.vault as never, CONFIG_DIR, (d) => f.detector.mayEnterDotFolder(d));
+      await walkDotDir(f.vault as never, CONFIG_DIR, f.detector.folderQuestion());
       expect(seen).not.toContain(runtime);
     });
 

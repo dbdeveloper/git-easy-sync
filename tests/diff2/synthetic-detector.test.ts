@@ -645,7 +645,9 @@ describe("§24 + §4.3 — the gate and the badge are TRACKED-only", () => {
 
 describe("§4.3.1 п.1 — the SLOW branch reaches dot-space the index cannot see", () => {
   let fx: ReturnType<typeof fixture>;
-  const opts = { configDir: CONFIG_DIR, syncConfigDir: () => true, enterDotFolder: async () => false };
+  // The walk without a matcher or links: targets walked, ordinary folders
+  // entered, dot-folders not.
+  const opts = { configDir: CONFIG_DIR, syncConfigDir: () => true, enterFolder: async (folder: string, isTarget: boolean) => isTarget || !folder.slice(folder.lastIndexOf("/") + 1).startsWith(".") };
 
   beforeEach(async () => {
     fx = fixture();
@@ -749,13 +751,13 @@ describe("§4.3.1 п.1 — the SLOW branch reaches dot-space the index cannot se
       await syntheticFromDotSpace(
         fx.vault as unknown as import("obsidian").Vault,
         fx.store,
-        { configDir: CONFIG_DIR, syncConfigDir: () => false, enterDotFolder: async () => false },
+        { configDir: CONFIG_DIR, syncConfigDir: () => false, enterFolder: async (folder: string, isTarget: boolean) => isTarget || !folder.slice(folder.lastIndexOf("/") + 1).startsWith(".") },
       ),
     ).toEqual([]);
   });
 
   it("a dot-folder inside a walked one is entered exactly when the Commit would enter it", async () => {
-    // The list asks the Commit's own question (enterDotFolder), so a copy
+    // The list asks the Commit's own question (enterFolder), so a copy
     // in a dot-folder the rules bring back is findable, and one in a
     // dot-folder nobody brought back is not.
     writeFile(fx.root, ".gitignore", "!/.myconfig/\n");
@@ -768,13 +770,14 @@ describe("§4.3.1 п.1 — the SLOW branch reaches dot-space the index cannot se
     const asked: string[] = [];
     const found = await syntheticFromDotSpace(fx.vault as unknown as import("obsidian").Vault, fx.store, {
       ...opts,
-      enterDotFolder: async (folder) => {
+      enterFolder: async (folder, isTarget) => {
         asked.push(folder);
-        return folder === ".myconfig/.in";
+        return isTarget || folder === ".myconfig/.in";
       },
     });
     expect(found.map((e) => e.siblingPath)).toEqual([sibIn]);
-    expect(asked.sort()).toEqual([".myconfig/.in", ".myconfig/.out"]);
+    // (each walk target is asked first: the settings folder too)
+    expect(asked.sort()).toEqual([".myconfig", ".myconfig/.in", ".myconfig/.out", CONFIG_DIR].sort());
   });
 });
 

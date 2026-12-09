@@ -250,16 +250,20 @@ export interface WalkedFile {
 // dragging the scan's lifecycle (`beginScan`, the opt-in set) into the
 // UI layer.
 //
-// A dot-SUBdirectory is entered exactly when `enterDotFolder` says so,
-// and the callers ask the matcher: would git enter it? That is the same
-// answer that decides whether the files in it are synchronized, so a
-// file the question lets in is a file this walk lists — never
-// "synchronized but not found", which a Commit reads as a deletion. Root
-// `.*/` keeps a dot-folder out at any depth until a rule brings it back
-// (`!.foo/` in `<configDir>/.gitignore`, say); a dot-folder that is a
-// walk target of its own is left to its own walk (the callers' predicate
-// says no), so nothing is listed twice. `.git` is never entered: git
-// never tracks what is in it.
+// Every folder is entered exactly when `enterFolder` says so — the target
+// itself first (`isTarget`), then each folder below it. The callers ask
+// two things (ChangeDetector.mayEnterFolder). Is the folder, or one above
+// it, a link the walks do not go through (link-check.ts: a loop, a second
+// name for a folder of the vault)? And, for a dot-folder inside the
+// target, would git enter it — the matcher's answer, the same one that
+// decides whether the files in it are synchronized, so a file the
+// question lets in is a file this walk lists: never "synchronized but not
+// found", which a Commit reads as a deletion. Root `.*/` keeps a
+// dot-folder out at any depth until a rule brings it back (`!.foo/` in
+// `<configDir>/.gitignore`, say); a dot-folder that is a walk target of
+// its own is left to its own walk (the callers' predicate says no), so
+// nothing is listed twice. `.git` is never entered: git never tracks what
+// is in it.
 //
 // Reports whether it FINISHED. The push side's Pass-2 belt needs that
 // per target: an interrupted walk leaves its subtree unvisited, and
@@ -267,7 +271,7 @@ export interface WalkedFile {
 export async function walkDotDir(
   vault: Vault,
   prefix: string,
-  enterDotFolder: (folder: string) => Promise<boolean>,
+  enterFolder: (folder: string, isTarget: boolean) => Promise<boolean>,
 ): Promise<{ files: WalkedFile[]; completed: boolean }> {
   const out: WalkedFile[] = [];
   // Cycle safety (§4.1 MUST-FIX). A symlink loop (`a/link -> a`,
@@ -284,6 +288,9 @@ export async function walkDotDir(
   // a baseline down there must not read as a deletion (§3.3).
   let cut = false;
   try {
+    // A target the walks do not go into is not listed, and that is a
+    // finished answer: nothing in it is synchronized here.
+    if (!(await enterFolder(prefix, true))) return { files: [], completed: true };
     while (stack.length > 0) {
       const dir = stack.pop() as string;
       if (visited.has(dir)) continue;
@@ -304,10 +311,8 @@ export async function walkDotDir(
       }
       for (const folder of folders) {
         const name = folder.slice(folder.lastIndexOf("/") + 1);
-        if (name.startsWith(".")) {
-          if (name === ".git") continue;
-          if (!(await enterDotFolder(folder))) continue;
-        }
+        if (name === ".git") continue;
+        if (!(await enterFolder(folder, false))) continue;
         stack.push(folder);
       }
     }

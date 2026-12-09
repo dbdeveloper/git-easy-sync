@@ -373,4 +373,47 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
       expect(r.stopped).toBeNull();
     });
   });
+
+  // A link to a folder, on the computer: Obsidian's list goes through it
+  // (the mock does too). The walk skips the links the Commit's walk skips
+  // (link-check.ts): a loop, a second name for a folder of the vault.
+  describe("a link to a folder, on the computer", () => {
+    const withLinks = async (vault: Vault) => {
+      const { createLinkCheck, desktopLinkProbe } = await import("../../src/sync2/link-check");
+      return findMigrationCandidates({
+        vault: vault as unknown as import("obsidian").Vault,
+        configDir: CONFIG_DIR,
+        dirIgnored: () => false,
+        links: createLinkCheck(desktopLinkProbe(fs.realpathSync(root))!),
+      });
+    };
+
+    it("🔑 a loop in an ordinary folder: the walk finishes, and each .gitignore is collected once", async () => {
+      const vault = vaultWith({ "Notes/.gitignore": "x\n", "Notes/a.md": "a" });
+      fs.symlinkSync(path.join(root, "Notes"), path.join(root, "Notes/loop"), "dir");
+      const r = await withLinks(vault);
+      expect(r.stopped).toBeNull();
+      expect(r.completed).toBe(true);
+      expect(r.candidates.map((c) => c.path)).toEqual(["Notes/.gitignore"]);
+    });
+
+    it("a link to another folder of the vault: its .gitignore is collected under its own name only", async () => {
+      const vault = vaultWith({ "Notes/.gitignore": "x\n", "Other/b.md": "b" });
+      fs.symlinkSync(path.join(root, "Notes"), path.join(root, "Other/notes"), "dir");
+      const r = await withLinks(vault);
+      expect(r.completed).toBe(true);
+      expect(r.candidates.map((c) => c.path)).toEqual(["Notes/.gitignore"]);
+    });
+
+    it("without the check (a phone has no links): the loop does not let the walk finish", async () => {
+      // Which stop comes first is the system's: macOS gives up resolving a
+      // path after 32 links (ELOOP, "could not be listed"), before the
+      // walk's own 64 levels.
+      const vault = vaultWith({ "Notes/a.md": "a" });
+      fs.symlinkSync(path.join(root, "Notes"), path.join(root, "Notes/loop"), "dir");
+      const r = await walk(vault);
+      expect(r.completed).toBe(false);
+      expect(r.stopped?.folder.startsWith("Notes/loop/loop")).toBe(true);
+    });
+  });
 });

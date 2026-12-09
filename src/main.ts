@@ -3,6 +3,7 @@
 // AGPL-3.0 — see LICENSE.
 
 import { cleanSyntheticConflicts, type DotSpaceScope } from "./sync2/synthetic-conflicts";
+import { createLinkCheck, desktopLinkProbe } from "./sync2/link-check";
 import type { SyntheticCopy } from "./sync2/conflict-model";
 import {
   App,
@@ -1686,6 +1687,9 @@ export default class GitHubSyncPlugin extends Plugin {
       // target keeps failing is this line.
       logWalkIncomplete: (target) =>
         this.logger.warn("dot-space walk did not complete", { target }),
+      // Folder links (link-check.ts): only a computer has them, and only a
+      // computer has Node to ask the disk about them.
+      linkProbe: Platform.isDesktopApp && vaultRoot !== "" ? desktopLinkProbe(vaultRoot) : null,
       // COMMIT-PASS-PERF Крок 1: hash candidates in the worker, not on
       // the UI thread (constructed above, before this detector) — and
       // MOVE the bytes there and back rather than clone them.
@@ -1719,7 +1723,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // first (Sync2Manager). Lazy: the analyzer is built later in onload.
       conflictBaseSha: (p: string) => this.conflictAnalyzer?.conflictBaseShaFor(p),
     });
-    this.enterDotFolder = (folder) => detector.mayEnterDotFolder(folder);
+    this.folderQuestion = () => detector.folderQuestion();
     // DOT-FILES §8.0 — which managed .gitignore files are, right now,
     // exactly what we seeded. The drain uses them as fake ancestors so
     // a repo's own .gitignore is adopted instead of conflicting.
@@ -2570,6 +2574,8 @@ export default class GitHubSyncPlugin extends Plugin {
     // Vault-relative mode ("" root), so the reader gets the same paths the
     // adapter takes.
     const gi = new GI("", undefined, () => true);
+    const basePath = (this.app.vault.adapter as unknown as { basePath?: string }).basePath ?? "";
+    const linkProbe = Platform.isDesktopApp && basePath !== "" ? desktopLinkProbe(basePath) : null;
     const reader = async (
       abs: string,
     ): Promise<{ content: string; mtime: number } | null> => {
@@ -2594,6 +2600,9 @@ export default class GitHubSyncPlugin extends Plugin {
         await gi.preloadAsync(`${relDir}/.gitignore`, reader);
         return gi.dirIgnored(relDir);
       },
+      // The links the Commit's walk does not go through (link-check.ts):
+      // one check for this run, on a computer only.
+      links: linkProbe !== null ? createLinkCheck(linkProbe) : null,
       nowMs: () => Date.now(),
       enforce: async () => {
         await this.invariants?.enforce();
@@ -4994,18 +5003,18 @@ export default class GitHubSyncPlugin extends Plugin {
   // opted into "sync on startup" — pushing whatever they had queued
   // last time is the obvious right thing.
   private dotSpaceScope(): DotSpaceScope {
+    const ask = this.folderQuestion !== null ? this.folderQuestion() : null;
     return {
       configDir: this.app.vault.configDir,
       syncConfigDir: () => this.settings.syncConfigDir ?? true,
       // The Commit's own answer, so the conflict-copy list walks exactly
-      // where the Commit does. Before the engine is up: no dot-folder
-      // inside a walked one is entered.
-      enterDotFolder: (folder) =>
-        this.enterDotFolder !== null ? this.enterDotFolder(folder) : Promise.resolve(false),
+      // where the Commit does; one link check per listing. Before the
+      // engine is up nothing is walked.
+      enterFolder: ask !== null ? ask : () => Promise.resolve(false),
     };
   }
   // Set once the engine's ChangeDetector exists (initSync2).
-  private enterDotFolder: ((folder: string) => Promise<boolean>) | null = null;
+  private folderQuestion: (() => (folder: string, isTarget: boolean) => Promise<boolean>) | null = null;
 
   // THE cleanup of synthetic conflict copies (sync2/synthetic-conflicts.ts):
   // at plugin start, when the Diff Panel opens and on Ctrl/Cmd+R in it.

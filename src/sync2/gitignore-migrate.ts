@@ -147,6 +147,7 @@ export function translateFile(content: string, dir: string): string[] {
 // ── §8.1.1a the walk ────────────────────────────────────────────────
 
 import type { Vault } from "obsidian";
+import type { LinkCheck } from "./link-check";
 
 export interface MigrationCandidate {
   // Vault-relative path of the source file, e.g. "a/b/.gitignore".
@@ -181,6 +182,12 @@ export interface MigrationWalkDeps {
   // is worse than none. Counting what we actually count is the only
   // number we can stand behind.
   onProgress?: (dirsScanned: number) => void;
+  // Folder links on the computer (link-check.ts): a folder the walks do
+  // not go through — a loop, a second name for a folder of the vault — is
+  // not entered, so a loop cannot keep the walk from finishing and a
+  // `.gitignore` is not collected twice. Absent or null = no links, as on
+  // a phone.
+  links?: LinkCheck | null;
 }
 
 export interface MigrationWalkResult {
@@ -271,6 +278,7 @@ export async function findMigrationCandidates(
       }
     }
     for (const folder of listing.folders) {
+      if (deps.links && (await deps.links.behind(folder))) continue;
       if (await deps.dirIgnored(folder)) {
         // Not entered at all — which is both the cost saving and the
         // correctness: git does not read a `.gitignore` in here, so its

@@ -292,11 +292,23 @@ not in it, so the Commit looks for them itself:
   next Commit. A dot-folder that is opted in by a rule of its own is listed as a folder
   of its own, not again from the folder above it. A `.git` folder is never entered
   (git never tracks what is in it), and neither are this plugin's records,
-  `<configDir>/plugins/git-easy-sync/.runtime/`, whatever the rules say. It remembers
-  the folders it has seen, so a link that loops
-  back cannot make it run forever, and it stops at 64 levels below the folder. What
-  lies deeper is not listed, so the listing then counts as unfinished (below): no file
-  down there is recorded as deleted.
+  `<configDir>/plugins/git-easy-sync/.runtime/`, whatever the rules say. It stops at 64
+  levels below the folder. What lies deeper is not listed, so the listing then counts
+  as unfinished (below): no file down there is recorded as deleted.
+
+**Folder links, on a computer.** Obsidian lists through a link to a folder, so the
+listing would walk one like a folder of its own. It does not go through a link whose
+real folder is one of the folders above it, contains one of them, or lies inside one —
+the vault itself included — nor through a link that leads nowhere. That covers a loop,
+a link to a folder above the vault, and a second name for a folder of the vault, whose
+files already travel under their own name. A link to a folder outside the vault is
+followed, and its files travel under the link's name. A path behind a skipped link is
+not synchronized on this device: the Commit neither sends nor deletes it, and the drain
+writes nothing through the link, since a write there would change the real folder.
+Whether a folder is a link is asked of the disk, once per folder in each Commit or
+drain; for a path GitHub reports, the drain asks the same thing, so the two agree. The
+check costs about 9 µs per path under an opted-in folder, measured on a computer (about
+0.2 s for 20 000 paths and 1.9 s for 200 000). A phone has no links and does no check.
 
 If a listing fails part-way, the Commit knows exactly which folder's listing did not
 finish, logs "dot-space walk did not complete" (the code's word for dot-paths is
@@ -1065,7 +1077,9 @@ simply ignored, the files they kept private would start to travel. So, once, the
    dot-folder only when the root rules let git into it. Whether a folder is excluded is
    judged as git would, by every `.gitignore` on the way. A `.gitignore` inside an
    excluded folder is one git never reads, so it is not collected: moving its rules to
-   the root would switch on rules that never applied. If the walk cannot finish — a
+   the root would switch on rules that never applied. On a computer the walk skips the
+   folder links the Commit's listing skips (§2.3), so a loop cannot keep it from
+   finishing and a `.gitignore` is not collected twice. If the walk cannot finish — a
    folder cannot be listed, or it is more than 64 levels deep — the collection is not
    marked as done, because a `.gitignore` it missed must not be forgotten for good. It
    then runs again with every run that reaches the gate, and the run goes on once the
@@ -1333,8 +1347,24 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   something in it — even only a `.DS_Store` (§2.11). It goes for good once it is deleted
   on the device that held something.
 
+- **A path behind a skipped folder link is not synchronized on the computer that has
+  the link** (§2.3), in either direction. Another device without the link syncs the same
+  path normally.
+- **A link whose target is gone fails the listing of its folder** (§2.3): Obsidian's own
+  listing does not survive it, so that folder's listing is unfinished on every Commit
+  and no deletion under it is recorded until the link is removed or mended.
+
 ### Open — how the code behaves now, not decided as intended
 
+- **Two links to one folder outside the vault are both followed** (§2.3): its files
+  travel under both names. Obsidian's own index follows only the first.
+- **The start-up check for an interrupted write walks the whole vault through every
+  folder link**, with no depth stop (`AtomicWriteRecovery`, chapter 6). Only the system's
+  own limit on links in one path (32 on macOS) ends a loop; a folder with two links back
+  to itself makes that walk branch at every level.
+- **The drain can write through a link to a folder in an ordinary folder.** Obsidian's
+  index hides the files behind such a link (§2.3 covers dot-paths only), but a path under
+  it that GitHub reports is still written.
 - **Widening looks forward** (§2.9). A file changed on GitHub while it was outside this
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
@@ -1426,7 +1456,15 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   "scope belongs to the OPERATION, not to the detector", the held folder, "files kept
   out by a .gitignore rule are named in the log, once", and the listing of opted-in
   folders ("pass 3 — walkDotDir…", "PER TARGET…", "reports the incomplete target…", a
-  tree deeper than 64 levels counting as unfinished, one exactly 64 deep listed in full).
+  tree deeper than 64 levels counting as unfinished, one exactly 64 deep listed in full);
+  "a link to a folder, on the computer" (real links on disk: a loop listed once and
+  finished, a link into the vault neither listed nor read as deleted, the drain's
+  question without a walk, a link to the vault root, a link outside the vault followed,
+  a vault path with `й`, a dangling link). `tests/sync2/link-check.test.ts`: the rule over
+  a described disk (into the vault, above it, outside and a loop inside it, a whole
+  segment only, unresolvable, an ordinary folder above, one disk question per folder).
+  `tests/sync2/gitignore-migrate.test.ts` "a link to a folder, on the computer": the
+  collection's walk over a loop and a second name.
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out

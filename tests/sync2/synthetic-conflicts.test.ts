@@ -57,7 +57,7 @@ describe("cleanSyntheticConflicts", () => {
   const cleanDeps = () => ({
     vault: vault as unknown as import("obsidian").Vault,
     store,
-    scope: { configDir: CONFIG_DIR, syncConfigDir: () => true, enterDotFolder: async () => false },
+    scope: { configDir: CONFIG_DIR, syncConfigDir: () => true, enterFolder: async (folder: string, isTarget: boolean) => isTarget || !folder.slice(folder.lastIndexOf("/") + 1).startsWith(".") },
     // Removals are WARN since 2026-10-24; the tests pin the reason text.
     logger: {
       info: (message: string, data?: unknown) => logs.push({ message, data }),
