@@ -912,17 +912,17 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
           });
 
     // ── .gitignore ──────────────────────────────────────────────────
-    // Its own section (owner, 2026-09-27). The text says ONE thing on
-    // purpose: this plugin reads the vault's ROOT .gitignore. The managed
-    // files under the config folder are not mentioned — Obsidian hides that
-    // folder from the user anyway, so naming them here would explain
-    // something the user cannot see. They belong in the docs.
+    // Its own section (owner, 2026-09-27). The text names the vault's ROOT
+    // .gitignore and the ones the plugin keeps in the config folder (owner,
+    // 2026-12-09): the plugin reads those too, so "no other" was not true.
     new Setting(containerEl).setName(".gitignore").setHeading();
 
     new Setting(containerEl)
-      .setName("Rules live in ONE file")
+      .setName("Rules live in the root file")
       .setDesc(
-        "This plugin reads the .gitignore in your vault's ROOT and no other. " +
+        `This plugin reads the .gitignore in your vault's ROOT and the ones ` +
+          `it keeps in ${this.app.vault.configDir}/, not the ones in your note ` +
+          `folders. ` +
           "Plain git reads a .gitignore in every folder, so rules written " +
           "deeper in the tree would apply for git and be ignored here — " +
           "which is why they get collected into the root file instead. " +
@@ -937,9 +937,9 @@ export default class GitHubSyncSettingsTab extends PluginSettingTab {
           "translate their rules into root-anchored form, and offer them as " +
           "a change to the root .gitignore for you to review. The originals " +
           "are renamed to .bak — nothing is deleted. Runs once by itself " +
-          "after install. After that only the root .gitignore counts: a " +
-          ".gitignore added to a folder later, or one in a folder you stop " +
-          "excluding, does nothing and is not noticed until you press this.",
+          "after install. After that a .gitignore added to a note folder " +
+          "later, or one in a folder you stop excluding, does nothing and " +
+          "is not noticed until you press this.",
       )
       .addButton((button) =>
         button.setButtonText("Check now").onClick(async () => {

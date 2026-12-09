@@ -576,9 +576,7 @@ export function migrationReportText(
           }
         : {
             title: "No problems with .gitignore files",
-            body:
-              "Every .gitignore rule in this vault lives in the root file, " +
-              "which is the only one this plugin reads. Nothing to do.",
+            body: "No .gitignore files outside the root need collecting. Nothing to do.",
             resolvePath: null,
           };
     case "resumed":

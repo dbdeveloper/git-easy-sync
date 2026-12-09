@@ -652,16 +652,16 @@ jerks.
 
 ### `.gitignore`
 
-This plugin reads the `.gitignore` in your vault's **root** and no other. Plain git
-reads one in every folder, so rules written deeper in the tree would apply for git and
-be invisible here — which is why the plugin offers to collect them into the root file
-instead.
+This plugin reads the `.gitignore` in your vault's **root** and the ones it keeps inside
+`.obsidian/`, not the ones in your note folders. Plain git reads one in every folder, so
+rules written deeper in the tree would apply for git and be invisible here — which is
+why the plugin offers to collect them into the root file instead.
 
-**One `.gitignore` for the whole vault.** After that first collection, the root
-`.gitignore` alone decides what syncs. (The plugin also keeps a few of its own inside
-`.obsidian/`; you normally need not touch them.) Keep this in mind:
+**One `.gitignore` for your notes.** After that first collection, the root `.gitignore`
+decides what syncs among your notes. (The ones inside `.obsidian/` are the plugin's; you
+normally need not touch them.) Keep this in mind:
 
-- A `.gitignore` you put into a subfolder **later** has no effect, and the plugin does
+- A `.gitignore` you put into a note folder **later** has no effect, and the plugin does
   **not** notice it by itself. Press **Check now** (below) to collect it.
 - An old `.gitignore` inside a folder that a rule above already excludes is left where it
   is: git never reads it, so its rules do nothing today, and collecting them would switch
