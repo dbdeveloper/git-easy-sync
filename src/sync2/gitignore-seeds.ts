@@ -38,11 +38,11 @@
 // константним значенням") — it never adopts a remote version, so it
 // has nothing to negotiate and needs no ancestor.
 //
-// Storage model mirrors invariant-state.ts: a PLAIN write into
-// `.runtime/`, no atomic protocol. Losing or corrupting this file
-// costs at most one manufactured conflict on a first sync, never data
-// — and a torn read degrades to "no markers", which is the
-// conservative direction (ordinary rules, nothing silently adopted).
+// Storage model: a PLAIN write into `.runtime/`, no atomic protocol.
+// Losing or corrupting this file costs at most one manufactured
+// conflict on a first sync, never data — and a torn read degrades to
+// "no markers", which is the conservative direction (ordinary rules,
+// nothing silently adopted).
 
 import { normalizePath, type Vault } from "obsidian";
 

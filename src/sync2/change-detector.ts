@@ -113,11 +113,11 @@ export async function isSyncable(
   // the drain (STEP1 / STEP2 in drain.ts).
   if (CONFLICT_SIBLING_PATTERN.test(path)) return false;
   // D6 (DOT-FILES §3.2 step 4): a `.gitignore` is syncable only where it
-  // is HONOURED. `gi` consults exactly three locations — root,
-  // `<configDir>`, `<configDir>/plugins/*` (D5) — so a `.gitignore`
-  // anywhere else is a control file we do not execute. Syncing one would
-  // ship a file that looks like it governs something and does not, on
-  // every device that receives it.
+  // is HONOURED. `gi` consults exactly four places — root,
+  // `<configDir>`, `<configDir>/plugins` and each plugin's own folder
+  // (D5) — so a `.gitignore` anywhere else is a control file we do not
+  // execute. Syncing one would ship a file that looks like it governs
+  // something and does not, on every device that receives it.
   //
   // This is a BACKSTOP, not the mechanism: the anchored `!/.gitignore`
   // in the managed sections already hides nested ones through the
@@ -183,7 +183,7 @@ export function isOrdinaryFolderGitkeep(path: string): boolean {
   return !isDotPath(path.slice(0, slash));
 }
 
-// True for a `.gitignore` outside the three locations D5 reads.
+// True for a `.gitignore` outside the four places D5 reads.
 //
 // Derived from `isWhitelistedGitignoreDir`, not restated: that function
 // answers about a DIRECTORY level and this one about a FILE path, which

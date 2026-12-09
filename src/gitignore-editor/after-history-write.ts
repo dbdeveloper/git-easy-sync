@@ -5,7 +5,9 @@
 // A version saved from History over the ROOT .gitignore (e.g. its empty
 // "deleted" side) gets the plugin's managed blocks back AT ONCE (owner,
 // 2026-10-08) — not at the next Sync, which with manual sync may be far
-// away. Only the root one: it is the only .gitignore the plugin reads.
+// away. Only the root one: History opens no other .gitignore — it is
+// opened from the file menu and for the active note, neither of which
+// offers a dot-path, and from Settings for the root file.
 
 export async function enforceIfRootGitignore(
   path: string,

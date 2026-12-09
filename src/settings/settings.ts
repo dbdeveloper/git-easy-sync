@@ -142,9 +142,9 @@ export interface GitHubSyncSettings {
   // Default `false`: explicit opt-in. Obsidian configs include
   // workspace state, theme settings, and plugin install state — many
   // users (especially multi-device users) don't want one machine's
-  // layout to overwrite another's. The two invariant gitignores
-  // still sync regardless so shared rules (denylist, plugin-folder
-  // allowlist) converge across devices.
+  // layout to overwrite another's. The root .gitignore still syncs
+  // regardless, so shared rules converge across devices;
+  // <configDir>/.gitignore travels only between devices with this on.
   syncConfigDir?: boolean;
 
   // Pull-side + click-time text canonicalization (CRLF→LF, BOM strip,
@@ -196,13 +196,11 @@ export interface GitHubSyncSettings {
 // with ten machines on one repo, turning it on for two of them is the
 // whole point, and a shared line is for everyone or for no one.
 //
-// The value is MATERIALISED as `<configDir>/plugins/.gitignore` rather
-// than enforced by a hardcoded gate. That placement is load-bearing: it
-// sits one level ABOVE the plugin folders, so a plugin's own
-// `.gitignore` speaks last and can overrule the switch in either
-// direction — which is intended behaviour, not a leak. (A hardcoded
-// gate like `syncConfigDir` returns before the matcher is consulted and
-// could not be overruled at all.)
+// The value is written into `<configDir>/plugins/.gitignore`, so git
+// agrees, and enforced by an unconditional rule of `isSyncable` too:
+// off, no plugin's data.json travels, whatever any .gitignore says. That file sits one
+// level ABOVE the plugin folders, so with the switch on a plugin's own
+// `.gitignore` speaks last and can still keep its data.json out.
 
 export const DEFAULT_SETTINGS: GitHubSyncSettings = {
   githubToken: "",

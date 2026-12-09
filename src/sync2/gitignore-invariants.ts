@@ -72,9 +72,10 @@ export const FINAL_END = endMarker("final");
 //   `<configDir>/plugins/plugins/*/data.json` and match nothing.
 //
 //   the level — one ABOVE the plugin folders, which is what lets a
-//   plugin's own `.gitignore` speak last and overrule the switch in
-//   either direction. That is intended: the user asked for it, and a
-//   hardcoded gate (the syncConfigDir shape) could not provide it.
+//   plugin's own `.gitignore` speak last: with the switch on, it can
+//   still keep its `data.json` out. It cannot bring one back while the
+//   switch is off — an unconditional rule of `isSyncable` refuses
+//   every plugin's `data.json` then, before any `.gitignore` is read.
 //
 //   the first line — ANCHORED `/.gitignore`, hiding this file alone.
 //   The bare form would match a `.gitignore` at ANY depth below here,
@@ -139,12 +140,6 @@ function configDirFinalBody(opts: { syncConfigDir: boolean }): string {
     // sync (so the OFF decision does not travel), `*` silences the whole
     // subtree. Purely for git consistency: the hardcoded configDir gate
     // in isSyncable cuts all of <configDir>/ regardless of this text.
-    //
-    // ⚠️ The data.json line is carried through the OFF state even though
-    // `*` below makes it inert. This gitignore is the ONLY store of that
-    // toggle (that is what lets it travel between devices), so dropping
-    // the line would silently reset the user's opt-in every time they
-    // turned configDir sync off and on again. Inert, not absent.
     return `# Edits to this block are undone before the next Commit or Sync.
 
 # syncConfigDir is OFF on this device.
@@ -382,9 +377,10 @@ export interface GitignoreInvariantsDeps {
   // without re-instantiating anything. Same shape ChangeDetector uses.
   syncConfigDir: () => boolean;
   // Per-device "Sync plugins data.json", read live for the same reason
-  // (DOT-FILES §3.1.4). Materialised as <configDir>/plugins/.gitignore
-  // rather than enforced in isSyncable, so a plugin's own .gitignore
-  // can still overrule it.
+  // (DOT-FILES §3.1.4). Written into <configDir>/plugins/.gitignore so
+  // git agrees; an unconditional rule of `isSyncable` enforces it too,
+  // so while it is off no plugin's .gitignore can bring a data.json back. With it on, a
+  // plugin's own .gitignore can still keep its data.json out.
   pushPluginsDataJson: () => boolean;
   // This build's version, from the manifest — stamped into the BEGIN
   // marker and compared against whatever stamp the file already carries
@@ -460,9 +456,10 @@ function withPermanentTopRules(
   return { content: lines.join("\n"), inserted: [...inserted] };
 }
 
-// Owner of the two managed gitignore files. Public surface:
-//   - enforce(): bring both files into canonical state, skipping work
-//                when on-disk mtime+hash match the cached state.
+// Owner of the managed gitignore files. Public surface:
+//   - enforce(): bring every managed file into canonical state. Each
+//                file is read and compared on every pass, and written
+//                only when it differs.
 export default class GitignoreInvariants {
   private readonly vault: Vault;
   private readonly configDirGitignorePath: string;
@@ -511,9 +508,10 @@ export default class GitignoreInvariants {
   // appear and vanish with their plugins, and at syncConfigDir=OFF our
   // section has to reach every one of them that exists.
   //
-  // Cost when nothing moved is one `adapter.list` of the plugins folder
-  // plus one `stat` per file — no reads, no hashing. That is what makes
-  // it affordable on every operation.
+  // Cost when nothing moved: one `adapter.list` of the plugins folder,
+  // one `exists` per plugin folder, and a `stat` and a read of each
+  // managed file — all of them small. That is what makes it affordable
+  // on every operation.
   // ⚠️ SERIALISED. enforce() rewrites several managed files through
   // atomicWriteFile, which is NOT safe for two writers on one path — they
   // share the same `.ges-tmp` staging name, so one renames it away and the
@@ -653,9 +651,8 @@ export default class GitignoreInvariants {
       await this.write(path, canonical);
       return;
     }
-    // No freshness short-circuit, for the same reason as the self-plugin
-    // file: it is ~120 bytes, and skipping the read would need a
-    // whole-file fingerprint the record does not carry.
+    // Read and compared on every pass, like every managed file: it is
+    // ~120 bytes.
     const content = await this.vault.adapter.read(path);
     if (content === canonical) {
       return;
@@ -918,10 +915,6 @@ export default class GitignoreInvariants {
   // hence before the first enforce(), so an interrupted write is settled
   // first (the backup goes back unless the new file matches its baseline;
   // chapter 6, §6.3) rather than read as "the user damaged the block".
-  //
-  // ⚠️ NOT the state file in .runtime/ — that one stays a plain write
-  // on purpose (§3.1.2): an unreadable state file already reads as
-  // empty, so atomicity buys nothing there.
   private async write(path: string, content: string): Promise<void> {
     refuseIfRetired();
     await this.ensureParentDir(path);
