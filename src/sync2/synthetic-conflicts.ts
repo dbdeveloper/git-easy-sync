@@ -34,6 +34,10 @@ import { removeIfPresent } from "./cross-platform";
 export interface DotSpaceScope {
   configDir: string;
   syncConfigDir: () => boolean;
+  // Would git enter this dot-folder inside a walked one? The Commit's own
+  // answer (ChangeDetector.mayEnterDotFolder), so this list walks exactly
+  // where the Commit does.
+  enterDotFolder: (folder: string) => Promise<boolean>;
 }
 
 // The copy at `path`, if it is an UNTRACKED copy's name; null otherwise.
@@ -74,8 +78,11 @@ export async function syntheticCopiesFromDotSpace(
     syncConfigDir: scope.syncConfigDir,
   });
   const out: SyntheticCopy[] = [];
+  const targets = new Set(optIn.walkTargets);
+  const enter = async (folder: string): Promise<boolean> =>
+    !targets.has(folder) && (await scope.enterDotFolder(folder));
   for (const target of optIn.walkTargets) {
-    const { files } = await walkDotDir(vault, target);
+    const { files } = await walkDotDir(vault, target, enter);
     for (const f of files) {
       const c = syntheticAt(store, f.path);
       if (c) out.push(c);

@@ -235,14 +235,15 @@ A rule only grants something when it names one concrete path:
 | `!/.name/` (anchored folder) | The folder `.name` at the root |
 | `!a/.name/` (folder form, more than one segment) | The folder `a/.name` |
 | `!a/.name` (more than one segment, no slash at the end) | The folder `a/.name` if it is a folder on disk; otherwise nothing of its own — but when `a` is an opted-in folder, the file `a/.name` is synchronized (below) |
-| `!.name/` (folder form, not anchored) | Nothing |
+| `!.name/` (folder form, not anchored) | No folder at the root; inside an opted-in folder, every dot-folder of that name (below) |
 | A rule with `*`, `?`, `[`, `]` or `\` | Nothing |
 
 The one-segment form without a leading slash, `!.name`, is read as the root path: a
 dot-file inside an ordinary folder cannot be named in any form (below), so the root is
-the only place it can mean. The unanchored folder form `!.name/` is refused: git would
-admit a folder of that name at every depth, and the plugin could not know where to
-look.
+the only place it can mean. The unanchored folder form `!.name/` opens no folder at the
+root: git would admit a folder of that name at every depth, and the plugin could not
+know where to look. Inside an opted-in folder it does open the dot-folders of that name,
+because there the listing goes wherever git would (below).
 
 A dot-file inside an ordinary folder — `notes/.editorconfig` — cannot be opted in at
 all: no form of rule names it, since finding it would take a listing of every folder.
@@ -267,7 +268,11 @@ that does nothing is safe; a rule that half-works is not.
 dot-folders inside it stay hidden until a rule of their own names them: `!/.myconfig/`
 brings back `.myconfig/note.md` and `.myconfig/deep/note.md`, but not
 `.myconfig/.hidden`. In git, too, `.*` hides `.hidden` at any depth. A second rule,
-`!/.myconfig/.hidden`, brings that file back: the folder's listing finds it.
+`!/.myconfig/.hidden`, brings that file back: the folder's listing finds it. A
+dot-folder inside an opted-in folder comes back the same way, by any rule that lets git
+into it past `.*/` — `!/.myconfig/.sub/` in the root file, an unanchored `!.sub/`, or,
+inside the settings folder, `!.foo/` in `<configDir>/.gitignore` (§2.6) — and the
+listing then enters it, so its files travel both ways.
 
 **Without a root `.gitignore`** the opt-in set holds no rules, so every dot-path
 outside the settings folder is out of scope; the settings folder still follows its
@@ -280,9 +285,15 @@ not in it, so the Commit looks for them itself:
 
 - a dot-file named by a rule costs a look-up on disk (`stat`);
 - an opted-in folder is listed recursively, with a look-up for each file it finds.
-  The listing never enters a dot-folder inside it — that one, if named, is listed as
-  a folder of its own; entering it would reach dot-folders nobody opted in, and list a
-  named one twice. It remembers the folders it has seen, so a link that loops
+  The listing enters a dot-folder inside it exactly when git would — when the
+  `.gitignore` files of §2.4 bring it back past `.*/`, judged by the same matcher that
+  decides whether the files in it travel. So a file the rules let in is a file the
+  listing finds; a file that travels but is never listed would read as deleted to the
+  next Commit. A dot-folder that is opted in by a rule of its own is listed as a folder
+  of its own, not again from the folder above it. A `.git` folder is never entered
+  (git never tracks what is in it), and neither are this plugin's records,
+  `<configDir>/plugins/git-easy-sync/.runtime/`, whatever the rules say. It remembers
+  the folders it has seen, so a link that loops
   back cannot make it run forever, and it stops at 64 levels below the folder. What
   lies deeper is not listed, and the listing still counts as finished — so a file
   down there that has a baseline reads as deleted (§2.13).
@@ -346,6 +357,12 @@ Within those four places the rules work as in git:
   path is judged as a folder by the rules above it, so folder-only rules such as
   `drafts/` or `.*/` apply to it. `!/.myconfig/foo.md` alone does nothing; un-hide the
   folder instead.
+- **A lower file can bring back a folder a higher one excludes.** The folder is then
+  entered, and the paths in it are judged by their own names, level by level: `.*/` in
+  the root file and `!.foo/` in `<configDir>/.gitignore` let `<configDir>/.foo/x`
+  travel, and `!themes/` in a plugin's own `.gitignore` brings back the plugin's
+  `themes/` folder that `plugins/*/*` in `<configDir>/.gitignore` keeps out. git does
+  the same.
 
 **Which of the four travel.**
 
@@ -806,12 +823,10 @@ the root file hide them at any depth. The two `.gitignore` lines above bring tho
 files back, and a `!` rule of the person's in `<configDir>/.gitignore` can bring back
 any other dot-file there — `!/.foo` or `!snippets/.bar`: the Commit lists the
 dot-files of the settings folder, so such a file travels both ways. A dot-folder
-inside the settings folder is different: the Commit enters one only when the root file
-names it, anchored — `!/<configDir>/.foo/` makes it a folder of its own to list (§2.3),
-and its files travel both ways. A rule in `<configDir>/.gitignore` does not make the
-Commit enter it. One that names only the folder (`!.foo/`) leaves its files hidden. Two rules that also name its files — `!.foo/` and
-`!.foo/*` — would let the drain accept such a file from GitHub, and the next Commit,
-not finding it in its listing, would record it as deleted (§2.13).
+inside the settings folder comes back the same way: `!.foo/` in
+`<configDir>/.gitignore` lets git into `<configDir>/.foo/` past the root's `.*/`, the
+Commit's listing enters it (§2.3), and the files in it travel both ways. An anchored
+`!/<configDir>/.foo/` in the root file does the same.
 
 How the drain decides when both devices changed a settings file is chapter 4's (§4.3):
 a plugin's `main.js`, `manifest.json` and `styles.css` go by the plugin's version;
@@ -1269,10 +1284,10 @@ in the vault agrees with it as far as possible. It differs on purpose in these p
 - **Only four `.gitignore` places count** (§2.4). git reads a `.gitignore` in every
   folder; the plugin neither reads nor sends one elsewhere.
 - **A `!` rule for a dot-path must name one path** (§2.3). git honours an unanchored
-  `!.name/` or a pattern; the plugin ignores them for dot-paths, and `!.name` means the
-  root path only, where git would take it at any depth. A dot-file inside an ordinary
-  folder cannot be opted in. A dot-folder inside the settings folder is listed only when
-  the root file names it, whatever `<configDir>/.gitignore` says (§2.6).
+  `!.name/` or a pattern anywhere; the plugin opens no dot-path at the root of the
+  vault with them, only inside an opted-in folder and the settings folder, and `!.name`
+  means the root path only, where git would take it at any depth. A dot-file inside an
+  ordinary folder cannot be opted in.
 - **Rules apply to files already synchronized.** git keeps tracking a file it already
   tracks when a rule starts to exclude it; the plugin stops touching it in both
   directions (§2.9).
@@ -1321,15 +1336,12 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
   widening should also bring in what changed meanwhile is not decided.
-- **A dot-folder inside the settings folder is listed only when the root file names
-  it** (§2.6). Rules in `<configDir>/.gitignore` that admit both such a folder and its files (`!.foo/` and
-  `!.foo/*`) let the drain accept a file there from GitHub, and the next Commit, not
-  finding it, records its deletion, which reaches every device.
 - **Files more than 64 levels below an opted-in folder are not listed** (§2.3), and the
   listing still counts as finished: a file down there that has a baseline is recorded as
   deleted.
-- **A rule for a dot-file inside an opted-in folder is logged as granting nothing**
-  (§2.3), although the file is synchronized.
+- **A rule that opens something inside an opted-in folder can be logged as granting
+  nothing** (§2.3): a rule for a dot-file there, although the file is synchronized, and
+  the unanchored `!.name/`, although it opens the dot-folders of that name there.
 - **A collection walk that cannot finish is walked again before every run** (§2.10):
   every run, automatic or the person's, waits for the whole walk once more — on a phone
   that can take tens of seconds — until the folder that cannot be listed, or the tree
@@ -1418,12 +1430,19 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out
   without a rule of its own; `!/.foo` and `!snippets/.bar` in `<configDir>/.gitignore`
-  bring dot-files of the settings folder into the Commit.
+  bring dot-files of the settings folder into the Commit; "a dot-folder the rules bring
+  back is walked, as git would enter it" — `!.foo/` alone in `<configDir>/.gitignore`,
+  an unanchored `!.sub/` in the root file, a plugin's own `!themes/`, an unchanged file
+  there not read as deleted, the rule taken away again dropping the baseline with no
+  deletion, `.git` and the plugin's `.runtime/` never entered.
   `tests/sync2/secret-leak-guard.test.ts`: secrets with and without `.gitignore` files,
   the settings folder off, the plugin's own folder, and the bottom block's patterns.
 - **Dot-paths and the matcher.** `tests/sync2/dot-space.test.ts` (the forms of §2.3 and
   the opt-in set); `tests/gi.test.ts` (the four places, no entry into an
-  excluded folder); `tests/gi-dot-space-probes.test.ts` (anchored and bare forms);
+  excluded folder, a folder a lower file brings back, and the one internal call of the
+  `ignore` library the matcher relies on); `tests/gi-dot-space-probes.test.ts`
+  (anchored and bare forms); `tests/diff2/synthetic-detector.test.ts` (the list of
+  conflict copies enters the dot-folders the Commit enters);
   `tests/gi-git-parity.test.ts` compares the matcher with real git where git is installed
   (skipped otherwise).
 - **The managed files.** `tests/sync2/gitignore-invariants.test.ts` (creation, layout,
@@ -1465,9 +1484,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **Not pinned by any test**, known from reading the code and from probes run against
   the real code with a scratch test: deleting the root `.gitignore` sending the defaults (§2.8, read); a discarded
   proposal still removing the old files from GitHub (§2.10, read); a copy's newer
-  version line making the device leave the file alone (§2.5, read); the two-rule
-  dot-folder in the settings folder accepted by the drain and not listed by the Commit
-  (§2.6, probed); the 64-level stop counting as finished (§2.3, probed); the warning for a
+  version line making the device leave the file alone (§2.5, read); the 64-level stop counting as finished (§2.3, probed); the warning for a
   dot-file inside an opted-in folder (§2.3, probed).
 
 ### 2.15.4 Design decisions

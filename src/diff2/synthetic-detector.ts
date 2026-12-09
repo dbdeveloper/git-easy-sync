@@ -39,6 +39,7 @@ import { deriveAutosaveId } from "./autosave-store";
 import {
   syntheticCopiesFromDotSpace,
   syntheticCopiesFromIndex,
+  type DotSpaceScope,
 } from "../sync2/synthetic-conflicts";
 import { baseFacts, copyMatchesBase, type BaseFacts } from "../sync2/conflict-live";
 import { buildConflictModel, type SyntheticCopy } from "../sync2/conflict-model";
@@ -224,7 +225,7 @@ export function assembleResult(entries: ConflictEntry[]): DetectionResult {
 export async function syntheticFromDotSpace(
   vault: Vault,
   conflictStore: ConflictStoreV2,
-  opts: { configDir: string; syncConfigDir: () => boolean },
+  opts: DotSpaceScope,
 ): Promise<ConflictEntry[]> {
   return toEntries(conflictStore, await syntheticCopiesFromDotSpace(vault, conflictStore, opts));
 }

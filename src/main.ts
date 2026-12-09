@@ -1719,6 +1719,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // first (Sync2Manager). Lazy: the analyzer is built later in onload.
       conflictBaseSha: (p: string) => this.conflictAnalyzer?.conflictBaseShaFor(p),
     });
+    this.enterDotFolder = (folder) => detector.mayEnterDotFolder(folder);
     // DOT-FILES §8.0 — which managed .gitignore files are, right now,
     // exactly what we seeded. The drain uses them as fake ancestors so
     // a repo's own .gitignore is adopted instead of conflicting.
@@ -4996,8 +4997,15 @@ export default class GitHubSyncPlugin extends Plugin {
     return {
       configDir: this.app.vault.configDir,
       syncConfigDir: () => this.settings.syncConfigDir ?? true,
+      // The Commit's own answer, so the conflict-copy list walks exactly
+      // where the Commit does. Before the engine is up: no dot-folder
+      // inside a walked one is entered.
+      enterDotFolder: (folder) =>
+        this.enterDotFolder !== null ? this.enterDotFolder(folder) : Promise.resolve(false),
     };
   }
+  // Set once the engine's ChangeDetector exists (initSync2).
+  private enterDotFolder: ((folder: string) => Promise<boolean>) | null = null;
 
   // THE cleanup of synthetic conflict copies (sync2/synthetic-conflicts.ts):
   // at plugin start, when the Diff Panel opens and on Ctrl/Cmd+R in it.

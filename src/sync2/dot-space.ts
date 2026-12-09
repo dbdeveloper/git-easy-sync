@@ -249,12 +249,16 @@ export interface WalkedFile {
 // dragging the scan's lifecycle (`beginScan`, the opt-in set) into the
 // UI layer.
 //
-// PRUNE (D3): dot-SUBdirectories are not descended into. A dot-dir
-// inside an opted-in dot-dir stays hidden unless named again, and
-// naming it again makes it a target in its own right — so descending
-// here would visit it twice and, worse, would reach dot-dirs nobody
-// opted into. The matcher agrees: root `.*` matches at any depth
-// (§10 probe 2).
+// A dot-SUBdirectory is entered exactly when `enterDotFolder` says so,
+// and the callers ask the matcher: would git enter it? That is the same
+// answer that decides whether the files in it are synchronized, so a
+// file the question lets in is a file this walk lists — never
+// "synchronized but not found", which a Commit reads as a deletion. Root
+// `.*/` keeps a dot-folder out at any depth until a rule brings it back
+// (`!.foo/` in `<configDir>/.gitignore`, say); a dot-folder that is a
+// walk target of its own is left to its own walk (the callers' predicate
+// says no), so nothing is listed twice. `.git` is never entered: git
+// never tracks what is in it.
 //
 // Reports whether it FINISHED. The push side's Pass-2 belt needs that
 // per target: an interrupted walk leaves its subtree unvisited, and
@@ -262,6 +266,7 @@ export interface WalkedFile {
 export async function walkDotDir(
   vault: Vault,
   prefix: string,
+  enterDotFolder: (folder: string) => Promise<boolean>,
 ): Promise<{ files: WalkedFile[]; completed: boolean }> {
   const out: WalkedFile[] = [];
   // Cycle safety (§4.1 MUST-FIX). A symlink loop (`a/link -> a`,
@@ -292,7 +297,10 @@ export async function walkDotDir(
       }
       for (const folder of folders) {
         const name = folder.slice(folder.lastIndexOf("/") + 1);
-        if (name.startsWith(".")) continue; // D3 prune, see above
+        if (name.startsWith(".")) {
+          if (name === ".git") continue;
+          if (!(await enterDotFolder(folder))) continue;
+        }
         stack.push(folder);
       }
     }

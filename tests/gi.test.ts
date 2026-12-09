@@ -806,3 +806,105 @@ describe("dirIgnored — would git refuse to ENTER this directory (§8.1.1a)", (
     expect(gi.dirIgnored("notes")).toBe(false);
   });
 });
+
+// A folder excluded by a HIGHER `.gitignore` and re-included by a LOWER
+// one (one of the four places) is entered by git, and the files in it are
+// then judged by their own names only. Each level must answer about the
+// path itself; the folders above it are the ancestor loop's business.
+// The same cases run against real git in gi-git-parity.test.ts; these
+// hard-coded answers are git's, so a machine without git still checks.
+describe("a folder re-included by a lower .gitignore: its contents are judged as git does", () => {
+  const ROOT_DOT = ".*\n.*/\n!/.obsidian/\n";
+  const gi = () => new GI(root, undefined, whitelistedGitignoreDirs(".obsidian"));
+
+  it("🔑 the settings folder's `!.foo/` brings back `.obsidian/.foo/` and what is in it", () => {
+    w(".gitignore", ROOT_DOT);
+    w(".obsidian/.gitignore", "!.foo/\n");
+    const g = gi();
+    expect(g.dirIgnored(".obsidian/.foo")).toBe(false);
+    expect(g.ignored(".obsidian/.foo/x")).toBe(false);
+    expect(g.dirIgnored(".obsidian/.foo/sub")).toBe(false);
+    expect(g.ignored(".obsidian/.foo/sub/z")).toBe(false);
+    // Its own dot-files stay hidden by the root's `.*` — their own name.
+    expect(g.ignored(".obsidian/.foo/.hidden")).toBe(true);
+    // A dot-folder nobody re-included stays out.
+    expect(g.dirIgnored(".obsidian/.bar")).toBe(true);
+    expect(g.ignored(".obsidian/.bar/y")).toBe(true);
+  });
+
+  it("the anchored `!/.foo/` and a deeper `!snippets/.bar/` do the same", () => {
+    w(".gitignore", ROOT_DOT);
+    w(".obsidian/.gitignore", "!/.foo/\n!snippets/.bar/\n");
+    const g = gi();
+    expect(g.ignored(".obsidian/.foo/x")).toBe(false);
+    expect(g.ignored(".obsidian/snippets/.bar/x")).toBe(false);
+  });
+
+  it("🔑 a plugin's own `!themes/` brings back a folder the settings folder's allowlist keeps out", () => {
+    w(".gitignore", ROOT_DOT);
+    w(".obsidian/.gitignore", "plugins/*/*\n!plugins/*/\n!plugins/*/main.js\n");
+    w(".obsidian/plugins/foo/.gitignore", "!themes/\n");
+    const g = gi();
+    expect(g.ignored(".obsidian/plugins/foo/main.js")).toBe(false);
+    expect(g.ignored(".obsidian/plugins/foo/other.txt")).toBe(true);
+    expect(g.dirIgnored(".obsidian/plugins/foo/themes")).toBe(false);
+    expect(g.ignored(".obsidian/plugins/foo/themes/a.css")).toBe(false);
+  });
+
+  it("an exclusion at the lower level still wins over the higher level's re-inclusion", () => {
+    w(".gitignore", "build/\n!build/\n");
+    w(".obsidian/.gitignore", "plugins/\n");
+    const g = gi();
+    expect(g.dirIgnored(".obsidian/plugins")).toBe(true);
+    expect(g.ignored(".obsidian/plugins/a/main.js")).toBe(true);
+  });
+});
+
+// Git's "an excluded folder is never entered" now rests on the matcher's
+// own ancestor loop alone (each level answers about the path itself), so
+// it is pinned here with git's answers, not only against real git.
+describe("an excluded folder is never entered — with each level answering about the path alone", () => {
+  it("`Private/` with `!Private/README.md` in the same file: the README stays out", () => {
+    w(".gitignore", "Private/\n!Private/README.md\n");
+    const gi = new GI(root);
+    expect(gi.ignored("Private/README.md")).toBe(true);
+    expect(gi.ignored("Private/diary.md")).toBe(true);
+  });
+
+  it("a plugin's own `!main.js` cannot bring back a plugin folder the settings folder excludes", () => {
+    w(".gitignore", "");
+    w(".obsidian/.gitignore", "plugins/foo/\n");
+    w(".obsidian/plugins/foo/.gitignore", "!main.js\n");
+    const gi = new GI(root, undefined, whitelistedGitignoreDirs(".obsidian"));
+    expect(gi.dirIgnored(".obsidian/plugins/foo")).toBe(true);
+    expect(gi.ignored(".obsidian/plugins/foo/main.js")).toBe(true);
+  });
+
+  it("`*.log` with `!keep.log` one level lower still hides a .log under an excluded `logs/`", () => {
+    w(".gitignore", "logs/\n");
+    w(".obsidian/.gitignore", "!logs/x.log\n");
+    const gi = new GI(root, undefined, whitelistedGitignoreDirs(".obsidian"));
+    expect(gi.ignored(".obsidian/logs/x.log")).toBe(true);
+  });
+});
+
+// The matcher depends on one internal call of the `ignore` library
+// (ownMatch in gi.ts). If an update removes or changes it, this fails —
+// not the sync.
+describe("ownMatch — the library call the matcher relies on", () => {
+  it("answers about the path alone, where the public test() also walks its folders", async () => {
+    const { ownMatch } = await import("../src/gi");
+    const ignore = (await import("ignore")).default;
+    const ig = ignore().add("a/\n");
+    expect(ig.test("a/b").ignored).toBe(true); // the folder above, within the one level
+    expect(ownMatch(ig, "a/b")).toEqual({ ignored: false, unignored: false });
+    // (A match also carries the rule that matched.)
+    expect(ownMatch(ig, "a/")).toMatchObject({ ignored: true, unignored: false });
+    expect(ownMatch(ignore().add("*.md\n!keep.md\n"), "keep.md")).toMatchObject({ ignored: false, unignored: true });
+  });
+
+  it("a library without the call is an error, not a quiet fall-back", async () => {
+    const { ownMatch } = await import("../src/gi");
+    expect(() => ownMatch({} as never, "a")).toThrow(/_rules\.test/);
+  });
+});

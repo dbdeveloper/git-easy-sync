@@ -1559,19 +1559,31 @@ describe("pass 3 — walkDotDir: only what was opted in, and no way to hang", ()
     ]);
   });
 
-  it("D3 prune: a dot-SUBdirectory inside a target is not descended into", async () => {
-    // Nested dot-dirs stay hidden unless named again — and naming one
-    // makes it a target in its own right, so descending here would both
-    // double-visit it and reach dot-dirs nobody opted into.
+  it("D3: a dot-SUBdirectory inside a target is entered exactly when git would enter it", async () => {
+    // The root file's `.*/` (always in its managed top block) keeps a
+    // nested dot-folder out until a rule brings it back: not entered, not
+    // listed. Real git agrees (checked with `git add -A`).
+    writeFile(f.root, ".myconfig/ok.md", "a");
+    writeFile(f.root, ".myconfig/.secret/hidden.md", "b");
+    writeFile(f.root, ".gitignore", ".*\n.*/\n!/.gitignore\n!/.myconfig/\n");
+    expect(await paths()).toEqual([".gitignore", ".myconfig/ok.md"]);
+
+    // Named again → its own target → walked, and listed once.
+    writeFile(f.root, ".gitignore", ".*\n.*/\n!/.gitignore\n!/.myconfig/\n!/.myconfig/.secret/\n");
+    expect(await paths()).toEqual([
+      ".gitignore",
+      ".myconfig/.secret/hidden.md",
+      ".myconfig/ok.md",
+    ]);
+  });
+
+  it("D3: with no rule keeping a nested dot-folder out, it is entered — git tracks what is in it", async () => {
+    // A root file without `.*/` (the restore pass puts it back; this is
+    // the moment before): git enters `.myconfig/.secret/`, so the walk
+    // does too, and the file it lets in is listed.
     writeFile(f.root, ".myconfig/ok.md", "a");
     writeFile(f.root, ".myconfig/.secret/hidden.md", "b");
     writeFile(f.root, ".gitignore", "!/.myconfig/\n");
-    expect(await paths()).toEqual([".gitignore", ".myconfig/ok.md"]);
-
-    // Named again → its own target → now it is walked. (`.*` in the
-    // managed section would still hide it from the matcher, so the rule
-    // has to re-admit it there too; here the fixture has no dot-hide.)
-    writeFile(f.root, ".gitignore", "!/.myconfig/\n!/.myconfig/.secret/\n");
     expect(await paths()).toEqual([
       ".gitignore",
       ".myconfig/.secret/hidden.md",
@@ -3106,6 +3118,131 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
       fs.rmSync(f.root, { recursive: true, force: true });
     }
     f = fixture(); // afterEach removes this one
+  });
+
+  // A dot-folder inside a walked folder is entered exactly when git would
+  // enter it — the matcher's answer, the same one that decides whether
+  // its files are synchronized. So a file the question lets in is a file
+  // the Commit lists: never "synchronized but not found", which a Commit
+  // reads as a deletion.
+  describe("a dot-folder the rules bring back is walked, as git would enter it", () => {
+    const FILE = `${CONFIG_DIR}/.foo/x`;
+    const withBaseline = async (rel: string, content: string): Promise<void> => {
+      writeFile(f.root, rel, content);
+      const st = fs.statSync(path.join(f.root, rel));
+      await f.store.set(rel, { baselineSha: await shaOf(content), mtime: st.mtimeMs, size: st.size });
+    };
+
+    for (const rules of ["!.foo/", "!/.foo/", "!.foo/\n!.foo/*", "!.foo/\n!.foo/x"]) {
+      it(`🔑 settings folder \`${rules.replace("\n", " + ")}\`: the file is synchronized AND listed`, async () => {
+        await setup({ configDir: rules });
+        writeFile(f.root, FILE, "hello");
+        expect(await syncable(FILE)).toBe(true);
+        expect(await committed()).toContain(FILE);
+      });
+    }
+
+    for (const rules of ["!.foo/", "!.foo/\n!.foo/*"]) {
+      it(`🔑 \`${rules.replace("\n", " + ")}\`: an unchanged file with a baseline there is not read as deleted`, async () => {
+        await setup({ configDir: rules });
+        await withBaseline(FILE, "hello");
+        const out = await f.detector.findChanges();
+        expect(out.filter((c) => c.path === FILE)).toEqual([]);
+        expect(await f.store.get(FILE)).toBeDefined();
+      });
+    }
+
+    it("🔑 root `!/.myconfig/` with an unanchored `!.sub/`: a file in `.myconfig/.sub/` is listed", async () => {
+      await setup({ root: "!/.myconfig/\n!.sub/" });
+      writeFile(f.root, ".myconfig/.sub/x", "x");
+      writeFile(f.root, ".myconfig/note.md", "n");
+      expect(await syncable(".myconfig/.sub/x")).toBe(true);
+      const out = await committed();
+      expect(out).toContain(".myconfig/.sub/x");
+      expect(out).toContain(".myconfig/note.md");
+    });
+
+    it("a dot-folder nobody brought back is not entered — and not listed", async () => {
+      await setup({ configDir: "!.foo/" });
+      writeFile(f.root, `${CONFIG_DIR}/.bar/y`, "y");
+      expect(await syncable(`${CONFIG_DIR}/.bar/y`)).toBe(false);
+      expect(await committed()).not.toContain(`${CONFIG_DIR}/.bar/y`);
+    });
+
+    it("a folder that is a walk target of its own is listed once, not twice", async () => {
+      await setup({ root: "!/.obsidian/.foo/", configDir: "!.foo/" });
+      writeFile(f.root, FILE, "hello");
+      expect((await committed()).filter((p) => p === FILE)).toEqual([FILE]);
+    });
+
+    it("the rule taken away again: the next Commit drops the baseline silently — no deletion", async () => {
+      await setup({ configDir: "!.foo/" });
+      await withBaseline(FILE, "hello");
+      const cd = path.join(f.root, `${CONFIG_DIR}/.gitignore`);
+      fs.writeFileSync(cd, fs.readFileSync(cd, "utf8").replace("!.foo/\n", ""));
+      f.gi.invalidate(CONFIG_DIR);
+      const out = await f.detector.findChanges();
+      expect(out.filter((c) => c.path === FILE)).toEqual([]);
+      expect(await f.store.get(FILE)).toBeUndefined();
+    });
+
+    it("a plugin's own `!themes/` brings its subfolder back: the files in it are synchronized and listed", async () => {
+      // The settings folder keeps a plugin's folders out (`plugins/*/*`);
+      // the plugin's own .gitignore, one level lower, lets `themes/` back
+      // in, and git then judges the files in it by their own names.
+      await setup({});
+      writeFile(f.root, `${CONFIG_DIR}/plugins/foo/main.js`, "m");
+      writeFile(f.root, `${CONFIG_DIR}/plugins/foo/.gitignore`, "!themes/\n");
+      writeFile(f.root, `${CONFIG_DIR}/plugins/foo/themes/a.css`, "c");
+      writeFile(f.root, `${CONFIG_DIR}/plugins/bar/themes/a.css`, "c");
+      expect(await syncable(`${CONFIG_DIR}/plugins/foo/themes/a.css`)).toBe(true);
+      expect(await syncable(`${CONFIG_DIR}/plugins/bar/themes/a.css`)).toBe(false);
+      const out = await committed();
+      expect(out).toContain(`${CONFIG_DIR}/plugins/foo/themes/a.css`);
+      expect(out).not.toContain(`${CONFIG_DIR}/plugins/bar/themes/a.css`);
+    });
+
+    // The folders the walk lists, seen through one pinned adapter (the
+    // mock's getter builds a fresh one per access).
+    const listedFolders = (): string[] => {
+      const adapter = f.vault.adapter as unknown as { list: (p: string) => Promise<unknown> };
+      Object.defineProperty(f.vault, "adapter", { configurable: true, get: () => adapter });
+      const original = adapter.list;
+      const seen: string[] = [];
+      adapter.list = async (p: string) => {
+        seen.push(p);
+        return original.call(adapter, p);
+      };
+      return seen;
+    };
+
+    it("our own `.runtime/` is never entered, even when no .gitignore keeps it out", async () => {
+      // Our folder's .gitignore keeps it out today; a person who empties
+      // that file (until the next Commit rewrites it) must not send the
+      // walk through thousands of stored blobs.
+      await setup({ configDir: `!plugins/${SELF_PLUGIN_ID}/.runtime/` });
+      const runtime = `${CONFIG_DIR}/plugins/${SELF_PLUGIN_ID}/.runtime`;
+      writeFile(f.root, `${runtime}/state.json`, "{}");
+      writeFile(f.root, `${CONFIG_DIR}/plugins/${SELF_PLUGIN_ID}/.gitignore`, "");
+      f.gi.invalidate(`${CONFIG_DIR}/plugins/${SELF_PLUGIN_ID}`);
+      const seen = listedFolders();
+      await f.detector.mayEnterDotFolder(runtime).then((v) => expect(v).toBe(false));
+      // (the Commit would rewrite our .gitignore first; the walk alone:)
+      const { walkDotDir } = await import("../../src/sync2/dot-space");
+      await walkDotDir(f.vault as never, CONFIG_DIR, (d) => f.detector.mayEnterDotFolder(d));
+      expect(seen).not.toContain(runtime);
+    });
+
+    it("a `.git` folder is never entered, whatever the rules say", async () => {
+      await setup({ root: "!/.myconfig/\n!.git/" });
+      writeFile(f.root, ".myconfig/note.md", "n");
+      writeFile(f.root, ".myconfig/.git/HEAD", "ref: x");
+      const seen = listedFolders();
+      const out = await committed();
+      expect(out).toContain(".myconfig/note.md");
+      expect(out).not.toContain(".myconfig/.git/HEAD");
+      expect(seen).not.toContain(".myconfig/.git");
+    });
   });
 
   // How it behaves today, pinned and put to the owner as a question: the

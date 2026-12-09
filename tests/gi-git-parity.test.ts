@@ -344,6 +344,42 @@ describe.skipIf(!gitAvailable())("GI ↔ real git parity", () => {
     });
   });
 
+  // A folder excluded by a HIGHER level and re-included by a LOWER one:
+  // git enters it and judges what is inside by its own name.
+  it("🔑 a dot-folder re-included by the settings folder's .gitignore, and what is in it", () => {
+    for (const rule of ["!.foo/\n", "!/.foo/\n"]) {
+      expectParity({
+        ".gitignore": ".*\n.*/\n!/.obsidian/\n",
+        ".obsidian/.gitignore": rule,
+        ".obsidian/app.json": "{}",
+        ".obsidian/.foo/x": "x",
+        ".obsidian/.foo/sub/z": "z",
+        ".obsidian/.foo/.hidden": "h",
+        ".obsidian/.bar/y": "y",
+      });
+    }
+  });
+
+  it("a deeper dot-folder re-included by the settings folder's .gitignore", () => {
+    expectParity({
+      ".gitignore": ".*\n.*/\n!/.obsidian/\n",
+      ".obsidian/.gitignore": "!snippets/.bar/\n",
+      ".obsidian/snippets/a.css": "a",
+      ".obsidian/snippets/.bar/x": "x",
+    });
+  });
+
+  it("🔑 a plugin's own `!themes/` re-includes a folder the allowlist keeps out", () => {
+    expectParity({
+      ".gitignore": ".*\n.*/\n!/.obsidian/\n",
+      ".obsidian/.gitignore": "plugins/*/*\n!plugins/*/\n!plugins/*/main.js\n",
+      ".obsidian/plugins/foo/.gitignore": "!themes/\n",
+      ".obsidian/plugins/foo/main.js": "//",
+      ".obsidian/plugins/foo/other.txt": "o",
+      ".obsidian/plugins/foo/themes/a.css": "a",
+    });
+  });
+
   // ── DELIBERATE DIVERGENCE (D5) ─────────────────────────────────────
   //
   // These used to be parity assertions, and passed. Крок B made the

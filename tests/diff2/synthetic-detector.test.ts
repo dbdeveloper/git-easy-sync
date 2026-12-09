@@ -645,7 +645,7 @@ describe("§24 + §4.3 — the gate and the badge are TRACKED-only", () => {
 
 describe("§4.3.1 п.1 — the SLOW branch reaches dot-space the index cannot see", () => {
   let fx: ReturnType<typeof fixture>;
-  const opts = { configDir: CONFIG_DIR, syncConfigDir: () => true };
+  const opts = { configDir: CONFIG_DIR, syncConfigDir: () => true, enterDotFolder: async () => false };
 
   beforeEach(async () => {
     fx = fixture();
@@ -749,9 +749,32 @@ describe("§4.3.1 п.1 — the SLOW branch reaches dot-space the index cannot se
       await syntheticFromDotSpace(
         fx.vault as unknown as import("obsidian").Vault,
         fx.store,
-        { configDir: CONFIG_DIR, syncConfigDir: () => false },
+        { configDir: CONFIG_DIR, syncConfigDir: () => false, enterDotFolder: async () => false },
       ),
     ).toEqual([]);
+  });
+
+  it("a dot-folder inside a walked one is entered exactly when the Commit would enter it", async () => {
+    // The list asks the Commit's own question (enterDotFolder), so a copy
+    // in a dot-folder the rules bring back is findable, and one in a
+    // dot-folder nobody brought back is not.
+    writeFile(fx.root, ".gitignore", "!/.myconfig/\n");
+    writeFile(fx.root, ".myconfig/.in/note.md", "ours");
+    writeFile(fx.root, ".myconfig/.out/note.md", "ours");
+    const sibIn = siblingPathFor(".myconfig/.in/note.md", "Phone", 1_700_000_000_000);
+    const sibOut = siblingPathFor(".myconfig/.out/note.md", "Phone", 1_700_000_000_000);
+    writeFile(fx.root, sibIn, "theirs");
+    writeFile(fx.root, sibOut, "theirs");
+    const asked: string[] = [];
+    const found = await syntheticFromDotSpace(fx.vault as unknown as import("obsidian").Vault, fx.store, {
+      ...opts,
+      enterDotFolder: async (folder) => {
+        asked.push(folder);
+        return folder === ".myconfig/.in";
+      },
+    });
+    expect(found.map((e) => e.siblingPath)).toEqual([sibIn]);
+    expect(asked.sort()).toEqual([".myconfig/.in", ".myconfig/.out"]);
   });
 });
 

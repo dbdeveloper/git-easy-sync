@@ -123,6 +123,34 @@ const defaultReadFile: ReadFile = (absPath) => {
 };
 
 
+// One level's own answer about `path` — the rules of that one
+// `.gitignore` matched against the path itself, with no folder above it.
+//
+// ⚠️ The `ignore` library's public `test()` also walks the path's folders
+// WITHIN that one level and answers "ignored" when one of them is. Git
+// does not: it decides each folder by every level above it, enters a
+// folder a lower `.gitignore` brings back, and then judges the files in it
+// by their own names. With `test()`, root `.*/` kept `.obsidian/.foo/x`
+// out although `<configDir>/.gitignore` said `!.foo/` (gi.test.ts, and
+// gi-git-parity.test.ts against real git). The library has no public call
+// for one path alone; `_rules.test` is the one its own `test()` ends in
+// ("Test one single path without recursively checking parent
+// directories", ignore 7.0.5). Checked on first use, never at load: a
+// library without it is an error, not a quiet fall-back to the old
+// answer. Pinned by gi.test.ts.
+type OwnMatch = { ignored: boolean; unignored: boolean };
+type RuleSet = { test(path: string, checkUnignored: boolean, mode: string): OwnMatch };
+export function ownMatch(ig: Ignore, path: string): OwnMatch {
+  const rules = (ig as unknown as { _rules?: Partial<RuleSet> })._rules;
+  if (rules === undefined || typeof rules.test !== "function") {
+    throw new Error(
+      "GI: the ignore library has no _rules.test — the .gitignore matcher cannot answer as git does",
+    );
+  }
+  // "regex" is the library's MODE_IGNORE, the mode its own test() uses.
+  return (rules as RuleSet).test(path, true, "regex");
+}
+
 export default class GI {
   private rootDir: string;
   private root: Node;
@@ -233,7 +261,10 @@ export default class GI {
   }
 
   // Last-match-wins across the first `levels` .gitignore nodes, each
-  // asked about `target` rewritten relative to that node's own dir.
+  // asked about `target` rewritten relative to that node's own dir — and
+  // about `target` ALONE (ownMatch): the folders above it are the callers'
+  // ancestor loop, which judges each of them by every level above it, as
+  // git does.
   private verdict(
     nodes: Node[],
     dirs: string[],
@@ -246,7 +277,7 @@ export default class GI {
       if (!ig) continue;
       const dir = dirs[i];
       const sub = dir === "" ? target : target.slice(dir.length + 1);
-      const r = ig.test(sub);
+      const r = ownMatch(ig, sub);
       if (r.unignored) state = false;
       else if (r.ignored) state = true;
     }

@@ -831,8 +831,13 @@ export default class ChangeDetector {
     // a single boolean would protect both — masking real deletions
     // under the target that was fine (§3.3).
     const incompleteTargets = new Set<string>();
+    const targets = new Set(optIn.walkTargets);
+    // A dot-folder that is a walk target of its own is walked as one, not
+    // again from the target above it.
+    const enter = async (folder: string): Promise<boolean> =>
+      !targets.has(folder) && (await this.mayEnterDotFolder(folder));
     for (const target of optIn.walkTargets) {
-      const walked = await walkDotDir(this.vault, target);
+      const walked = await walkDotDir(this.vault, target, enter);
       allFiles.push(...walked.files);
       if (!walked.completed) {
         incompleteTargets.add(target);
@@ -1120,6 +1125,20 @@ export default class ChangeDetector {
     const change = await this.checkOne(item, statRefreshes);
     if (statRefreshes.length > 0) await this.baselines.refreshStatsIfUnchanged(statRefreshes);
     return change;
+  }
+
+  // Would git enter this dot-folder inside a walked one? The walk's
+  // question (walkDotDir), answered by the matcher that decides whether
+  // the files in it are synchronized — so the two cannot disagree. Our
+  // own `.runtime/` is never entered: the plugin's records, and our own
+  // folder's `.gitignore` keeps it out anyway; this makes it certain.
+  async mayEnterDotFolder(folder: string): Promise<boolean> {
+    if (folder === `${this.configDir}/plugins/${this.selfPluginId}/.runtime`) return false;
+    // The levels on the way are read (or refreshed) first: dirIgnored
+    // answers from what is loaded, and on a phone only this reader can
+    // load them.
+    await this.gi.preloadAsync(`${folder}/.gitignore`, this.giReader);
+    return !this.gi.dirIgnored(folder);
   }
 
   // Public so the drain can ask the same question for remote-driven
