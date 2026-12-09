@@ -22,6 +22,8 @@ import ChangeDetector, {
 } from "../../src/sync2/change-detector";
 import { Vault } from "../../mock-obsidian";
 import { calculateGitBlobSHA } from "../../src/utils";
+import GitignoreInvariants, { INVARIANTS_END } from "../../src/sync2/gitignore-invariants";
+import GitignoreSeedStore from "../../src/sync2/gitignore-seeds";
 import SyncStore, { PIN_OWNER_COMMIT } from "../../src/sync2/sync-store";
 import BatchWriter from "../../src/sync2/batch-writer";
 import { DELETED_SHA_HASH } from "../../src/sync2/discovery";
@@ -3038,3 +3040,94 @@ describe("files kept out by a .gitignore rule are named in the log, once", () =>
   });
 });
 
+
+// Behaviour first measured with throw-away probes while writing chapter 2
+// of the reference, kept here so it cannot drift (ch.2 §2.15.3). The
+// .gitignore files are the ones the plugin itself writes — enforce() runs
+// first — with a person's own lines added between the managed blocks, as
+// a person would add them.
+describe("a rule a person adds: what it opens, the Commit finds", () => {
+  let f: ReturnType<typeof fixture>;
+  let warns: Array<[string, unknown]>;
+  afterEach(() => {
+    fs.rmSync(f.root, { recursive: true, force: true });
+  });
+
+  // Our .gitignore files, then the person's lines right under the top
+  // managed block of the root file and of the settings folder's file.
+  const setup = async (lines: { root?: string; configDir?: string }): Promise<void> => {
+    warns = [];
+    f = fixture(
+      { syncConfigDir: true, pushPluginsDataJson: false },
+      { logger: { warn: (m, d) => void warns.push([m, d]) }, pluginGitignores: true },
+    );
+    fs.mkdirSync(path.join(f.root, CONFIG_DIR, "plugins", SELF_PLUGIN_ID), { recursive: true });
+    const vault = f.vault as unknown as import("obsidian").Vault;
+    const inv = new GitignoreInvariants({
+      vault,
+      configDir: CONFIG_DIR,
+      selfPluginId: SELF_PLUGIN_ID,
+      seeds: new GitignoreSeedStore({ vault, selfPluginId: SELF_PLUGIN_ID }),
+      pushPluginsDataJson: () => false,
+      syncConfigDir: () => true,
+      gi: { invalidate: () => {} },
+      onAnomaly: () => {},
+      pluginVersion: "0.0.0-test",
+    });
+    await inv.enforce();
+    const addUnderTopBlock = (rel: string, extra: string | undefined): void => {
+      if (extra === undefined) return;
+      const abs = path.join(f.root, rel);
+      const text = fs.readFileSync(abs, "utf8");
+      expect(text).toContain(INVARIANTS_END);
+      fs.writeFileSync(abs, text.replace(INVARIANTS_END, `${INVARIANTS_END}\n${extra}`));
+    };
+    addUnderTopBlock(".gitignore", lines.root);
+    addUnderTopBlock(`${CONFIG_DIR}/.gitignore`, lines.configDir);
+  };
+  const committed = async (): Promise<string[]> =>
+    (await f.detector.findChanges()).map((c) => c.path);
+  const syncable = async (p: string): Promise<boolean> => {
+    const scope = await f.detector.beginScan();
+    try {
+      return await f.detector.checkSyncable(p, scope);
+    } finally {
+      f.detector.endScan(scope);
+    }
+  };
+
+  it("root `!/.obsidian/.foo/`: a dot-folder inside the settings folder syncs, and nothing is warned", async () => {
+    for (const rule of ["!/.obsidian/.foo/", "!/.obsidian/.foo/\n!/.obsidian/.foo/*"]) {
+      await setup({ root: rule });
+      writeFile(f.root, `${CONFIG_DIR}/.foo/x`, "hello");
+      expect(await syncable(`${CONFIG_DIR}/.foo/x`), rule).toBe(true);
+      expect(await committed(), rule).toContain(`${CONFIG_DIR}/.foo/x`);
+      expect(warns, rule).toEqual([]);
+      fs.rmSync(f.root, { recursive: true, force: true });
+    }
+    f = fixture(); // afterEach removes this one
+  });
+
+  it("root `!/.myconfig/` alone: a dot-file inside stays out — it needs a rule of its own", async () => {
+    await setup({ root: "!/.myconfig/" });
+    writeFile(f.root, ".myconfig/note.md", "n");
+    writeFile(f.root, ".myconfig/.hidden", "h");
+    expect(await syncable(".myconfig/.hidden")).toBe(false);
+    const out = await committed();
+    expect(out).toContain(".myconfig/note.md");
+    expect(out).not.toContain(".myconfig/.hidden");
+  });
+
+  it("settings folder `!/.foo` and `!snippets/.bar`: dot-FILES there sync, from that folder's own .gitignore", async () => {
+    await setup({ configDir: "!/.foo\n!snippets/.bar" });
+    writeFile(f.root, `${CONFIG_DIR}/.foo`, "f");
+    writeFile(f.root, `${CONFIG_DIR}/snippets/.bar`, "b");
+    writeFile(f.root, `${CONFIG_DIR}/snippets/.other`, "o");
+    expect(await syncable(`${CONFIG_DIR}/.foo`)).toBe(true);
+    expect(await syncable(`${CONFIG_DIR}/snippets/.bar`)).toBe(true);
+    const out = await committed();
+    expect(out).toContain(`${CONFIG_DIR}/.foo`);
+    expect(out).toContain(`${CONFIG_DIR}/snippets/.bar`);
+    expect(out).not.toContain(`${CONFIG_DIR}/snippets/.other`);
+  });
+});

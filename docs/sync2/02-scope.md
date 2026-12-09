@@ -804,9 +804,10 @@ the root file hide them at any depth. The two `.gitignore` lines above bring tho
 files back, and a `!` rule of the person's in `<configDir>/.gitignore` can bring back
 any other dot-file there — `!/.foo` or `!snippets/.bar`: the Commit lists the
 dot-files of the settings folder, so such a file travels both ways. A dot-folder
-inside the settings folder is different: the Commit never enters one, so nothing in it
-is sent. A rule in `<configDir>/.gitignore` that names only the folder
-(`!.foo/`) leaves its files hidden. Two rules that also name its files — `!.foo/` and
+inside the settings folder is different: the Commit enters one only when the root file
+names it, anchored — `!/<configDir>/.foo/` makes it a folder of its own to list (§2.3),
+and its files travel both ways. A rule in `<configDir>/.gitignore` does not make the
+Commit enter it. One that names only the folder (`!.foo/`) leaves its files hidden. Two rules that also name its files — `!.foo/` and
 `!.foo/*` — would let the drain accept such a file from GitHub, and the next Commit,
 not finding it in its listing, would record it as deleted (§2.13).
 
@@ -1253,8 +1254,8 @@ in the vault agrees with it as far as possible. It differs on purpose in these p
 - **A `!` rule for a dot-path must name one path** (§2.3). git honours an unanchored
   `!.name/` or a pattern; the plugin ignores them for dot-paths, and `!.name` means the
   root path only, where git would take it at any depth. A dot-file inside an ordinary
-  folder cannot be opted in. A dot-folder inside the settings folder is never listed,
-  whatever `<configDir>/.gitignore` says (§2.6).
+  folder cannot be opted in. A dot-folder inside the settings folder is listed only when
+  the root file names it, whatever `<configDir>/.gitignore` says (§2.6).
 - **Rules apply to files already synchronized.** git keeps tracking a file it already
   tracks when a rule starts to exclude it; the plugin stops touching it in both
   directions (§2.9).
@@ -1310,8 +1311,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
   widening should also bring in what changed meanwhile is not decided.
-- **A dot-folder inside the settings folder is never listed** (§2.6). Rules in
-  `<configDir>/.gitignore` that admit both such a folder and its files (`!.foo/` and
+- **A dot-folder inside the settings folder is listed only when the root file names
+  it** (§2.6). Rules in `<configDir>/.gitignore` that admit both such a folder and its files (`!.foo/` and
   `!.foo/*`) let the drain accept a file there from GitHub, and the next Commit, not
   finding it, records its deletion, which reaches every device.
 - **Files more than 64 levels below an opted-in folder are not listed** (§2.3), and the
@@ -1400,6 +1401,11 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   "scope belongs to the OPERATION, not to the detector", the held folder, "files kept
   out by a .gitignore rule are named in the log, once", and the listing of opted-in
   folders ("pass 3 — walkDotDir…", "PER TARGET…", "reports the incomplete target…").
+  "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
+  `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
+  dot-folder in the settings folder; a dot-file inside an opted-in folder stays out
+  without a rule of its own; `!/.foo` and `!snippets/.bar` in `<configDir>/.gitignore`
+  bring dot-files of the settings folder into the Commit.
   `tests/sync2/secret-leak-guard.test.ts`: secrets with and without `.gitignore` files,
   the settings folder off, the plugin's own folder, and the bottom block's patterns.
 - **Dot-paths and the matcher.** `tests/sync2/dot-space.test.ts` (the forms of §2.3 and
@@ -1436,9 +1442,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   read); deleting the root `.gitignore` sending the defaults (§2.8, read); a discarded
   proposal still removing the old files from GitHub (§2.10, read); a copy's newer
   version line making the device leave the file alone (§2.5, read); the two-rule
-  dot-folder in the settings folder accepted by the drain and not listed by the Commit,
-  and the dot-files of the settings folder travelling with their own rule (§2.6,
-  probed); the 64-level stop counting as finished (§2.3, probed); the warning for a
+  dot-folder in the settings folder accepted by the drain and not listed by the Commit
+  (§2.6, probed); the 64-level stop counting as finished (§2.3, probed); the warning for a
   dot-file inside an opted-in folder (§2.3, probed); the unreported failure while the
   gate looks through the root folder (§2.10, read).
 
