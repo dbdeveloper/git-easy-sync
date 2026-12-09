@@ -458,31 +458,30 @@ export async function findGitignoreDisputes(
     }
   }
 
-  try {
-    const { files } = await vault.adapter.list("");
-    for (const f of files) {
-      const p = normalizePath(f);
-      // A staged proposal is mid-write, not yet a conflict.
-      if (p.endsWith(".ges-tmp")) continue;
-      const parsed = parseSiblingFilename(p);
-      if (parsed && parsed.basePath.split("/").pop() === ".gitignore") {
-        const base = await baseOf(parsed.basePath);
-        if (base.size !== null) {
-          const st = await vault.adapter.stat(p);
-          if (
-            st !== null &&
-            st.size === base.size &&
-            (await computeSha(await vault.adapter.readBinary(p))) === (await base.sha())
-          ) {
-            continue; // equal to its base — resolved, not a dispute
-          }
+  // Untracked: the copies in the root folder. A listing, a size, a read or
+  // a fingerprint that fails is thrown to the caller, as in the loop above:
+  // "could not check" must never read as "no dispute" — the gate would
+  // open on an error (the gate stops the run on a throw).
+  const { files } = await vault.adapter.list("");
+  for (const f of files) {
+    const p = normalizePath(f);
+    // A staged proposal is mid-write, not yet a conflict.
+    if (p.endsWith(".ges-tmp")) continue;
+    const parsed = parseSiblingFilename(p);
+    if (parsed && parsed.basePath.split("/").pop() === ".gitignore") {
+      const base = await baseOf(parsed.basePath);
+      if (base.size !== null) {
+        const st = await vault.adapter.stat(p);
+        if (
+          st !== null &&
+          st.size === base.size &&
+          (await computeSha(await vault.adapter.readBinary(p))) === (await base.sha())
+        ) {
+          continue; // equal to its base — resolved, not a dispute
         }
       }
-      consider(p);
     }
-  } catch {
-    // An unreadable root must not become "no disputes" — that would open
-    // the gate on an error. What the store gave us still stands.
+    consider(p);
   }
   return [...out.values()];
 }

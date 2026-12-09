@@ -913,4 +913,112 @@ describe("§8.1.5a findGitignoreDisputes — the pre-sync gate's check", () => {
     expect(await find()).toEqual([]);
   });
 
+  // The copies in the root folder that the ledger does not list. A check
+  // of one that cannot finish is an error the gate must see — "could not
+  // check" never reads as "no dispute" — exactly as for the copies the
+  // ledger lists. The ledger is empty in every test here, so each throw
+  // lands in the root folder's part.
+  describe("a check of an unlisted copy that cannot finish is an error, never \"no dispute\"", () => {
+    // Same size as the base, so telling them apart needs a read and a
+    // fingerprint; OTHER differs in size, a dispute without a read.
+    const SAME = siblingPathFor(".gitignore", "Phone", 1_700_000_000_000);
+    const OTHER = siblingPathFor(".gitignore", "Laptop", 1_700_000_100_000);
+
+    beforeEach(() => {
+      writeFile(fx.root, ".gitignore", ".*\n");
+      writeFile(fx.root, SAME, "ab\n");
+    });
+
+    type Adapter = Record<string, (...a: never[]) => Promise<unknown>>;
+    // The mock's adapter is a fresh object per access: take one and hand
+    // the function a vault that always answers with the wrapped one.
+    const findWith = (
+      wrap: (a: Adapter) => Partial<Adapter>,
+      computeSha?: (bytes: ArrayBuffer) => Promise<string>,
+    ) => {
+      const real = fx.vault.adapter as unknown as Adapter;
+      const adapter = { ...real, ...wrap(real) };
+      return findGitignoreDisputes(
+        { adapter } as unknown as import("obsidian").Vault,
+        fx.store,
+        LABEL,
+        computeSha,
+      );
+    };
+    const failing = (which: string, at: string, real: Adapter) =>
+      (async (p: string) => {
+        if (p === at) throw new Error(`${which} failed`);
+        return (real[which] as (p: string) => Promise<unknown>)(p);
+      }) as never;
+
+    it("🔑 two copies, the first one's check fails → an error, not the second copy alone or nothing", async () => {
+      writeFile(fx.root, OTHER, "something longer\n");
+      await expect(
+        findWith((real) => ({
+          list: (async (dir: string) => {
+            const r = (await (real.list as (d: string) => Promise<{ files: string[]; folders: string[] }>)(dir));
+            const rest = r.files.filter((f) => f !== SAME && f !== OTHER);
+            return { ...r, files: [SAME, OTHER, ...rest] };
+          }) as never,
+          readBinary: failing("readBinary", SAME, real),
+        })),
+      ).rejects.toThrow("readBinary failed");
+    });
+
+    it("the listing of the root folder fails → an error", async () => {
+      await expect(findWith((real) => ({ list: failing("list", "", real) }))).rejects.toThrow("list failed");
+    });
+
+    it("the copy's size cannot be read → an error", async () => {
+      await expect(findWith((real) => ({ stat: failing("stat", SAME, real) }))).rejects.toThrow("stat failed");
+    });
+
+    it("the base's size cannot be read → an error", async () => {
+      await expect(findWith((real) => ({ stat: failing("stat", ".gitignore", real) }))).rejects.toThrow("stat failed");
+    });
+
+    it("the copy cannot be read → an error", async () => {
+      await expect(findWith((real) => ({ readBinary: failing("readBinary", SAME, real) }))).rejects.toThrow("readBinary failed");
+    });
+
+    it("the base cannot be read → an error", async () => {
+      await expect(findWith((real) => ({ readBinary: failing("readBinary", ".gitignore", real) }))).rejects.toThrow("readBinary failed");
+    });
+
+    it("the fingerprint fails (the worker stopped by a reload, say) → an error", async () => {
+      await expect(
+        findWith(() => ({}), async () => {
+          throw new Error("worker stopped");
+        }),
+      ).rejects.toThrow("worker stopped");
+    });
+
+    it("a copy that disappears between its size and its read → an error now; the next check finds nothing", async () => {
+      await expect(
+        findWith((real) => ({
+          stat: (async (p: string) => {
+            const st = await (real.stat as (p: string) => Promise<unknown>)(p);
+            if (p === SAME) fs.rmSync(path.join(fx.root, SAME));
+            return st;
+          }) as never,
+        })),
+      ).rejects.toThrow(/ENOENT/);
+      expect(await find()).toEqual([]);
+    });
+
+    // How it behaves today, pinned and put to the owner as a question: a
+    // copy listed and gone before its size is read is counted as a
+    // dispute, where a ledger copy that is gone is not.
+    it("today: a copy listed but gone before its size is read is counted as a dispute", async () => {
+      const GONE = siblingPathFor(".gitignore", "Tablet", 1_700_000_200_000);
+      const found = await findWith((real) => ({
+        list: (async (dir: string) => {
+          const r = (await (real.list as (d: string) => Promise<{ files: string[]; folders: string[] }>)(dir));
+          return { ...r, files: [...r.files, GONE] };
+        }) as never,
+      }));
+      expect(found.map((d) => d.siblingPath).sort()).toEqual([GONE, SAME].sort());
+    });
+  });
+
 });

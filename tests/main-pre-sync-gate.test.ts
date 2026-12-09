@@ -49,13 +49,22 @@ const giModal = vi.hoisted(() => ({
 // Defaults to DONE: every other block in this file is about the conflict
 // gate, and the §8.1.5b wait sits in front of it. Only the wait tests turn
 // it off.
-const migration = vi.hoisted(() => ({ done: true }));
-vi.mock("../src/sync2/gitignore-migration", async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import("../src/sync2/gitignore-migration")
-  >()),
-  isMigrationDone: async () => migration.done,
+const migration = vi.hoisted(() => ({
+  done: true,
+  // Settings → [Check now]'s collection run, when a test stands one in.
+  full: null as null | (() => Promise<unknown>),
 }));
+vi.mock("../src/sync2/gitignore-migration", async (importOriginal) => {
+  const real = await importOriginal<
+    typeof import("../src/sync2/gitignore-migration")
+  >();
+  return {
+    ...real,
+    isMigrationDone: async () => migration.done,
+    runMigrationFull: ((...a: Parameters<typeof real.runMigrationFull>) =>
+      migration.full !== null ? migration.full() : real.runMigrationFull(...a)) as typeof real.runMigrationFull,
+  };
+});
 
 // The §8.1.5b analysis wait. Its `prompt()` resolves only when the test
 // says so, which is what lets a test drive the RACE deliberately instead
@@ -520,6 +529,53 @@ describe("the .gitignore gate stops when its own check fails", () => {
     expect(sha).toHaveBeenCalled();
     expect(recordedNotices.map((n) => n.message)).toEqual([STOPPED]);
     expect(modal.constructed).toBe(0);
+  });
+
+  // The same failure for a copy the ledger does not list — one in the
+  // root folder, found by listing it. "Could not check" stops the run
+  // here too.
+  it("🔑 an UNLISTED copy whose check fails stops a person's run too, with the same notice", async () => {
+    const sib = ".gitignore.conflict-from-Phone-2026-09-28T10-00-00Z";
+    writeFile(fx.root, ".gitignore", ".*\n");
+    writeFile(fx.root, sib, "ab\n");
+    const gate = makeGate(fx.vault, fx.store);
+    const sha = vi.fn(async () => {
+      throw new Error("worker stopped");
+    });
+    Object.assign(gate.plugin, { workerClient: { computeGitBlobSHA: sha } });
+    expect(await gate.plugin.confirmPendingConflictsBeforeSync("user")).toBe(false);
+    expect(sha).toHaveBeenCalled();
+    expect(recordedNotices.map((n) => n.message)).toEqual([STOPPED]);
+    expect(modal.constructed).toBe(0);
+  });
+
+  // Settings → [Check now] runs the collection, then the same lookup to
+  // point its report at a copy still in dispute. When the lookup fails,
+  // the person sees why instead of the report, although the collection
+  // itself finished. (A question to the owner: keep this, or show the
+  // report without a copy to point at.)
+  it("[Check now]: a lookup that fails after the collection shows the failure, not the report", async () => {
+    writeFile(fx.root, ".gitignore", ".*\n");
+    writeFile(fx.root, ".gitignore.conflict-from-Phone-2026-09-28T10-00-00Z", "ab\n");
+    const gate = makeGate(fx.vault, fx.store);
+    Object.assign(gate.plugin, {
+      migrationDeps: () => ({}),
+      workerClient: {
+        computeGitBlobSHA: async () => {
+          throw new Error("worker stopped");
+        },
+      },
+    });
+    migration.full = async () => ({ kind: "nothing-found", sources: [], conflictPath: null });
+    try {
+      await (gate.plugin as unknown as { runGitignoreCheck(): Promise<void> }).runGitignoreCheck();
+    } finally {
+      migration.full = null;
+    }
+    expect(giModal.constructed).toBe(0);
+    expect(recordedNotices.map((n) => n.message)).toEqual([
+      "Could not check .gitignore files: Error: worker stopped",
+    ]);
   });
 
   it("🔑 an automatic run stops quietly — a log line, no notice", async () => {

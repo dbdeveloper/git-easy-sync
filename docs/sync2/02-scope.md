@@ -1029,9 +1029,9 @@ worker was stopped by a reload, the window could not open — the run stops too.
 not check" must not read as "nothing to check". The log says "gitignore gate check
 failed; sync stopped"; a person's run also shows the notice "Sync stopped: could not
 check .gitignore files. See the log." Nothing is remembered: the next run checks again.
-This holds for the copies the ledger lists. A failure while the gate looks through the
-root folder for copies the ledger does not list is not reported: such a copy is not
-counted, and the run goes on (§2.13).
+This holds for every copy: the ones the ledger lists, and the ones the gate finds by
+looking through the root folder — a listing, a size, a read or a fingerprint that fails
+there stops the run the same way.
 
 ### The one-time collection of older `.gitignore` files
 
@@ -1091,7 +1091,10 @@ again whenever the person asks, for a `.gitignore` they added to a folder later,
 the plugin does not notice by itself. It always reports in a window: rules collected,
 nothing found, a walk that could not finish, or a root file without its bottom block
 (then no proposal is built: accepting one without that block would drop the rules that
-must hold, `*.conflict-from-*` among them).
+must hold, `*.conflict-from-*` among them). To point the window at a `.gitignore` copy
+still in dispute, it looks for one as the gate does; if that check fails, the person
+sees "Could not check .gitignore files:" with the error instead of the window, although
+the collection itself has finished.
 
 **A stop in the middle** is repaired at the next start, before the sweep of interrupted
 writes (chapter 6, §6.4). The collection writes the proposal to a staged copy first,
@@ -1318,9 +1321,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   deleted.
 - **A rule for a dot-file inside an opted-in folder is logged as granting nothing**
   (§2.3), although the file is synchronized.
-- **A failure while the gate looks through the root folder for unlisted conflict copies
-  is not reported** (§2.10): the copy it could not check is not counted, and the run
-  goes on.
 - **A collection walk that cannot finish stops every automatic run** (§2.10): it runs
   again with every run, and an automatic run is skipped each time. Until the folder that
   cannot be listed, or the tree more than 64 levels deep, is dealt with, only the
@@ -1425,7 +1425,10 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **Remote deletions.** `tests/sync2/vault-file-reader.test.ts`; on real GitHub,
   `self-protection/remote-delete-keeps-{gitignore,obsidian-settings,own-plugin}`.
 - **The gate, the collection and the removal from GitHub.**
-  `tests/main-pre-sync-gate.test.ts`, `tests/sync2/gitignore-migrate.test.ts`,
+  `tests/main-pre-sync-gate.test.ts` (a failed check stops the run, for a copy the
+  ledger lists and for one found in the root folder; Check now when its look-up fails),
+  `tests/diff2/synthetic-detector.test.ts` (every failure of the look-up through the root
+  folder is an error), `tests/sync2/gitignore-migrate.test.ts`,
   `tests/sync2/gitignore-migration.test.ts` (including stops at every step),
   `tests/sync2/gitignore-remote-cleanup.test.ts`,
   `tests/main-remote-cleanup-gate.test.ts`.
@@ -1446,8 +1449,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   version line making the device leave the file alone (§2.5, read); the two-rule
   dot-folder in the settings folder accepted by the drain and not listed by the Commit
   (§2.6, probed); the 64-level stop counting as finished (§2.3, probed); the warning for a
-  dot-file inside an opted-in folder (§2.3, probed); the unreported failure while the
-  gate looks through the root folder (§2.10, read).
+  dot-file inside an opted-in folder (§2.3, probed).
 
 ### 2.15.4 Design decisions
 
