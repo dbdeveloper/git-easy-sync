@@ -229,6 +229,42 @@ describe("readRootGitignore", () => {
     expect(warnings[0].data).toMatchObject({ rule: "!.test/" });
   });
 
+  // A rule for a path INSIDE a walked folder adds nothing to the set and
+  // needs to add nothing: the folder's listing finds the path, and the
+  // rule is what lets it past `.*`. It is not a refusal, so no warning.
+  describe("a rule for a path inside a walked folder is not warned about", () => {
+    const warningsFor = async (rules: string, syncConfigDir = true): Promise<unknown[]> => {
+      w(".gitignore", rules);
+      const warnings: unknown[] = [];
+      await readRootGitignore({
+        vault: vault as unknown as import("obsidian").Vault,
+        configDir: CONFIG_DIR,
+        syncConfigDir: () => syncConfigDir,
+        logger: { warn: (_m, data) => warnings.push(data) },
+      });
+      return warnings;
+    };
+
+    it("🔑 `!/.myconfig/.hidden` with `!/.myconfig/` — in either order", async () => {
+      mkdir(".myconfig");
+      w(".myconfig/.hidden", "x");
+      expect(await warningsFor("!/.myconfig/\n!/.myconfig/.hidden\n")).toEqual([]);
+      expect(await warningsFor("!/.myconfig/.hidden\n!/.myconfig/\n")).toEqual([]);
+    });
+
+    it("🔑 a dot-file in the settings folder, named from the root file, with Sync configs on", async () => {
+      mkdir(`${CONFIG_DIR}/snippets`);
+      expect(await warningsFor(`!/${CONFIG_DIR}/.hotkeys\n!${CONFIG_DIR}/snippets/.x\n`)).toEqual([]);
+    });
+
+    it("a buried dot-file outside every walked folder is still warned about", async () => {
+      mkdir("notes");
+      expect(await warningsFor("!notes/.buried\n")).toEqual([
+        { rule: "!notes/.buried", path: "notes/.buried" },
+      ]);
+    });
+  });
+
   // `<configDir>` membership is settings-owned. Both halves below pin
   // the SAME invariant from the two sides that can break it, and both
   // are live: our shipped `final` section carries `!/<configDir>/`, so

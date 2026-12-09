@@ -253,8 +253,9 @@ log as a warning that names it: "gitignore: this rule does not make a dot-path
 syncable — anchor it with a leading slash, e.g. `!/name/` instead of `!name/` (an
 unanchored rule matches at any depth, and the sync cannot know WHERE to look)". The
 example inside it is the log's own text. A rule with a wildcard grants nothing and
-is not logged. A rule that names a dot-file inside an opted-in folder is logged as
-well, although the file is synchronized (§2.13).
+is not logged. Nor is a rule for a path inside an opted-in folder, in whichever order
+the two rules stand: it adds nothing to the set because nothing is needed — the
+folder's listing finds the path, and the rule is what lets it past `.*`.
 
 **Why the strict forms.** A rule that granted permission without telling the plugin
 *where* to look would half-work. The drain would accept the file, but the Commit
@@ -1369,9 +1370,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
   widening should also bring in what changed meanwhile is not decided.
-- **A rule that opens something inside an opted-in folder can be logged as granting
-  nothing** (§2.3): a rule for a dot-file there, although the file is synchronized, and
-  the unanchored `!.name/`, although it opens the dot-folders of that name there.
+- **The unanchored `!.name/` is logged as granting nothing** (§2.3), although it opens
+  the dot-folders of that name inside opted-in folders.
 - **A collection walk that cannot finish is walked again before every run** (§2.10):
   every run, automatic or the person's, waits for the whole walk once more — on a phone
   that can take tens of seconds — until the folder that cannot be listed, or the tree
@@ -1478,6 +1478,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `tests/sync2/secret-leak-guard.test.ts`: secrets with and without `.gitignore` files,
   the settings folder off, the plugin's own folder, and the bottom block's patterns.
 - **Dot-paths and the matcher.** `tests/sync2/dot-space.test.ts` (the forms of §2.3 and
+  the warning, "a rule for a path inside a walked folder is not warned about", and
   the opt-in set); `tests/gi.test.ts` (the four places, no entry into an
   excluded folder, a folder a lower file brings back, and the one internal call of the
   `ignore` library the matcher relies on); `tests/gi-dot-space-probes.test.ts`
@@ -1524,8 +1525,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **Not pinned by any test**, known from reading the code and from probes run against
   the real code with a scratch test: deleting the root `.gitignore` sending the defaults (§2.8, read); a discarded
   proposal still removing the old files from GitHub (§2.10, read); a copy's newer
-  version line making the device leave the file alone (§2.5, read); the warning for a
-  dot-file inside an opted-in folder (§2.3, probed).
+  version line making the device leave the file alone (§2.5, read).
 
 ### 2.15.4 Design decisions
 

@@ -166,6 +166,10 @@ export async function readRootGitignore(
   const raw = await readIfPresent(deps.vault, ".gitignore");
   if (raw === null) return { dotFiles, walkTargets };
 
+  // Rules that add nothing, warned about once every rule is read: one for
+  // a path inside a folder another rule makes a walk target adds nothing
+  // and needs to add nothing (below), whichever comes first in the file.
+  const grantNothing: Array<{ rule: string; path: string }> = [];
   for (const rule of negationRules(raw)) {
     const addressed = addressedPath(rule);
     if (!addressed) continue;
@@ -181,18 +185,23 @@ export async function readRootGitignore(
     if (addressed.path === deps.configDir) continue;
     if (target.kind === "file") dotFiles.add(target.path);
     else if (target.kind === "dir") walkTargets.add(target.path);
-    else {
-      // It addresses a real dot-path (addressedPath said so) and still
-      // grants nothing — so the user wrote something that LOOKS right,
-      // git would honour it, and we deliberately do not. Say so.
-      deps.logger?.warn(
-        "gitignore: this rule does not make a dot-path syncable — " +
-          "anchor it with a leading slash, e.g. `!/name/` instead of " +
-          "`!name/` (an unanchored rule matches at any depth, and the " +
-          "sync cannot know WHERE to look)",
-        { rule, path: addressed.path },
-      );
-    }
+    else grantNothing.push({ rule, path: addressed.path });
+  }
+  for (const { rule, path } of grantNothing) {
+    // Inside a walked folder the listing finds the path, and the rule is
+    // what lets it past `.*`: it works, and adds nothing because nothing
+    // is needed. Not a refusal, so not a warning.
+    if (underWalkTarget(path, walkTargets)) continue;
+    // It addresses a real dot-path (addressedPath said so) and still
+    // grants nothing — so the user wrote something that LOOKS right,
+    // git would honour it, and we deliberately do not. Say so.
+    deps.logger?.warn(
+      "gitignore: this rule does not make a dot-path syncable — " +
+        "anchor it with a leading slash, e.g. `!/name/` instead of " +
+        "`!name/` (an unanchored rule matches at any depth, and the " +
+        "sync cannot know WHERE to look)",
+      { rule, path },
+    );
   }
   return { dotFiles, walkTargets };
 }
