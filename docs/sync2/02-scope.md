@@ -1361,12 +1361,17 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **A path behind a skipped folder link is not synchronized on the computer that has
   the link** (§2.3), in either direction. Another device without the link syncs the same
   path normally.
-- **A link whose target is gone fails the listing of its folder** (§2.3): Obsidian's own
-  listing does not survive it, so that folder's listing is unfinished on every Commit
-  and no deletion under it is recorded until the link is removed or mended.
 
 ### Open — how the code behaves now, not decided as intended
 
+- **A folder link whose target is gone fails the listing of the folder that holds it**
+  (§2.3), on a computer: Obsidian's own listing does not survive it. In an opted-in
+  folder the Commit's listing is then unfinished on every Commit, and no deletion under
+  that folder is recorded. Anywhere the one-time collection walks (§2.10), the
+  collection can never finish: it is walked again before every Sync and every automatic
+  run, writes its log line each time, and offers none of the rules it was to collect
+  until the link is removed or mended. The start-up check for an interrupted write
+  skips that folder whole, so a write cut short in it is not finished or undone.
 - **Two links to one folder outside the vault are both followed** (§2.3): its files
   travel under both names. Obsidian's own index follows only the first.
 - **The start-up check for an interrupted write walks the whole vault through every
