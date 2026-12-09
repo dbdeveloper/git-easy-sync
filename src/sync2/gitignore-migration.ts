@@ -38,6 +38,7 @@ import {
 import { SYNC_TMP_SUFFIX } from "./atomic-write";
 import {
   findMigrationCandidates,
+  shallowestFirst,
   type MigrationWalkResult,
   translateFile,
   stripOurPluginsDirTemplate,
@@ -63,6 +64,20 @@ export const IN_PROGRESS_MARKER_NAME = ".gitignore-migration-in-progress";
 // carries its kind tag), and what makes it a marker is what it DECIDES,
 // not how much it says.
 export const DONE_MARKER_NAME = ".gitignore-migration-done";
+
+// The `.bak` files whose rules no named proposal has carried yet — owed to
+// the person (owner, 2026-12-08). Every rename into `.bak` is recorded
+// HERE FIRST, then done; the record is cleared only when a proposal
+// carrying the rules has its name (finish()), or when the run that read
+// them found none worth offering. A run that stops before that — refused,
+// a walk that could not finish, a throw, a power loss, a staged proposal
+// that vanished — leaves it, and the next run that gets that far offers
+// the rules again. While it holds anything the collection is not done.
+//
+// In the PLUGIN DIR, like the in-progress marker: a Reset must not lose
+// what is owed. Its list format is the in-progress marker's, provably
+// complete or discarded.
+export const UNOFFERED_MARKER_NAME = ".gitignore-migration-unoffered";
 
 export interface MigrationDeps {
   vault: Vault;
@@ -155,6 +170,44 @@ function donePath(deps: MigrationDeps): string {
   return normalizePath(`${pluginDir(deps)}/.runtime/${DONE_MARKER_NAME}`);
 }
 
+function unofferedPath(deps: MigrationDeps): string {
+  return normalizePath(`${pluginDir(deps)}/${UNOFFERED_MARKER_NAME}`);
+}
+
+// The owed `.bak` paths. A record that is not provably complete is
+// dropped with a warning: its list cannot be trusted, and the files it
+// named are still on disk.
+async function readUnoffered(deps: MigrationDeps): Promise<string[]> {
+  const raw = await readIfPresent(deps.vault, unofferedPath(deps));
+  if (raw === null) return [];
+  const list = parseMigrationList(raw);
+  if (list === null) {
+    deps.logger?.warn("gitignore migration: the record of set-aside files is incomplete, discarding");
+    return [];
+  }
+  return list;
+}
+
+// Record one `.bak` as owed, BEFORE the rename that makes it.
+async function noteUnoffered(deps: MigrationDeps, bak: string): Promise<void> {
+  refuseIfRetired();
+  const list = await readUnoffered(deps);
+  if (list.includes(bak)) return;
+  await deps.vault.adapter.write(unofferedPath(deps), serializeMigrationList([...list, bak]));
+}
+
+async function clearUnoffered(deps: MigrationDeps): Promise<void> {
+  refuseIfRetired();
+  if (await deps.vault.adapter.exists(unofferedPath(deps))) {
+    await deps.vault.adapter.remove(unofferedPath(deps));
+  }
+}
+
+// The file a `.bak` was made from: `a/.gitignore.bak2` → `a/.gitignore`.
+function sourceOfBak(bak: string): string {
+  return bak.replace(/\.bak\d*$/, "");
+}
+
 // Has the migration completed?
 async function doneMarkerExists(deps: MigrationDeps): Promise<boolean> {
   return await deps.vault.adapter.exists(donePath(deps));
@@ -219,6 +272,17 @@ async function freeBakPath(vault: Vault, source: string): Promise<string> {
   }
 }
 
+// Every rename into `.bak`: the record first, then the rename, so a stop
+// between the two leaves an entry for a file not moved yet — harmless,
+// the next run moves it to the same free name — never a moved file
+// nothing points at.
+async function moveAside(deps: MigrationDeps, source: string): Promise<string> {
+  const bak = await freeBakPath(deps.vault, source);
+  await noteUnoffered(deps, bak);
+  await safeRename(deps.vault.adapter, source, bak);
+  return bak;
+}
+
 // Step 3. Idempotent per file — which is what lets recovery cases 3 and 4
 // share one action: a source that is already gone was already renamed.
 async function renameSourcesAway(
@@ -228,8 +292,7 @@ async function renameSourcesAway(
   refuseIfRetired();
   for (const source of sources) {
     if (!(await deps.vault.adapter.exists(source))) continue;
-    const bak = await freeBakPath(deps.vault, source);
-    await safeRename(deps.vault.adapter, source, bak);
+    const bak = await moveAside(deps, source);
     deps.logger?.info("gitignore migration: source renamed", { source, bak });
   }
 }
@@ -244,6 +307,11 @@ async function finish(
   sources: string[],
 ): Promise<void> {
   refuseIfRetired();
+  // The owed record goes FIRST, before the done marker: the proposal that
+  // carries its rules has its name by now (or they held none). The other
+  // order would leave "done, and still owed" after a stop here, and the
+  // next run would offer the same rules a second time.
+  await clearUnoffered(deps);
   // ⚠️ remotePending MERGES with whatever is already recorded. A manual
   // re-run can land before the drain that consumes the previous run's
   // list (§8.1.6), and replacing it would silently drop those paths — the
@@ -331,10 +399,11 @@ export async function runMigrationResume(
   }
 
   // ⚠️ Neither proposal nor staging, but the marker names sources. The
-  // rules are in `*.bak` and cannot be re-derived, because the walk can
-  // no longer see the files they came from. Should be unreachable while
-  // this runs before the sweep; reported rather than assumed away, and
-  // the marker is KEPT so the situation is not forgotten.
+  // walk can no longer see the files their rules came from — they are
+  // `*.bak` — but each was recorded as owed before its rename, so the
+  // next full run reads the rules back from the `.bak` files and offers
+  // them. Should be unreachable while this runs before the sweep;
+  // reported rather than assumed away, and the marker is KEPT.
   deps.logger?.error(
     "gitignore migration STALLED: sources were renamed but the staged " +
       "proposal is gone. Their rules are in the .bak files listed here " +
@@ -359,7 +428,7 @@ export async function runMigrationFull(
   // The done marker gates the AUTOMATIC run only. The Settings button
   // (§8.1.5) exists precisely for the case the marker cannot cover: a
   // user who added a nested `.gitignore` after the first run.
-  if (!opts.force && (await doneMarkerExists(deps))) {
+  if (!opts.force && (await isMigrationDone(deps))) {
     return { kind: "already-done", ...none };
   }
 
@@ -375,15 +444,12 @@ export async function runMigrationFull(
   // process; different → carry its rules into the proposal, move the file
   // to `.bak`, and let our template take its place.
   //
-  // ⚠️ Known window, stated rather than papered over: between the rename
-  // and the staged proposal, a crash leaves the user's bytes in the `.bak`
-  // and nothing pointing at them. Nothing is DESTROYED — that is the point
-  // of renaming first — but the next run would not re-offer them, and the
-  // user would have to find the `.bak` themselves. Closing it would mean a
-  // second recovery path for a single file; the trade is deliberate.
+  // The move is recorded as owed first (moveAside): a run that stops
+  // before its proposal has a name — refused below, a walk that could not
+  // finish, a throw, a power loss — leaves the record, and the next run
+  // that gets that far reads the rules back from the `.bak`.
   const pluginsPath = `${deps.configDir}/plugins/.gitignore`;
   const pluginsDir = `${deps.configDir}/plugins`;
-  let rescued: string | null = null;
   const pluginsRaw = await readIfPresent(deps.vault, pluginsPath);
   if (pluginsRaw !== null) {
     const stripped = stripOurPluginsDirTemplate(pluginsRaw);
@@ -391,9 +457,7 @@ export async function runMigrationFull(
     // and saying it that way makes it tolerant of line order and spacing
     // instead of demanding a byte match.
     if (translateFile(stripped, pluginsDir).length > 0) {
-      const bak = await freeBakPath(deps.vault, pluginsPath);
-      await safeRename(deps.vault.adapter, pluginsPath, bak);
-      rescued = stripped;
+      const bak = await moveAside(deps, pluginsPath);
       deps.logger?.info("gitignore migration: rescued plugins/.gitignore", {
         bak,
       });
@@ -444,7 +508,11 @@ export async function runMigrationFull(
     candidates: walk.candidates.length,
   });
 
-  if (walk.candidates.length === 0 && rescued === null) {
+  // What earlier runs (and the rescue above) set aside and no proposal has
+  // carried yet.
+  const owed = await readUnoffered(deps);
+
+  if (walk.candidates.length === 0 && owed.length === 0) {
     // Steps 1 and 4 are skipped: nothing to stage, nothing to rename. The
     // marker pair still runs, so the protocol has one shape rather than
     // two and recovery's "marker is only 0" branch stays live.
@@ -456,8 +524,8 @@ export async function runMigrationFull(
     return { kind: "nothing-found", ...none };
   }
 
-  // Shallowest-first, which is why translate happens in walk order:
-  // last-match-wins means a deeper rule must land LATER in the file.
+  // Shallowest-first, which is why translate happens in that order (the
+  // items below): last-match-wins means a deeper rule must land LATER.
   const blocks: string[][] = [];
   const sources: string[] = [];
   // ⚠️ TWO lists, and conflating them is a real bug the tests caught.
@@ -469,22 +537,35 @@ export async function runMigrationFull(
   // The same list drives step 3 on resume, so the exclusion has to be in
   // the marker, not just in this pass.
   const toRename: string[] = [];
-  if (rescued !== null) {
-    // Its block goes FIRST: it is the shallowest source there is, and
-    // shallowest-first is semantic here (last-match-wins).
-    blocks.push(translateFile(rescued, pluginsDir));
-    sources.push(pluginsPath);
-  }
-  const pluginsDirGitignore = pluginsPath;
-  for (const candidate of walk.candidates) {
-    const raw = await readIfPresent(deps.vault, candidate.path);
-    if (raw === null) continue; // vanished mid-run — skip-class
-    // Our own managed template must not travel into the root file.
+  // The owed files and the walk's, in ONE order: shallowest-first is
+  // semantic (last-match-wins), and an owed `a/.gitignore` must still come
+  // before a new `a/b/.gitignore`. Owed first within a folder: older rules
+  // first, so a newer file of the same folder keeps the last word.
+  const items = [
+    ...owed.map((bak) => {
+      const source = sourceOfBak(bak);
+      const slash = source.lastIndexOf("/");
+      return { source, from: bak, dir: slash === -1 ? "" : source.slice(0, slash), owed: true };
+    }),
+    ...walk.candidates.map((c) => ({ source: c.path, from: c.path, dir: c.dir, owed: false })),
+  ].sort(shallowestFirst);
+  for (const item of items) {
+    const raw = await readIfPresent(deps.vault, item.from);
+    if (raw === null) {
+      // A set-aside file the person deleted: nothing left to offer.
+      // Otherwise vanished mid-run — skip-class.
+      if (item.owed) {
+        deps.logger?.warn("gitignore migration: a file set aside is gone, its rules cannot be offered", {
+          bak: item.from,
+        });
+      }
+      continue;
+    }
+    // Our own managed template must not travel into the root file — in
+    // the live file or in its `.bak`.
     const content =
-      candidate.path === pluginsDirGitignore
-        ? stripOurPluginsDirTemplate(raw)
-        : raw;
-    const block = translateFile(content, candidate.dir);
+      item.source === pluginsPath ? stripOurPluginsDirTemplate(raw) : raw;
+    const block = translateFile(content, item.dir);
     // ⚠️ RENAME ONLY WHAT CONTRIBUTED. Renaming is the destructive half,
     // and doing it for a file whose rules we did not take buys nothing:
     // for `<configDir>/plugins/.gitignore` it would be pure churn, since
@@ -493,8 +574,17 @@ export async function runMigrationFull(
     // preserve either way.
     if (block.length === 0) continue;
     blocks.push(block);
-    sources.push(candidate.path);
-    toRename.push(candidate.path);
+    sources.push(item.source);
+    if (!item.owed) {
+      toRename.push(item.source);
+    } else if (item.source !== pluginsPath && !(await deps.vault.adapter.exists(item.source))) {
+      // Already moved aside, by a run that never finished. Into the list
+      // anyway, for GitHub's sake: finish() and the resume queue every
+      // name on it for removal from GitHub, and step 3 skips a file that
+      // is gone. Not the plugins file, which never travels; not a name a
+      // new file has taken since — step 3 would move that one aside too.
+      toRename.push(item.source);
+    }
   }
   if (sources.length === 0) {
     // (The rescue above would have put a source here, so reaching this
@@ -642,10 +732,12 @@ export async function clearRemotePending(deps: MigrationDeps): Promise<void> {
   );
 }
 
-// Has the one-time analysis already completed? Cheap (one `exists`),
-// because a Sync click asks this every time.
+// Has the one-time analysis already completed — and is nothing owed?
+// Cheap (two `exists`), because a Sync click asks this every time. Owed
+// rules (a run on a finished device stopped before its proposal had a
+// name) make it "not done", so the next run offers them.
 export async function isMigrationDone(deps: MigrationDeps): Promise<boolean> {
-  return doneMarkerExists(deps);
+  return (await doneMarkerExists(deps)) && !(await deps.vault.adapter.exists(unofferedPath(deps)));
 }
 
 // Read the done marker, for §8.1.6's remote deletion and for the Settings

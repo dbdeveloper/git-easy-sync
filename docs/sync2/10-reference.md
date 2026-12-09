@@ -111,7 +111,7 @@ given.
 | Full file list | §4.5 | — |
 | Full resend | §4.7; §6.7 | — |
 | `.gitignore` gate | §2.10 | `gitignoreGate` (`src/main.ts`); `findGitignoreDisputes` (`src/diff2/synthetic-detector.ts`) |
-| `.gitignore` migration (one-time; the collection of older `.gitignore` files) | §2.10; §1.5.7; §6.4 (step 8) | the migration, the analysis; `runMigrationFull`, `runMigrationResume` (`src/sync2/gitignore-migration.ts`); markers `.gitignore-migration-done`, `../.gitignore-migration-in-progress`; in the settings, *Check all .gitignore files* |
+| `.gitignore` migration (one-time; the collection of older `.gitignore` files) | §2.10; §1.5.7; §6.4 (step 8) | the migration, the analysis; `runMigrationFull`, `runMigrationResume` (`src/sync2/gitignore-migration.ts`); markers `.gitignore-migration-done`, `../.gitignore-migration-in-progress`, `../.gitignore-migration-unoffered`; in the settings, *Check all .gitignore files* |
 | `.gitignore` places (the four places where a `.gitignore` counts) | §2.4 | the honoured or whitelisted levels; `isWhitelistedGitignoreDir`, `whitelistedGitignoreDirs` (`src/gi.ts`) |
 | `.gitkeep` | §2.11; §3.2; §3.6; §4.3 | `gitkeepPhase`, `ordinaryGitkeepRecords`, `planGitkeeps` (`src/sync2/gitkeep-plan.ts`) |
 | `.gitkeep` rules I1–I38 | §2.15.2 | labels in comments and tests for the rules of §2.11; not the promises I1–I7 |

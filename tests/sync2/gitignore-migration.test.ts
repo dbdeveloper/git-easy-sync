@@ -722,3 +722,217 @@ describe("the done marker has one name", () => {
     expect(exists(`${PLUGIN_DIR}/.runtime/${DONE_MARKER_NAME}`)).toBe(false);
   });
 });
+
+// Rules moved into a `.bak` are OWED to the person until a named proposal
+// carries them (owner, 2026-12-08). Every rename into `.bak` is recorded
+// first; a run that stops before its proposal has a name — refused, an
+// unfinished walk, a throw, a power loss, a staged proposal that vanished
+// — leaves the record, and the next run that gets that far offers them.
+describe("rules set aside in a .bak are offered by the next run that finishes", () => {
+  const PLUGINS = `${CONFIG_DIR}/plugins/.gitignore`;
+  const TEMPLATE = PLUGINS_DIR_MANAGED_LINES.slice(0, 4).join("\n") + "\n";
+  const USER_PLUGINS = [...PLUGINS_DIR_MANAGED_LINES.slice(0, 4), "/foo/secret.json"].join("\n");
+  const RULE = "/.obsidian/plugins/foo/secret.json";
+  const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+  // enforce() as the real one treats this file: the template, whole.
+  const withEnforce = (deps: MigrationDeps) => {
+    deps.enforce = async () => {
+      fs.writeFileSync(path.join(root, PLUGINS), TEMPLATE);
+    };
+    return deps;
+  };
+  const wrapAdapter = (deps: MigrationDeps, over: Record<string, unknown>) => {
+    deps.vault = {
+      ...deps.vault,
+      adapter: { ...deps.vault.adapter, ...over },
+    } as unknown as import("obsidian").Vault;
+  };
+
+  it("🔑 rescued, then REFUSED → the next run that finishes offers the rules; a third offers nothing", async () => {
+    const deps = withEnforce(setup({ ".gitignore": "*.log\n", [PLUGINS]: USER_PLUGINS }));
+    expect((await runMigrationFull(deps)).kind).toBe("refused");
+    expect(read(`${PLUGINS}.bak`)).toContain("/foo/secret.json");
+
+    fs.writeFileSync(path.join(root, ".gitignore"), ROOT);
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("migrated");
+    expect(r.sources).toEqual([PLUGINS]);
+    expect(count(read(PROPOSAL), RULE)).toBe(1);
+
+    fs.rmSync(path.join(root, PROPOSAL)); // the person resolved it
+    const again = await runMigrationFull(deps, { force: true });
+    expect(again.kind).toBe("nothing-found");
+  });
+
+  it("🔑 rescued, then the walk could not finish → the next run that finishes offers the rules", async () => {
+    const deps = withEnforce(setup({ ".gitignore": ROOT, [PLUGINS]: USER_PLUGINS, "locked/n.md": "n\n" }));
+    const real = deps.vault.adapter;
+    let locked = true;
+    wrapAdapter(deps, {
+      list: async (dir: string) => {
+        if (locked && dir === "locked") throw new Error("EACCES");
+        return real.list(dir);
+      },
+    });
+    expect((await runMigrationFull(deps)).kind).toBe("incomplete");
+    expect(await isMigrationDone(deps)).toBe(false);
+    locked = false;
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("migrated");
+    expect(count(read(PROPOSAL), RULE)).toBe(1);
+  });
+
+  it("🔑 rescued, then the run threw → the next run offers the rules", async () => {
+    const deps = withEnforce(setup({ ".gitignore": ROOT, [PLUGINS]: USER_PLUGINS, "a/n.md": "n\n" }));
+    let fail = true;
+    deps.dirIgnored = () => {
+      if (fail) throw new Error("matcher broke");
+      return false;
+    };
+    await expect(runMigrationFull(deps)).rejects.toThrow("matcher broke");
+    fail = false;
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("migrated");
+    expect(count(read(PROPOSAL), RULE)).toBe(1);
+  });
+
+  it("🔑 a STALL (staged proposal gone after the renames) is not forgotten by the next full run", async () => {
+    const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "build\n" });
+    const real = deps.vault.adapter;
+    let powerLoss = true;
+    wrapAdapter(deps, {
+      rename: async (from: string, to: string) => {
+        if (powerLoss && from.endsWith(".ges-tmp")) throw new Error("power loss");
+        return real.rename(from, to);
+      },
+    });
+    await expect(runMigrationFull(deps)).rejects.toThrow("power loss");
+    powerLoss = false;
+    expect(read("a/.gitignore.bak")).toBe("build\n");
+    fs.rmSync(path.join(root, `${PROPOSAL}.ges-tmp`)); // the staged proposal vanished
+
+    expect((await runMigrationResume(deps)).kind).toBe("stalled");
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("migrated");
+    expect(count(read(PROPOSAL), "a/**/build")).toBe(1);
+    expect((await readDoneMarker(deps))?.remotePending).toEqual(["a/.gitignore"]);
+  });
+
+  it("🔑 a throw while renaming the sources, then another run in the same session → every renamed file's rules are offered", async () => {
+    const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "build\n", "b/.gitignore": "dist\n" });
+    const real = deps.vault.adapter;
+    let fail = true;
+    wrapAdapter(deps, {
+      rename: async (from: string, to: string) => {
+        if (fail && from === "b/.gitignore") throw new Error("disk full");
+        return real.rename(from, to);
+      },
+    });
+    await expect(runMigrationFull(deps)).rejects.toThrow("disk full");
+    expect(exists("a/.gitignore.bak")).toBe(true);
+    fail = false;
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("migrated");
+    const text = read(PROPOSAL);
+    expect(count(text, "a/**/build")).toBe(1);
+    expect(count(text, "b/**/dist")).toBe(1);
+    expect(((await readDoneMarker(deps))?.remotePending ?? []).sort()).toEqual(["a/.gitignore", "b/.gitignore"]);
+  });
+
+  it("a set-aside file that is gone is dropped with a log line, and the run ends done", async () => {
+    const deps = withEnforce(setup({ ".gitignore": "*.log\n", [PLUGINS]: USER_PLUGINS }));
+    expect((await runMigrationFull(deps)).kind).toBe("refused");
+    fs.rmSync(path.join(root, `${PLUGINS}.bak`)); // the person deleted it
+    fs.writeFileSync(path.join(root, ".gitignore"), ROOT);
+    const warns: Array<[string, unknown]> = [];
+    deps.logger = { info: () => {}, warn: (m, d) => void warns.push([m, d]), error: () => {} };
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("nothing-found");
+    expect(warns).toEqual([
+      ["gitignore migration: a file set aside is gone, its rules cannot be offered", { bak: `${PLUGINS}.bak` }],
+    ]);
+    expect(await isMigrationDone(deps)).toBe(true);
+  });
+
+  it("🔑 Check now on a finished device: rescued, walk unfinished → not done, so an automatic run offers the rules", async () => {
+    const deps = withEnforce(setup({ ".gitignore": ROOT, "locked/n.md": "n\n" }));
+    expect((await runMigrationFull(deps)).kind).toBe("nothing-found");
+    expect(await isMigrationDone(deps)).toBe(true);
+
+    fs.writeFileSync(path.join(root, PLUGINS), USER_PLUGINS); // the person adds a rule later
+    const real = deps.vault.adapter;
+    let locked = true;
+    wrapAdapter(deps, {
+      list: async (dir: string) => {
+        if (locked && dir === "locked") throw new Error("EACCES");
+        return real.list(dir);
+      },
+    });
+    expect((await runMigrationFull(deps, { force: true })).kind).toBe("incomplete");
+    expect(await isMigrationDone(deps)).toBe(false);
+    locked = false;
+    const r = await runMigrationFull(deps); // automatic: no force
+    expect(r.kind).toBe("migrated");
+    expect(count(read(PROPOSAL), RULE)).toBe(1);
+  });
+
+  describe("a power loss after each new write: one proposal, each rule once", () => {
+    it("after the record, before the rescue's rename", async () => {
+      const deps = withEnforce(setup({ ".gitignore": ROOT, [PLUGINS]: USER_PLUGINS }));
+      const real = deps.vault.adapter;
+      let powerLoss = true;
+      wrapAdapter(deps, {
+        rename: async (from: string, to: string) => {
+          if (powerLoss && from === PLUGINS) throw new Error("power loss");
+          return real.rename(from, to);
+        },
+      });
+      await expect(runMigrationFull(deps)).rejects.toThrow("power loss");
+      powerLoss = false;
+      expect(read(PLUGINS)).toBe(USER_PLUGINS); // nothing moved yet
+      expect((await runMigrationResume(deps)).kind).toBe("already-done");
+      const r = await runMigrationFull(deps);
+      expect(r.kind).toBe("migrated");
+      expect(count(read(PROPOSAL), RULE)).toBe(1);
+      expect(exists(`${PLUGINS}.bak2`)).toBe(false);
+    });
+
+    it("after the record, before a source's rename → the resume finishes; a later run offers nothing again", async () => {
+      const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "build\n" });
+      const real = deps.vault.adapter;
+      let powerLoss = true;
+      wrapAdapter(deps, {
+        rename: async (from: string, to: string) => {
+          if (powerLoss && from === "a/.gitignore") throw new Error("power loss");
+          return real.rename(from, to);
+        },
+      });
+      await expect(runMigrationFull(deps)).rejects.toThrow("power loss");
+      powerLoss = false;
+      expect((await runMigrationResume(deps)).kind).toBe("resumed");
+      expect(count(read(PROPOSAL), "a/**/build")).toBe(1);
+      expect(await isMigrationDone(deps)).toBe(true);
+      fs.rmSync(path.join(root, PROPOSAL));
+      expect((await runMigrationFull(deps, { force: true })).kind).toBe("nothing-found");
+    });
+
+    it("in the finish, before the done marker → the resume finishes; the rules are not offered twice", async () => {
+      const deps = withEnforce(setup({ ".gitignore": ROOT, [PLUGINS]: USER_PLUGINS }));
+      const real = deps.vault.adapter;
+      let powerLoss = true;
+      wrapAdapter(deps, {
+        write: async (p: string, data: string) => {
+          if (powerLoss && p.endsWith(DONE_MARKER_NAME)) throw new Error("power loss");
+          return real.write(p, data);
+        },
+      });
+      await expect(runMigrationFull(deps)).rejects.toThrow("power loss");
+      powerLoss = false;
+      expect((await runMigrationResume(deps)).kind).toBe("resumed");
+      expect(await isMigrationDone(deps)).toBe(true);
+      fs.rmSync(path.join(root, PROPOSAL));
+      expect((await runMigrationFull(deps, { force: true })).kind).toBe("nothing-found");
+    });
+  });
+});

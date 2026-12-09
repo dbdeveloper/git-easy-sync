@@ -211,6 +211,15 @@ export type WalkStopCause = "could not be listed" | "more than 64 levels deep";
 // what does.
 const MIGRATION_WALK_MAX_DEPTH = 64;
 
+// The order rules must land in the proposal: shallowest folder first
+// (last-match-wins — a deeper rule must come LATER to keep overriding the
+// shallower one it overrode in git), then by folder name. Stable, so two
+// files of one folder keep the order they were given in.
+export function shallowestFirst(a: { dir: string }, b: { dir: string }): number {
+  const d = a.dir.split("/").length - b.dir.split("/").length;
+  return d !== 0 ? d : a.dir.localeCompare(b.dir);
+}
+
 // Collect every `.gitignore` the migration must consolidate.
 //
 // Unlike walkDotDir, dot-directories are NOT pruned by name: this walk
@@ -277,10 +286,7 @@ export async function findMigrationCandidates(
   // Breadth-first already yields shallow before deep, but the sort makes
   // the guarantee independent of the traversal — a later switch to a
   // stack must not silently invert rule precedence.
-  candidates.sort((a, b) => {
-    const d = a.dir.split("/").length - b.dir.split("/").length;
-    return d !== 0 ? d : a.dir.localeCompare(b.dir);
-  });
+  candidates.sort(shallowestFirst);
   return { candidates, dirsScanned, dirsPruned, completed: stopped === null, stopped };
 }
 

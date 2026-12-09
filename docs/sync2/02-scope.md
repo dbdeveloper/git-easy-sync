@@ -1102,17 +1102,28 @@ writes (chapter 6, §6.4). The collection writes the proposal to a staged copy f
 then the in-progress marker `.gitignore-migration-in-progress` listing the files it is
 about to rename, then renames them, then gives the proposal its name, then writes the
 done marker and removes the in-progress marker. At start, the repair finishes whatever
-the markers say is unfinished. One state cannot be repaired by itself: the originals
-renamed but the staged proposal gone. The plugin then shows "The .gitignore migration
-did not finish: … file(s) were renamed to .bak but their rules were not saved. See the
-log — the .bak files still hold them." and logs the list, so the person can restore the
-rules by hand. One rename comes before any marker exists: the `.bak` of
-`<configDir>/plugins/.gitignore` (step 1). A stop right after it leaves that `.bak`
-with no marker and no notice (§2.13).
+the markers say is unfinished.
+
+**Rules set aside are owed until a proposal carries them.** Every rename into `.bak` —
+the one of `<configDir>/plugins/.gitignore` (step 1) and those of the originals — is
+first written into a third record, `.gitignore-migration-unoffered`: the `.bak` files
+whose rules no proposal has carried yet. It is cleared when the proposal gets its name,
+or when the run that read them found no rule in them. A run that stops before that —
+refused, a walk that could not finish, an error, a stop of the app, a staged proposal
+that is gone — leaves it; the collection then counts as not done, and the next run that
+gets as far reads the rules back from the `.bak` files and offers them with any it
+finds, each in its place in the order. Their originals that GitHub may hold are queued
+for removal like the others. A `.bak` file the person has deleted meanwhile is skipped,
+with "gitignore migration: a file set aside is gone, its rules cannot be offered" in
+the log. The state "originals renamed, staged proposal gone" is also reported at start:
+the plugin logs it and shows "The .gitignore migration did not finish: … file(s) were
+renamed to .bak but their rules were not saved. See the log — the .bak files still hold
+them."; the next full run offers those rules.
 
 The done marker, `.runtime/.gitignore-migration-done`, is inside the plugin's records,
-so a Reset (chapter 1, §1.5.1) runs the collection again. The in-progress marker sits in
-the plugin's folder outside `.runtime/`, so a Reset in the middle does not lose it.
+so a Reset (chapter 1, §1.5.1) runs the collection again. The in-progress marker and the
+record of rules set aside sit in the plugin's folder outside `.runtime/`, so a Reset
+does not lose them.
 
 The collection runs by itself in the background after every start of the plugin until
 it has once finished, and whenever the gate finds it unfinished.
@@ -1295,9 +1306,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **The first sync after a release** rewrites the two versioned files once on each device
   that runs the new build; the first device to sync sends the change (§2.5). Expected,
   not a fault.
-- **A collection stopped between renaming the originals and saving the proposal** cannot
-  be finished by the plugin; the rules are in the `.bak` files, and the plugin says so
-  (§2.10).
 - **An unfinished listing of an opted-in folder** makes that Commit conclude nothing
   about the folder's files — no deletion is recorded, which is the safe side (§2.3). A
   file deleted there is recorded by the next Commit whose listing finishes.
@@ -1331,8 +1339,14 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 - **A stray version line** in a versioned file is removed without a log entry when one of
   the plugin's blocks is missing from that file (§2.5). The line is the plugin's own;
   nothing of the person's is lost.
-- **A stop right after `<configDir>/plugins/.gitignore` was renamed to `.bak`** by the
-  collection, before any marker exists, leaves that `.bak` with no notice (§2.10).
+- **Rules set aside keep nothing home until their proposal is accepted** (§2.10). The
+  rules moved out of `<configDir>/plugins/.gitignore` into its `.bak` apply nowhere
+  meanwhile; while a proposal waits, the gate stops every run, but a run that ends
+  without one — refused, a walk that could not finish, an error — stops nothing, so a
+  plugin those rules kept home is synchronized until a later run offers them and the
+  person accepts. Pinned by `tests/sync2/change-detector.test.ts`.
+- **The notice for a collection stopped between renaming the originals and saving the
+  proposal** says the rules "were not saved"; the next full run offers them (§2.10).
 - **A Reset before the old `.gitignore` files were removed from GitHub** leaves them
   there (§2.10); the person deletes them on GitHub by hand.
 
@@ -1368,7 +1382,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 | The switches (§2.6) | settings `syncConfigDir`, `pushPluginsDataJson` (`src/settings/settings.ts`); the tab (`src/settings/tab.ts`); `pluginsDataJsonToggleState` (`src/settings/toggle-rules.ts`) |
 | Remote deletions not applied (§2.8) | `makeVaultFileReader(...).remove` (`src/sync2/vault-file-reader.ts`) |
 | The gate (§2.10) | `gitignoreGate`, `confirmPendingConflictsBeforeSync`, `ANALYSIS_QUIET_MS` (3000) (`src/main.ts`); `findGitignoreDisputes` (`src/diff2/synthetic-detector.ts`); the windows `GitignoreDecisionModal` and `GitignoreAnalysisModal` |
-| The collection (§2.10) | pure part `src/sync2/gitignore-migrate.ts` (`findMigrationCandidates`, `translateFile`, `stripOurPluginsDirTemplate`, `splitAtFinalSection`, `buildMigrationProposal`, the marker's list format); procedure `src/sync2/gitignore-migration.ts` (`runMigrationFull`, `runMigrationResume`, `isMigrationDone`, `readDoneMarker`, `migrationReportText`, `IN_PROGRESS_MARKER_NAME`, `DONE_MARKER_NAME`); in `main.ts` `startMigrationAnalysis`, `runGitignoreCheck`, `showMigrationReport`, `migrationDeps`; the reserved label `MIGRATION_DEVICE_LABEL` (`src/sync2/conflict-siblings.ts`) |
+| The collection (§2.10) | pure part `src/sync2/gitignore-migrate.ts` (`findMigrationCandidates`, `translateFile`, `stripOurPluginsDirTemplate`, `splitAtFinalSection`, `buildMigrationProposal`, the marker's list format); procedure `src/sync2/gitignore-migration.ts` (`runMigrationFull`, `runMigrationResume`, `isMigrationDone`, `readDoneMarker`, `migrationReportText`, `IN_PROGRESS_MARKER_NAME`, `DONE_MARKER_NAME`, `UNOFFERED_MARKER_NAME` with `moveAside`); in `main.ts` `startMigrationAnalysis`, `runGitignoreCheck`, `showMigrationReport`, `migrationDeps`; the reserved label `MIGRATION_DEVICE_LABEL` (`src/sync2/conflict-siblings.ts`) |
 | Removal from GitHub (§2.10) | `deleteMigratedFromRemote` (`src/sync2/gitignore-remote-cleanup.ts`), called by `cleanupMigratedGitignoresOnRemote` (`main.ts`) after `sync`, `backgroundDrain` and `uploadOnly` |
 | `.gitkeep` and folders (§2.11) | `FolderJournal`, `FolderWatcher`, `scanFolders`, `planGitkeeps` (`src/sync2/folder-journal.ts`, `folder-watcher.ts`, `folder-scan.ts`, `gitkeep-plan.ts`); the Commit's `gitkeepPhase` (`sync2-manager.ts`); the empty form in `canonicalizeForPath` (`src/sync2/text-normalize.ts`); the drain's side in `VaultFileReader` and `sweepEmptyFolders` (`src/sync2/folder-sweep.ts`) |
 
@@ -1432,7 +1446,9 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   that could not finish; two overlapping automatic runs share one walk),
   `tests/diff2/synthetic-detector.test.ts` (every failure of the look-up through the root
   folder is an error), `tests/sync2/gitignore-migrate.test.ts` (the walk names where it stopped),
-  `tests/sync2/gitignore-migration.test.ts` (including stops at every step),
+  `tests/sync2/gitignore-migration.test.ts` (including stops at every step; rules set
+  aside in a `.bak` offered by the next run that finishes — after a refusal, a walk that
+  could not finish, an error, a stall, a power loss after each write),
   `tests/sync2/gitignore-remote-cleanup.test.ts`,
   `tests/main-remote-cleanup-gate.test.ts`.
 - **Folders and `.gitkeep`.** `tests/sync2/gitkeep-plan.test.ts`,

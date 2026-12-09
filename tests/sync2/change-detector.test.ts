@@ -3108,6 +3108,30 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
     f = fixture(); // afterEach removes this one
   });
 
+  // How it behaves today, pinned and put to the owner as a question: the
+  // one-time collection moves a person's rules out of
+  // `<configDir>/plugins/.gitignore` into a `.bak` and lets our template
+  // take its place. Until a proposal carrying them is accepted, the rules
+  // apply nowhere — and a run that ends without a proposal (refused, a
+  // walk that could not finish, a throw) stops nothing: the file they kept
+  // home is synchronized.
+  it("today: a plugins/.gitignore rule set aside into .bak keeps nothing home until its proposal is accepted", async () => {
+    await setup({});
+    const plugins = `${CONFIG_DIR}/plugins/.gitignore`;
+    const bundle = `${CONFIG_DIR}/plugins/foo/main.js`; // synchronized by default
+    const template = fs.readFileSync(path.join(f.root, plugins), "utf8");
+    fs.writeFileSync(path.join(f.root, plugins), `${template}foo/\n`); // the person keeps plugin foo home
+    writeFile(f.root, bundle, "x");
+    f.gi.invalidate(`${CONFIG_DIR}/plugins`);
+    expect(await syncable(bundle)).toBe(false);
+
+    fs.renameSync(path.join(f.root, plugins), path.join(f.root, `${plugins}.bak`));
+    fs.writeFileSync(path.join(f.root, plugins), template); // enforce() puts the template back
+    f.gi.invalidate(`${CONFIG_DIR}/plugins`);
+    expect(await syncable(bundle)).toBe(true);
+    expect(await committed()).toContain(bundle);
+  });
+
   it("root `!/.myconfig/` alone: a dot-file inside stays out — it needs a rule of its own", async () => {
     await setup({ root: "!/.myconfig/" });
     writeFile(f.root, ".myconfig/note.md", "n");
