@@ -708,22 +708,30 @@ describe("the tracked-conflict reminder is for sending, not for Commit", () => {
       expect(modal.constructed).toBe(0);
     });
 
-    it("the one-time analysis not finished → skipped, the analysis is started", async () => {
+    it("the one-time analysis not finished → the drain waits for it, then runs when it ends without a proposal", async () => {
       migration.done = false;
       try {
         const { plugin } = makeGate(fx.vault, fx.store);
         let started = 0;
+        let end: (r: unknown) => void = () => {};
         Object.assign(plugin, {
           migrationDeps: () => ({}),
           startMigrationAnalysis: () => {
             started++;
-            return new Promise(() => {});
+            return new Promise((r) => {
+              end = r;
+            });
           },
         });
         const { p, resumeQueue } = background(plugin);
-        await p.backgroundDrain();
-        expect(resumeQueue).not.toHaveBeenCalled();
+        const run = p.backgroundDrain();
+        await new Promise((r) => setTimeout(r, 20));
         expect(started).toBe(1);
+        expect(resumeQueue).not.toHaveBeenCalled(); // never before the walk has ended
+        end({ kind: "incomplete", sources: [], conflictPath: null, reason: "x" });
+        await run;
+        expect(resumeQueue).toHaveBeenCalledTimes(1);
+        expect(waitModal.constructed).toBe(0);
       } finally {
         migration.done = true;
       }
@@ -793,6 +801,8 @@ describe("§8.1.5b the analysis wait", () => {
       // `conflictPath` is what decides whether the sync continues.
       release: (conflictPath: string | null = null) =>
         release?.({ kind: "migrated", sources: [], conflictPath }),
+      // Any result, or null for a collection that threw.
+      settle: (r: unknown) => release?.(r),
     };
   }
 
@@ -864,11 +874,74 @@ describe("§8.1.5b the analysis wait", () => {
     expect(waitModal.constructed).toBe(0);
   });
 
-  it("a BACKGROUND tick never opens the wait — it just skips", async () => {
+  // An automatic run waits for the collection it started or joined, with
+  // no quiet window and no window at all, and then takes the branch a
+  // person's run takes (owner, 2026-12-08): goes on unless it proposed.
+  // An unfinished walk runs again before every run, so waiting for it is
+  // the only way an automatic run can learn that it ended unfinished.
+  it("🔑 an automatic run waits for the collection — no window — and answers only when it ends", async () => {
     const { plugin, release } = makeWaitingGate(false);
-    expect(await plugin.confirmPendingConflictsBeforeSync("auto")).toBe(false);
+    let answer: boolean | null = null;
+    const gate = plugin.confirmPendingConflictsBeforeSync("auto").then((a) => (answer = a));
+    await vi.advanceTimersByTimeAsync(ANALYSIS_QUIET_MS * 10);
+    expect(answer).toBeNull();
     expect(waitModal.constructed).toBe(0);
     release(null);
+    await gate;
+    expect(answer).toBe(true);
+    expect(waitModal.constructed).toBe(0);
+  });
+
+  it("🔑 an automatic run after a walk that could not finish goes on, as a person's run does", async () => {
+    const { plugin, settle } = makeWaitingGate(false);
+    const gate = plugin.confirmPendingConflictsBeforeSync("auto");
+    settle({ kind: "incomplete", sources: [], conflictPath: null, reason: "the vault walk could not finish" });
+    expect(await gate).toBe(true);
+  });
+
+  it("an automatic run stops on a proposal, with no window of its own", async () => {
+    const { plugin, release } = makeWaitingGate(false);
+    const gate = plugin.confirmPendingConflictsBeforeSync("auto");
+    release("proposal-path");
+    expect(await gate).toBe(false);
+    expect(giModal.constructed).toBe(0);
+    expect(waitModal.constructed).toBe(0);
+  });
+
+  it("an automatic run goes on after a collection that failed, as a person's run does", async () => {
+    const { plugin, settle } = makeWaitingGate(false);
+    const gate = plugin.confirmPendingConflictsBeforeSync("auto");
+    settle(null);
+    expect(await gate).toBe(true);
+  });
+
+  it("two automatic runs at once (timer ticks overlap) share ONE walk and both go on after it", async () => {
+    const { plugin } = makeGate(fx.vault, fx.store);
+    migration.done = false;
+    let walks = 0;
+    let end: (r: unknown) => void = () => {};
+    migration.full = () => {
+      walks++;
+      return new Promise((r) => {
+        end = r;
+      });
+    };
+    // A bare instance runs no field initialisers: "no collection running"
+    // has to be said.
+    Object.assign(plugin, { migrationDeps: () => ({}), analysisPromise: null });
+    try {
+      const a = plugin.confirmPendingConflictsBeforeSync("auto");
+      const b = plugin.confirmPendingConflictsBeforeSync("auto");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(walks).toBe(1);
+      end({ kind: "incomplete", sources: [], conflictPath: null, reason: "x" });
+      expect(await a).toBe(true);
+      expect(await b).toBe(true);
+      expect(waitModal.constructed).toBe(0);
+      expect(giModal.constructed).toBe(0);
+    } finally {
+      migration.full = null;
+    }
   });
 
   it("once the marker is down the wait never appears again", async () => {

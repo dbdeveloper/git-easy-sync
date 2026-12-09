@@ -38,6 +38,7 @@ import {
 import { SYNC_TMP_SUFFIX } from "./atomic-write";
 import {
   findMigrationCandidates,
+  type MigrationWalkResult,
   translateFile,
   stripOurPluginsDirTemplate,
   splitAtFinalSection,
@@ -109,6 +110,14 @@ export type MigrationKind =
   // rules cannot be re-derived. Should be unreachable while resume
   // precedes the sweep; detected rather than assumed away.
   | "stalled";
+
+// "the folder "a/b" could not be listed (and 2 more)" — the root folder in
+// words, since its path is empty.
+function walkStopText(stopped: NonNullable<MigrationWalkResult["stopped"]>): string {
+  const where = stopped.folder === "" ? "the vault's root folder" : `the folder "${stopped.folder}"`;
+  const more = stopped.more > 0 ? ` (and ${stopped.more} more)` : "";
+  return `${where} ${stopped.cause}${more}`;
+}
 
 export interface MigrationResult {
   kind: MigrationKind;
@@ -418,13 +427,15 @@ export async function runMigrationFull(
     dirIgnored: deps.dirIgnored,
     onProgress: deps.onProgress,
   });
-  if (!walk.completed) {
-    // A `.gitignore` may have been missed, so the done marker must NOT go
-    // down — otherwise the migration would never look again.
+  if (walk.stopped !== null) {
+    // The walk did not finish (`completed` is false): a `.gitignore` may
+    // have been missed, so the done marker must NOT go down — otherwise
+    // the migration would never look again. The reason names the folder,
+    // for the log line the caller writes.
     return {
       kind: "incomplete",
       ...none,
-      reason: "the vault walk could not finish",
+      reason: `the vault walk could not finish: ${walkStopText(walk.stopped)}`,
     };
   }
   deps.logger?.info("gitignore migration: walk finished", {

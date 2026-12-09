@@ -999,14 +999,14 @@ when two things are true:
 
 1. **The one-time collection of older `.gitignore` files is not running and has
    proposed nothing** (below). If it has never finished, the gate starts it, or joins
-   the one already running. An automatic run is skipped, with "sync skipped: initial
-   vault analysis in progress" in the log (the code calls the collection "the
-   analysis"). A run the person started waits quietly for up to 3 seconds from the
-   collection's start; then a window shows how many folders have been checked so far,
-   with a [Back] button that cancels this run. The vault stays editable meanwhile; only
-   Sync and Commit wait. When the collection ends without a
-   proposal — whether it finished or not — the person's run goes on. If it ends by
-   proposing rules, the run stops ("sync stopped: the analysis raised a proposal"):
+   the one already running (the code calls the collection "the analysis"), and the run
+   waits for it to end. An automatic run waits with no window. A run the person started
+   waits quietly for up to 3 seconds from the collection's start; then a window shows
+   how many folders have been checked so far, with a [Back] button that cancels this
+   run. The vault stays editable meanwhile; only Sync and Commit wait. When the
+   collection ends without a proposal — whether it finished or not, or failed — the run
+   goes on. If it ends by proposing rules, the run stops ("sync stopped: the analysis
+   raised a proposal"):
    the collection's own window reports the proposal, which is itself a `.gitignore` in
    dispute, and no second window follows.
 2. **No `.gitignore` is in dispute**: no conflict copy of a `.gitignore` that differs
@@ -1053,9 +1053,10 @@ simply ignored, the files they kept private would start to travel. So, once, the
    the root would switch on rules that never applied. If the walk cannot finish — a
    folder cannot be listed, or it is more than 64 levels deep — the collection is not
    marked as done, because a `.gitignore` it missed must not be forgotten for good. It
-   then runs again with every run that reaches the gate. A person's run goes on once
-   the walk has ended; an automatic run is skipped. So while the walk cannot finish, no
-   automatic run passes at all (§2.13).
+   then runs again with every run that reaches the gate, and the run goes on once the
+   walk has ended (§2.13). The log line "gitignore migration" says why: "the vault walk
+   could not finish:", then the first folder it could not enter and the cause — "could
+   not be listed" or "more than 64 levels deep" — and how many more there were.
 3. **How rules are moved.** Each rule is rewritten so that it means the same thing from
    the root. A rule with no slash, or with only a slash at its end, matches at any depth
    below its folder: `p` in folder `d` becomes `d/**/p`, and `p/` becomes `d/**/p/`. An
@@ -1321,10 +1322,10 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   deleted.
 - **A rule for a dot-file inside an opted-in folder is logged as granting nothing**
   (§2.3), although the file is synchronized.
-- **A collection walk that cannot finish stops every automatic run** (§2.10): it runs
-  again with every run, and an automatic run is skipped each time. Until the folder that
-  cannot be listed, or the tree more than 64 levels deep, is dealt with, only the
-  person's own runs sync.
+- **A collection walk that cannot finish is walked again before every run** (§2.10):
+  every run, automatic or the person's, waits for the whole walk once more — on a phone
+  that can take tens of seconds — until the folder that cannot be listed, or the tree
+  more than 64 levels deep, is dealt with. The log names the folder.
 - **Deleting the root `.gitignore` or `<configDir>/.gitignore` on a device sends the
   plugin's defaults** in place of the person's rules on GitHub (§2.8).
 - **A stray version line** in a versioned file is removed without a log entry when one of
@@ -1426,9 +1427,11 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `self-protection/remote-delete-keeps-{gitignore,obsidian-settings,own-plugin}`.
 - **The gate, the collection and the removal from GitHub.**
   `tests/main-pre-sync-gate.test.ts` (a failed check stops the run, for a copy the
-  ledger lists and for one found in the root folder; Check now when its look-up fails),
+  ledger lists and for one found in the root folder; Check now when its look-up fails;
+  an automatic run waits for the collection with no window and goes on after a walk
+  that could not finish; two overlapping automatic runs share one walk),
   `tests/diff2/synthetic-detector.test.ts` (every failure of the look-up through the root
-  folder is an error), `tests/sync2/gitignore-migrate.test.ts`,
+  folder is an error), `tests/sync2/gitignore-migrate.test.ts` (the walk names where it stopped),
   `tests/sync2/gitignore-migration.test.ts` (including stops at every step),
   `tests/sync2/gitignore-remote-cleanup.test.ts`,
   `tests/main-remote-cleanup-gate.test.ts`.

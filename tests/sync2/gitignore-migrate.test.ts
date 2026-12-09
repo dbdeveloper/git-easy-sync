@@ -317,4 +317,60 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
     expect(r.completed).toBe(false);
     void vault;
   });
+
+  // Which folder stopped the walk, and why — for the log line, so a
+  // person can find what keeps the collection from finishing. Bounded: a
+  // link loop yields a new path on every turn, so only the first is
+  // named and the rest are counted.
+  describe("a walk that could not finish names where it stopped", () => {
+    const listFailingAt = (vault: Vault, ...bad: string[]) => {
+      const real = vault.adapter;
+      return {
+        adapter: {
+          ...real,
+          list: async (dir: string) => {
+            if (bad.includes(dir)) throw new Error("EACCES");
+            return real.list(dir);
+          },
+        },
+      } as unknown as import("obsidian").Vault;
+    };
+
+    it("🔑 a folder that cannot be listed is named; the other folders are still collected", async () => {
+      const vault = vaultWith({ "a/.gitignore": "x\n", "bad/note.md": "n\n", "c/.gitignore": "y\n" });
+      const r = await findMigrationCandidates({
+        vault: listFailingAt(vault, "bad"),
+        configDir: CONFIG_DIR,
+        dirIgnored: () => false,
+      });
+      expect(r.completed).toBe(false);
+      expect(r.stopped).toEqual({ folder: "bad", cause: "could not be listed", more: 0 });
+      expect(r.candidates.map((c) => c.path)).toEqual(["a/.gitignore", "c/.gitignore"]);
+    });
+
+    it("a folder more than 64 levels deep is named", async () => {
+      const deep = Array.from({ length: 65 }, () => "d").join("/");
+      const vault = vaultWith({ [`${deep}/note.md`]: "n\n", "a/.gitignore": "x\n" });
+      const r = await walk(vault);
+      expect(r.completed).toBe(false);
+      expect(r.stopped).toEqual({ folder: deep, cause: "more than 64 levels deep", more: 0 });
+      expect(r.candidates.map((c) => c.path)).toEqual(["a/.gitignore"]);
+    });
+
+    it("several stops: the first (shallowest) is named, the rest are counted", async () => {
+      const vault = vaultWith({ "bad1/n.md": "n\n", "x/bad2/n.md": "n\n", "x/bad3/n.md": "n\n" });
+      const r = await findMigrationCandidates({
+        vault: listFailingAt(vault, "bad1", "x/bad2", "x/bad3"),
+        configDir: CONFIG_DIR,
+        dirIgnored: () => false,
+      });
+      expect(r.stopped).toEqual({ folder: "bad1", cause: "could not be listed", more: 2 });
+    });
+
+    it("a walk that finished names nothing", async () => {
+      const r = await walk(vaultWith({ "a/.gitignore": "x\n" }));
+      expect(r.completed).toBe(true);
+      expect(r.stopped).toBeNull();
+    });
+  });
 });

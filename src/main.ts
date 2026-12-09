@@ -3056,55 +3056,62 @@ export default class GitHubSyncPlugin extends Plugin {
       // without this the user would have no way back except the Settings
       // button. Joins the running one otherwise; never a second walk.
       const analysis = this.startMigrationAnalysis();
-      if (origin === "auto") {
-        this.logger.warn("sync skipped: initial vault analysis in progress");
-        return false;
-      }
-      // ⚠️ Wait QUIETLY first. On desktop the whole walk is ~300 ms (P8),
-      // so a click almost always lands inside this window — and flashing a
-      // dialog for a third of a second would be worse than the wait it
-      // reports. The modal is for the mobile case, where the same walk
-      // takes tens of seconds (METAFILE §1).
-      let settled = false;
-      const finished = analysis.then((r) => {
-        settled = true;
-        return r;
-      });
-      // ⚠️ Measured from when the ANALYSIS started, not from this click.
-      // A second click thirty seconds in must not buy another three
-      // seconds of silence — by then the scan has plainly announced
-      // itself as slow, and the window belongs on screen at once.
-      const quietLeft =
-        ANALYSIS_QUIET_MS - (Date.now() - this.analysisStartedAt);
-      if (quietLeft > 0) {
-        await Promise.race([
-          finished,
-          new Promise((r) => setTimeout(r, quietLeft)),
-        ]);
-      }
-
       let result: MigrationResult | null = null;
-      if (settled) {
-        result = await finished;
+      if (origin === "auto") {
+        // An automatic run WAITS for the collection it started or joined —
+        // no quiet window, no window at all — and then takes the branch a
+        // person's run takes (owner, 2026-12-08). A walk that could not
+        // finish leaves no done marker, so it runs again before every run:
+        // waiting for it is the only way to learn it ended unfinished, and
+        // skipping instead stopped every automatic run for good. Its log
+        // line ("gitignore migration") names the folder it stopped at.
+        result = await analysis;
       } else {
-        // A RACE, not a question (owner): whichever comes first decides.
-        // [Back] CANCELS the sync — not "wait longer", not "go ahead".
-        const waiter = new GitignoreAnalysisModal(
-          this.app,
-          () => this.analysisDirs,
-        );
-        const outcome = await Promise.race([
-          waiter.prompt(),
-          finished.then(() => "finished" as const),
-        ]);
-        // No-op when the user already closed it; needed when the analysis
-        // won the race and the window is still up.
-        waiter.finish();
-        if (outcome !== "finished") {
-          this.logger.info("sync cancelled from the analysis wait");
-          return false;
+        // ⚠️ Wait QUIETLY first. On desktop the whole walk is ~300 ms (P8),
+        // so a click almost always lands inside this window — and flashing a
+        // dialog for a third of a second would be worse than the wait it
+        // reports. The modal is for the mobile case, where the same walk
+        // takes tens of seconds (METAFILE §1).
+        let settled = false;
+        const finished = analysis.then((r) => {
+          settled = true;
+          return r;
+        });
+        // ⚠️ Measured from when the ANALYSIS started, not from this click.
+        // A second click thirty seconds in must not buy another three
+        // seconds of silence — by then the scan has plainly announced
+        // itself as slow, and the window belongs on screen at once.
+        const quietLeft =
+          ANALYSIS_QUIET_MS - (Date.now() - this.analysisStartedAt);
+        if (quietLeft > 0) {
+          await Promise.race([
+            finished,
+            new Promise((r) => setTimeout(r, quietLeft)),
+          ]);
         }
-        result = await finished;
+
+        if (settled) {
+          result = await finished;
+        } else {
+          // A RACE, not a question (owner): whichever comes first decides.
+          // [Back] CANCELS the sync — not "wait longer", not "go ahead".
+          const waiter = new GitignoreAnalysisModal(
+            this.app,
+            () => this.analysisDirs,
+          );
+          const outcome = await Promise.race([
+            waiter.prompt(),
+            finished.then(() => "finished" as const),
+          ]);
+          // No-op when the user already closed it; needed when the analysis
+          // won the race and the window is still up.
+          waiter.finish();
+          if (outcome !== "finished") {
+            this.logger.info("sync cancelled from the analysis wait");
+            return false;
+          }
+          result = await finished;
+        }
       }
 
       // ⚠️ A proposal means the SCAN-RESULT window is already on its way

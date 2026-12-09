@@ -214,6 +214,40 @@ describe("§8.1.4 the forward path", () => {
     expect(exists(`${PLUGIN_DIR}/.runtime/${DONE_MARKER_NAME}`)).toBe(false);
   });
 
+  it("🔑 an incomplete walk's reason names the folder it stopped at, for the log", async () => {
+    const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "x\n", "locked/n.md": "n\n" });
+    const real = deps.vault.adapter;
+    deps.vault = {
+      ...deps.vault,
+      adapter: {
+        ...real,
+        list: async (dir: string) => {
+          if (dir === "locked") throw new Error("EACCES");
+          return real.list(dir);
+        },
+      },
+    } as unknown as import("obsidian").Vault;
+    const r = await runMigrationFull(deps);
+    expect(r.kind).toBe("incomplete");
+    expect(r.reason).toBe('the vault walk could not finish: the folder "locked" could not be listed');
+    expect(exists(`${PLUGIN_DIR}/.runtime/${DONE_MARKER_NAME}`)).toBe(false);
+  });
+
+  it("the vault's root folder unreadable is said in words, not as an empty name", async () => {
+    const deps = setup({ ".gitignore": ROOT });
+    deps.vault = {
+      ...deps.vault,
+      adapter: {
+        ...deps.vault.adapter,
+        list: async () => {
+          throw new Error("EIO");
+        },
+      },
+    } as unknown as import("obsidian").Vault;
+    const r = await runMigrationFull(deps);
+    expect(r.reason).toBe("the vault walk could not finish: the vault's root folder could not be listed");
+  });
+
   it("🔑 an existing .bak is never overwritten — .bak2 is used", async () => {
     // A previous migration's backup plus a newly created `.gitignore` in
     // the same folder. POSIX rename would clobber the old backup silently;

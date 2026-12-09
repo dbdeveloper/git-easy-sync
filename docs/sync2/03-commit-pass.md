@@ -123,7 +123,8 @@ refuses, as a second line.
   their rules for the vault's top `.gitignore`. While that one-time analysis runs, a
   Commit the person started waits: quietly for three seconds, then in a window whose
   [Back] cancels it. It runs when the analysis ends without a proposal, and not when
-  the analysis makes one. An automatic run is skipped at once. A `.gitignore` in
+  the analysis makes one. An automatic run waits too, with no window, and goes on or
+  stops the same way (chapter 2, §2.10). A `.gitignore` in
   conflict (chapter 5, §5.7) stops every Commit until it is resolved. In both cases the
   rules that decide what may travel are about to change.
 

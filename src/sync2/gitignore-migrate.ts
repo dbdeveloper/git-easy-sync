@@ -197,7 +197,14 @@ export interface MigrationWalkResult {
   // been missed", and a migration that marked itself done on that basis
   // would never look again. Same contract walkDotDir carries.
   completed: boolean;
+  // Where the walk could not go on (null when it finished): the first
+  // such folder, shallowest first, and why — for the log, so a person can
+  // find what keeps the collection from finishing — and how many more.
+  // Only the first is named: a link loop yields a new path on every turn.
+  stopped: { folder: string; cause: WalkStopCause; more: number } | null;
 }
+
+export type WalkStopCause = "could not be listed" | "more than 64 levels deep";
 
 // Mirrors walkDotDir's cap. A symlink loop produces endless DISTINCT
 // paths, so the visited set alone cannot terminate it — the depth cap is
@@ -218,7 +225,11 @@ export async function findMigrationCandidates(
   const visited = new Set<string>();
   let dirsScanned = 0;
   let dirsPruned = 0;
-  let completed = true;
+  let stopped: MigrationWalkResult["stopped"] = null;
+  const stopAt = (folder: string, cause: WalkStopCause): void => {
+    if (stopped === null) stopped = { folder, cause, more: 0 };
+    else stopped.more++;
+  };
   const queue: string[] = [""];
 
   while (queue.length > 0) {
@@ -226,7 +237,7 @@ export async function findMigrationCandidates(
     if (visited.has(dir)) continue;
     visited.add(dir);
     if (dir !== "" && dir.split("/").length > MIGRATION_WALK_MAX_DEPTH) {
-      completed = false;
+      stopAt(dir, "more than 64 levels deep");
       continue;
     }
     let listing: { files: string[]; folders: string[] };
@@ -236,7 +247,7 @@ export async function findMigrationCandidates(
       // A folder vanishing mid-walk, a permission error, anything: what
       // we collected stays usable, but the run is no longer a complete
       // picture and must not be recorded as one.
-      completed = false;
+      stopAt(dir, "could not be listed");
       continue;
     }
     dirsScanned++;
@@ -270,7 +281,7 @@ export async function findMigrationCandidates(
     const d = a.dir.split("/").length - b.dir.split("/").length;
     return d !== 0 ? d : a.dir.localeCompare(b.dir);
   });
-  return { candidates, dirsScanned, dirsPruned, completed };
+  return { candidates, dirsScanned, dirsPruned, completed: stopped === null, stopped };
 }
 
 // ── §8.1.3 assembling the proposal, and §8.1.4's marker format ───────
