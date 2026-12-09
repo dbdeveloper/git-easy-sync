@@ -228,6 +228,25 @@ describe("MOCK_PLATFORM", () => {
         expect(await vault.adapter.read("a.md")).toBe("a");
       });
 
+      it.skipIf(platform !== "desktop")("list on the computer goes through links, as Obsidian's stat does", async () => {
+        fs.mkdirSync(path.join(tmp, "real/inner"), { recursive: true });
+        fs.writeFileSync(path.join(tmp, "real/a.md"), "a");
+        fs.mkdirSync(path.join(tmp, "box"));
+        fs.symlinkSync(path.join(tmp, "real"), path.join(tmp, "box/linked-folder"), "dir");
+        fs.symlinkSync(path.join(tmp, "real/a.md"), path.join(tmp, "box/linked-file.md"), "file");
+        const listed = await vault.adapter.list("box");
+        expect(listed.folders).toEqual(["box/linked-folder"]);
+        expect(listed.files).toEqual(["box/linked-file.md"]);
+        expect((await vault.adapter.list("box/linked-folder")).files).toEqual(["box/linked-folder/a.md"]);
+      });
+
+      it.skipIf(platform !== "desktop")("list on the computer fails whole when a link's target is gone", async () => {
+        fs.mkdirSync(path.join(tmp, "box"));
+        fs.writeFileSync(path.join(tmp, "box/ok.md"), "x");
+        fs.symlinkSync(path.join(tmp, "nowhere"), path.join(tmp, "box/dangling"));
+        await expect(vault.adapter.list("box")).rejects.toThrow("ENOENT");
+      });
+
       it("copy: an existing target is refused, a missing target folder is not made", async () => {
         await vault.adapter.write("a.md", "a");
         await vault.adapter.write("b.md", "b");

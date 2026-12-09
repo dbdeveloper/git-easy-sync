@@ -26,7 +26,10 @@ import * as path from "path";
 //   - copy refuses an existing target (COPYFILE_EXCL) and makes no folder;
 //   - mkdir makes the whole chain and accepts an existing folder;
 //   - rmdir on the computer is fs.rm: non-recursive on a folder is refused
-//     even when it is empty; on the phone it is always recursive.
+//     even when it is empty; on the phone it is always recursive;
+//   - list on the computer stats each entry, which follows a link: a link
+//     to a folder is listed as a folder, and one whose target is gone
+//     fails the whole listing (ENOENT). The phone has no links.
 // The mock used to be lenient on every one of these (it made folders,
 // ignored what was missing, overwrote on rename), and production code that
 // leaned on that passed every test and failed on a device. Pinned in
@@ -398,6 +401,21 @@ export class Vault {
           dirPath === "" || dirPath === "/"
             ? name
             : `${dirPath.replace(/\\/g, "/")}/${name}`.replace(/^\/+/, "");
+        if (currentPlatform === "desktop") {
+          // Obsidian 1.14.5's desktop adapter: readdir, then fs.stat of
+          // each entry — which FOLLOWS a link, so a link to a folder is
+          // listed as a folder and a link to a file as a file. No try
+          // around the stat: a link whose target is gone (ENOENT) fails
+          // the whole listing.
+          const files: string[] = [];
+          const folders: string[] = [];
+          for (const entry of entries) {
+            const s = await fs.stat(path.join(fullPath, entry.name));
+            if (s.isFile()) files.push(join(entry.name));
+            if (s.isDirectory()) folders.push(join(entry.name));
+          }
+          return { files, folders };
+        }
         const files = entries
           .filter((entry) => entry.isFile())
           .map((entry) => join(entry.name));
