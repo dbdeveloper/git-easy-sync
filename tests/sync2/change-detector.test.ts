@@ -51,7 +51,9 @@ function fixture(
   // `pluginGitignores`: the matcher reads the .gitignore files the plugin
   // reads — root, config folder and each plugin folder — as main.ts builds
   // it. Off by default: the tests above were written against root only.
-  opts?: { logger?: { warn(message: string, data?: unknown): void }; pluginGitignores?: boolean },
+  // `phone`: the matcher's own reader finds nothing, as on a phone (no
+  // Node there): only the detector's vault reader can load a level.
+  opts?: { logger?: { warn(message: string, data?: unknown): void }; pluginGitignores?: boolean; phone?: boolean },
 ): {
   root: string;
   vault: Vault;
@@ -75,7 +77,7 @@ function fixture(
     selfPluginId: SELF_PLUGIN_ID,
   });
   const gi = opts?.pluginGitignores
-    ? new GI(root, undefined, whitelistedGitignoreDirs(CONFIG_DIR))
+    ? new GI(root, opts.phone ? () => null : undefined, whitelistedGitignoreDirs(CONFIG_DIR))
     : new GI(root);
   const detector = new ChangeDetector({
     vault: vault as unknown as import("obsidian").Vault,
@@ -3067,11 +3069,11 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
 
   // Our .gitignore files, then the person's lines right under the top
   // managed block of the root file and of the settings folder's file.
-  const setup = async (lines: { root?: string; configDir?: string }): Promise<void> => {
+  const setup = async (lines: { root?: string; configDir?: string }, phone = false): Promise<void> => {
     warns = [];
     f = fixture(
       { syncConfigDir: true, pushPluginsDataJson: false },
-      { logger: { warn: (m, d) => void warns.push([m, d]) }, pluginGitignores: true },
+      { logger: { warn: (m, d) => void warns.push([m, d]) }, pluginGitignores: true, phone },
     );
     fs.mkdirSync(path.join(f.root, CONFIG_DIR, "plugins", SELF_PLUGIN_ID), { recursive: true });
     const vault = f.vault as unknown as import("obsidian").Vault;
@@ -3160,6 +3162,25 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
       const out = await committed();
       expect(out).toContain(".myconfig/.sub/x");
       expect(out).toContain(".myconfig/note.md");
+    });
+
+    it("🔑 on a phone, started cold: the walk reads the levels itself", async () => {
+      // The matcher's own reader finds nothing there. Without the walk
+      // reading the levels through the vault, a level it reaches first is
+      // taken as "no rules": the walk then enters every dot-folder (the
+      // root's `.*/` unknown), or — with the root read and the settings
+      // folder's file not yet — none, and a file's baseline there reads
+      // as a deletion.
+      await setup({ configDir: "!.foo/" }, true);
+      await withBaseline(FILE, "hello");
+      writeFile(f.root, `${CONFIG_DIR}/.foo/y`, "new");
+      writeFile(f.root, `${CONFIG_DIR}/.bar/z`, "out");
+      const seen = listedFolders();
+      const out = await f.detector.findChanges();
+      expect(out.filter((c) => c.path === FILE)).toEqual([]);
+      expect(out.map((c) => c.path)).toContain(`${CONFIG_DIR}/.foo/y`);
+      expect(seen).toContain(`${CONFIG_DIR}/.foo`);
+      expect(seen).not.toContain(`${CONFIG_DIR}/.bar`);
     });
 
     it("a dot-folder nobody brought back is not entered — and not listed", async () => {

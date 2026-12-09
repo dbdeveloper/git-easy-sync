@@ -822,7 +822,7 @@ catch people out, so:
 | You write | What happens |
 |---|---|
 | `!/.myconfig/foo.md` | **Nothing.** git cannot re-include a file inside a hidden folder. Un-hide the folder: `!/.myconfig/` |
-| `!.myconfig/` (no leading `/`) | **Nothing here.** It matches a folder of that name at *any* depth, so the plugin cannot tell which one you meant. Anchor it: `!/.myconfig/` |
+| `!.myconfig/` (no leading `/`) | **Nothing at the root.** It matches a folder of that name at *any* depth, so the plugin cannot tell which one you meant. Anchor it: `!/.myconfig/`. Inside a folder that already syncs (`.obsidian/`, an un-hidden `/.notes-config/`) it does bring back every `.myconfig/` folder, as in git |
 | `!.editorconfig` (no leading `/`) | Works, but in git it also matches `sub/.editorconfig`. For the root one only, write `!/.editorconfig` |
 | `!**/.foo`, `!*.conf` | **Nothing.** A pattern is not a path; the plugin only un-hides things it can name |
 | `!notes/.secret` | **Nothing** — a dot-*file* buried in an ordinary folder is not supported (a dot-*folder* there is: `!notes/.secret/`) |
@@ -836,7 +836,10 @@ A rule that does nothing is safe; a rule that half-works is not.
 **Un-hiding a folder does not un-hide dot-paths inside it.**
 `!/.myconfig/` brings back `.myconfig/note.md` and
 `.myconfig/deep/note.md`, but not `.myconfig/.hidden` — name that
-separately if you want it.
+separately if you want it. A dot-folder inside it comes back the
+same way: `!/.myconfig/.sub/`. Inside the config folder, a rule in
+`.obsidian/.gitignore` works as in git: `!.foo/` there brings back
+`.obsidian/.foo/` and the files in it.
 
 ### The two blocks the plugin manages
 

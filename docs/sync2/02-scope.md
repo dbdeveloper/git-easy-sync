@@ -1434,7 +1434,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   back is walked, as git would enter it" — `!.foo/` alone in `<configDir>/.gitignore`,
   an unanchored `!.sub/` in the root file, a plugin's own `!themes/`, an unchanged file
   there not read as deleted, the rule taken away again dropping the baseline with no
-  deletion, `.git` and the plugin's `.runtime/` never entered.
+  deletion, `.git` and the plugin's `.runtime/` never entered, and on a phone (a
+  matcher that cannot read files by itself) the walk reading the levels first.
   `tests/sync2/secret-leak-guard.test.ts`: secrets with and without `.gitignore` files,
   the settings folder off, the plugin's own folder, and the bottom block's patterns.
 - **Dot-paths and the matcher.** `tests/sync2/dot-space.test.ts` (the forms of §2.3 and
