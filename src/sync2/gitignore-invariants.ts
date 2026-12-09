@@ -404,13 +404,10 @@ export interface GitignoreMatcherCache {
   invalidate(dir?: string): void;
 }
 
-// What a managed file is made of: the sections it carries, and the ones
-// it must NOT carry (an older version put an `invariants` block into
-// <configDir>/.gitignore; §3.1.1 says that file has none).
+// What a managed file is made of: the sections it carries.
 type ManagedSectionSet = {
   invariants?: ManagedSection;
   final?: ManagedSection;
-  remove?: ManagedSection[];
 };
 
 // Which of the two managed sections a report or a marker set refers to.
@@ -503,15 +500,6 @@ export default class GitignoreInvariants {
     this.pluginsDir = `${deps.configDir}/plugins`;
     this.pluginsDirGitignorePath = `${this.pluginsDir}/.gitignore`;
     this.selfPluginGitignorePath = `${this.pluginsDir}/${deps.selfPluginId}/.gitignore`;
-  }
-
-
-  get selfPluginPath(): string {
-    return this.selfPluginGitignorePath;
-  }
-
-  get rootPath(): string {
-    return this.rootGitignorePath;
   }
 
   // The restore pass (DOT-FILES §3.1.2). Runs at the start of BOTH
