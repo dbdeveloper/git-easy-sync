@@ -211,7 +211,8 @@ settings (§2.2).
    that decide what that device sends.
 2. **Obsidian's settings folder** joins when *Sync configs* is on (§2.6). No rule in
    any `.gitignore` adds it, so a line in the shared file cannot override one device's
-   "off".
+   "off" — nor open a part of the folder: with the switch off, a root rule that points
+   into it is skipped (§2.6).
 3. **A `!` rule in the root `.gitignore`** that names one dot-file at the root, or one
    dot-folder at any depth:
 
@@ -753,7 +754,10 @@ a line in a shared file would impose one device's decision on all of them.
 ### *Sync configs* off
 
 Nothing in the settings folder travels, in either direction (rule 3 of §2.2), and the
-Commit does not list the folder. This is a rule of the engine. The plugin also writes
+Commit does not list the folder, nor any part of it: a rule in the root `.gitignore`
+that points at the folder or into it — `!/<configDir>/.foo/` — opens nothing on this
+device, and is not logged, since the switch decides, not the rule. This is a rule of
+the engine. The plugin also writes
 the same thing as text, for other git tools that may look at the vault — the body of
 the bottom block of `<configDir>/.gitignore` becomes
 
@@ -1479,7 +1483,9 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   the settings folder off, the plugin's own folder, and the bottom block's patterns.
 - **Dot-paths and the matcher.** `tests/sync2/dot-space.test.ts` (the forms of §2.3 and
   the warning, "a rule for a path inside a walked folder is not warned about", and
-  the opt-in set); `tests/gi.test.ts` (the four places, no entry into an
+  the opt-in set, "Sync configs off: a root rule into the settings folder opens nothing,
+  silently"); `tests/diff2/synthetic-detector.test.ts` "toggle off: a root rule naming a
+  folder INSIDE configDir does not bring it back"; `tests/gi.test.ts` (the four places, no entry into an
   excluded folder, a folder a lower file brings back, and the one internal call of the
   `ignore` library the matcher relies on); `tests/gi-dot-space-probes.test.ts`
   (anchored and bare forms); `tests/diff2/synthetic-detector.test.ts` (the list of

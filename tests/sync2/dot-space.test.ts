@@ -265,6 +265,56 @@ describe("readRootGitignore", () => {
     });
   });
 
+  // With Sync configs OFF the settings folder is out on this device, and
+  // so is everything in it: a root rule that points at it or into it
+  // opens nothing, and is not warned about (the switch, not the rule,
+  // decides — as for `!/<configDir>/` itself).
+  describe("Sync configs off: a root rule into the settings folder opens nothing, silently", () => {
+    const readOff = async (rules: string): Promise<{ set: Awaited<ReturnType<typeof readRootGitignore>>; warnings: unknown[] }> => {
+      w(".gitignore", rules);
+      const warnings: unknown[] = [];
+      const set = await readRootGitignore({
+        vault: vault as unknown as import("obsidian").Vault,
+        configDir: CONFIG_DIR,
+        syncConfigDir: () => false,
+        logger: { warn: (_m, data) => warnings.push(data) },
+      });
+      return { set, warnings };
+    };
+
+    it("🔑 `!/<configDir>/.foo/` — a dot-folder in the settings folder — is no walk target", async () => {
+      mkdir(`${CONFIG_DIR}/.foo`);
+      const { set, warnings } = await readOff(`!/${CONFIG_DIR}/.foo/\n`);
+      expect([...set.walkTargets]).toEqual([]);
+      expect(warnings).toEqual([]);
+    });
+
+    it("🔑 a folder and a file named inside the settings folder: nothing added, nothing warned", async () => {
+      mkdir(`${CONFIG_DIR}/snippets`);
+      w(`${CONFIG_DIR}/.hotkeys`, "x");
+      const { set, warnings } = await readOff(
+        `!/${CONFIG_DIR}/snippets/\n!/${CONFIG_DIR}/.hotkeys\n!${CONFIG_DIR}/snippets/.x\n!/${CONFIG_DIR}\n`,
+      );
+      expect([...set.walkTargets]).toEqual([]);
+      expect([...set.dotFiles]).toEqual([".gitignore"]);
+      expect(warnings).toEqual([]);
+    });
+
+    it("a rule elsewhere still counts, and a name that only starts like the settings folder is not inside it", async () => {
+      mkdir(".myconfig");
+      mkdir(`${CONFIG_DIR}-old`);
+      const { set } = await readOff(`!/.myconfig/\n!/${CONFIG_DIR}-old/\n`);
+      expect([...set.walkTargets].sort()).toEqual([".myconfig", `${CONFIG_DIR}-old`].sort());
+    });
+
+    it("with Sync configs ON the same rule makes its own walk target, as before", async () => {
+      mkdir(`${CONFIG_DIR}/.foo`);
+      w(".gitignore", `!/${CONFIG_DIR}/.foo/\n`);
+      const set = await read(true);
+      expect([...set.walkTargets].sort()).toEqual([CONFIG_DIR, `${CONFIG_DIR}/.foo`].sort());
+    });
+  });
+
   // `<configDir>` membership is settings-owned. Both halves below pin
   // the SAME invariant from the two sides that can break it, and both
   // are live: our shipped `final` section carries `!/<configDir>/`, so

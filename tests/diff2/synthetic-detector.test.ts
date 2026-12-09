@@ -756,6 +756,21 @@ describe("§4.3.1 п.1 — the SLOW branch reaches dot-space the index cannot se
     ).toEqual([]);
   });
 
+  it("🔑 toggle off: a root rule naming a folder INSIDE configDir does not bring it back", async () => {
+    // Without the switch the settings folder is out on this device; a
+    // shared root rule must not open a corner of it to this list.
+    writeFile(fx.root, ".gitignore", `!/${CONFIG_DIR}/.foo/\n`);
+    writeFile(fx.root, `${CONFIG_DIR}/.foo/x.md`, "ours");
+    const sib = siblingPathFor(`${CONFIG_DIR}/.foo/x.md`, "Phone", 1_700_000_000_000);
+    writeFile(fx.root, sib, "theirs");
+    expect(
+      await syntheticFromDotSpace(fx.vault as unknown as import("obsidian").Vault, fx.store, {
+        ...opts,
+        syncConfigDir: () => false,
+      }),
+    ).toEqual([]);
+  });
+
   it("a dot-folder inside a walked one is entered exactly when the Commit would enter it", async () => {
     // The list asks the Commit's own question (enterFolder), so a copy
     // in a dot-folder the rules bring back is findable, and one in a

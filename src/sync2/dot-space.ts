@@ -170,9 +170,16 @@ export async function readRootGitignore(
   // a path inside a folder another rule makes a walk target adds nothing
   // and needs to add nothing (below), whichever comes first in the file.
   const grantNothing: Array<{ rule: string; path: string }> = [];
+  // With Sync configs off the settings folder is out on this device, and
+  // all of it: a shared root rule that points at it or into it
+  // (`!/<configDir>/.foo/`) must not open a corner of it here. Skipped
+  // in silence — the switch, not the rule, decides, as for the folder
+  // itself below.
+  const configDirOff = !deps.syncConfigDir();
   for (const rule of negationRules(raw)) {
     const addressed = addressedPath(rule);
     if (!addressed) continue;
+    if (configDirOff && underWalkTarget(addressed.path, new Set([deps.configDir]))) continue;
     const onDisk = await statKind(deps.vault, addressed.path);
     const target = classifyRule(rule, onDisk);
     // `<configDir>` is settings-owned (line above) and NO rule may grant
