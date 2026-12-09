@@ -467,7 +467,9 @@ export interface BuildDrainDepsArgs {
     ): Promise<Map<string, { baselineSha: string; mtime: number; size: number }>>;
   };
   tokenExpired(): Promise<boolean>;
-  isSyncable(path: string): boolean;
+  // Asynchronous in production (ChangeDetector.checkSyncable): every
+  // caller awaits it.
+  isSyncable(path: string): boolean | Promise<boolean>;
   // DOT-FILES §8.0 seed markers (optional: the fake-ancestor rule
   // simply does not fire when absent, which is the pre-§8.0 behaviour).
   gitignoreSeeds?: { matches(path: string, sha: string | null): boolean };
@@ -627,6 +629,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     conflictStore: args.conflictStore,
     siblingTx: args.siblingTx,
     tokenExpired: args.tokenExpired,
+    isSyncable: args.isSyncable,
     gitignoreSeeds: args.gitignoreSeeds,
     deletedBinReferencedShas: args.deletedBinReferencedShas,
     historyReferencedShas: args.historyReferencedShas,

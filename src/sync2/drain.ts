@@ -382,6 +382,11 @@ export interface DrainDeps {
   historyReferencedShas?: () => Promise<Set<string>>;
   siblingTx: SiblingTx;
   tokenExpired(): Promise<boolean>;
+  // "Is this path synchronized?" — the Commit's own question, answered
+  // with THIS operation's scope (the manager binds it). Asked of every
+  // queued entry: a path that left the set after its Commit is not sent.
+  // The real answer is asynchronous, so it is always awaited.
+  isSyncable(path: string): boolean | Promise<boolean>;
   // S1: cooperative cancellation (Settings [Stop sync], reset O3).
   // Checked before each batch, before each file of a batch, before the
   // push, before FINALIZE and before each Vault-step file. The D.16 rule
@@ -558,6 +563,37 @@ export interface DrainProgress {
   conflicts: number;
   // What the run is touching, for the Settings panel's detail line.
   path: string | null;
+}
+
+// The claimed batch without its entries for paths no longer synchronized.
+//
+// A held plugin's entry is NOT judged here, although the real
+// "is this path synchronized?" refuses a held folder too: the batch loop
+// skips it under its own reason, with its own log line and its place in
+// the progress count (§5.12.2), and that is what it is — held, not out
+// of the set.
+async function withoutPathsOutOfSet(
+  claimed: ClaimedBatch,
+  deps: DrainDeps,
+  logged: Set<string>,
+  isHeld: (path: string) => boolean,
+): Promise<ClaimedBatch> {
+  const kept: BatchEntry[] = [];
+  for (const entry of claimed.meta.entries) {
+    if (isHeld(entry.path) || (await deps.isSyncable(entry.path))) {
+      kept.push(entry);
+      continue;
+    }
+    if (!logged.has(entry.path)) {
+      logged.add(entry.path);
+      deps.logger?.warn(
+        "drain: queued change not sent — the path is no longer synchronized",
+        { path: entry.path },
+      );
+    }
+  }
+  if (kept.length === claimed.meta.entries.length) return claimed;
+  return { ...claimed, meta: { ...claimed.meta, entries: kept } };
 }
 
 export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
@@ -1256,6 +1292,9 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
 
   let restartBatch = true;
   let error422Count = 0;
+  // Paths already named by the "not sent" line in THIS drain: a 422
+  // restart claims the same batch again and must not repeat it.
+  const notSentLogged = new Set<string>();
   // The branch is new and its creation was confirmed (see the restart
   // block): no Contents-API seed, a root commit instead.
   let newBranch = false;
@@ -1640,8 +1679,24 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // ── main batch loop ─────────────────────────────────────────────
     restartBatch = false;
 
-    const claimed = await deps.claimBatch();
-    if (claimed === null) break;
+    const claimedAsQueued = await deps.claimBatch();
+    if (claimedAsQueued === null) break;
+    // A path that has left the set since its Commit — a switch turned
+    // off, a rule added — is not sent: not its content, not its
+    // deletion, not either half of a rename (owner, 2026-12-06/08). The
+    // same question the Commit asked, answered for THIS operation, and
+    // asked before anything reads the entries (the bare-repo seed
+    // included). The batch on disk is left as it is, so a restart asks
+    // again and gets the same answer; one left empty drops out through
+    // the empty-tree check below and is removed like any other. The
+    // path's baseline stays: the next full Commit drops it silently, as
+    // for any path that left the set.
+    const claimed = await withoutPathsOutOfSet(
+      claimedAsQueued,
+      deps,
+      notSentLogged,
+      (p) => isHeldPath(p, configDir, held),
+    );
     // §II.16 — the push total grows by THIS batch. Both numbers are
     // snapshotted first so a 422 restart can put them back: the user
     // sees the count roll back and start again rather than inflate,

@@ -1729,7 +1729,7 @@ export class Sync2Manager {
       hotMeta: this.deps.hotMeta,
       baselines: this.deps.baselines,
       tokenExpired: this.deps.tokenExpired,
-      isSyncable: (p) => this.deps.isSyncable(p, scope) as boolean,
+      isSyncable: (p) => this.deps.isSyncable(p, scope),
       deviceLabel: this.deps.deviceLabel,
       maxAutoMergeFileSize: this.deps.maxAutoMergeFileSize,
       gitAuthor: this.deps.gitAuthor,

@@ -103,13 +103,15 @@ Commit** — the command *Commit active file* — records only the file open in 
 editor. The full Commit asks the function about every file it lists, about every
 baseline whose file it does not find, and before it renames a file with a forbidden
 name (chapter 3). The one-file Commit asks it about its one file. The drain asks it
-about every path GitHub reports as changed (chapter 4, §4.5).
+about every path GitHub reports as changed (chapter 4, §4.5), and about every change
+waiting in the queue before it sends it.
 
 A path the function refuses is invisible to both: it is not recorded, not received
-and not deleted, and a Commit sends nothing for it. One thing it does not reach: a
-change a Commit recorded while the path was still in the set waits in the queue, and
-the drain sends it as it is — the drain asks the question about what GitHub reports,
-not about the queue (§2.9).
+and not deleted, and nothing is sent for it. That covers a change a Commit recorded
+while the path was still in the set, too: if the path has left the set by the time the
+drain sends the queue, the drain leaves that change out — its content, its deletion,
+either half of a rename — and logs "drain: queued change not sent — the path is no
+longer synchronized" with the path (§2.9).
 
 The rule behind most of this chapter is how a Commit reads a baseline whose file it
 does not find. If the path is in the set, the file is gone, and the Commit records a
@@ -891,9 +893,9 @@ Both layers apply to both directions. A token that somehow reached GitHub — se
 another tool, say — is never written onto this device by the drain, because the drain
 asks the same question (§2.2).
 
-One gap: a change already waiting in the queue is sent as it was recorded (§2.2). If a
-plugin's `data.json` was recorded while *Sync plugins data.json* was on, turning the
-switch off before the next Sync does not stop that change (§2.9, §2.13).
+A change already waiting in the queue is held to the same question (§2.2): a plugin's
+`data.json` recorded while *Sync plugins data.json* was on is not sent if the switch is
+off when the drain runs (§2.9).
 
 ---
 
@@ -948,12 +950,12 @@ a change of one rule were read as a deletion, it would remove files on every dev
 
 Two cases are named in the log, once per session, because a person expects these files
 to travel: the root `.gitignore` (§2.5) and a plugin's `data.json` while *Sync plugins
-data.json* is on (§2.6). Nothing else is logged.
+data.json* is on (§2.6). The Commit logs nothing else.
 
-A narrower set does not reach changes already in the queue: a change recorded before
-the file left the set is still sent by the next drain, which asks the question about
-what GitHub reports, not about the queue (§2.2). To keep such a change home, the rule
-or the switch has to be in place before the Commit that would record it.
+A narrower set reaches changes already in the queue too: a change recorded before the
+file left the set is not sent. The drain leaves it out of its batch and logs it, once
+per drain (§2.2); a batch left with nothing to send makes no commit and leaves the
+queue. The file's baseline stays until the next full Commit drops it, as above.
 
 A file **comes back** when the rule goes away or the switch is turned on again. What
 happens depends on whether a Commit dropped its baseline meanwhile:
@@ -1303,10 +1305,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 
 ### Open — how the code behaves now, not decided as intended
 
-- **A narrower set does not reach changes already queued** (§2.2, §2.9): a change
-  recorded before a file left the set is still sent by the next drain — a plugin's
-  `data.json` too, if the switch was turned off after the Commit that recorded it. A fix
-  is decided: the drain is to ask the question about queued changes as well.
 - **Widening looks forward** (§2.9). A file changed on GitHub while it was outside this
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
@@ -1359,7 +1357,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 
 | Part | Code |
 |---|---|
-| The one question (§2.2) | `ChangeDetector.checkSyncable(path, scope)` → `isSyncable` (`src/sync2/change-detector.ts`), with `isDotPath`, `isOrdinaryFolderGitkeep`, `isUnhonouredGitignore`, `CONFLICT_SIBLING_PATTERN`, `OWN_PLUGIN_SYNCED_FILES`; the held folders through `isHeldPath` (`src/sync2/held-plugins.ts`). The drain asks it through `discovery.ts` (`isSyncable` dep, wired in `Sync2Manager.buildDeps(scope)`) |
+| The one question (§2.2) | `ChangeDetector.checkSyncable(path, scope)` → `isSyncable` (`src/sync2/change-detector.ts`), with `isDotPath`, `isOrdinaryFolderGitkeep`, `isUnhonouredGitignore`, `CONFLICT_SIBLING_PATTERN`, `OWN_PLUGIN_SYNCED_FILES`; the held folders through `isHeldPath` (`src/sync2/held-plugins.ts`). The drain asks it through `discovery.ts` and, for the queue, `withoutPathsOutOfSet` (`src/sync2/drain.ts`) — one `isSyncable` dep, wired in `Sync2Manager.buildDeps(scope)` |
 | One scope per operation | `ScanScope` (`optIn`, `syncConfigDir`, `pushPluginsDataJson`, `open`), `beginScan` / `endScan` (`change-detector.ts`); opened by `findChanges`, `findChangeForPath`, `Sync2Manager.commitFile` and `Sync2Manager.drain` |
 | Dot-paths (§2.3) | `src/sync2/dot-space.ts`: `readRootGitignore` (the opt-in set: `dotFiles`, `walkTargets`), `classifyRule`, `negationRules`, `underWalkTarget`, `walkDotDir`; the Commit's listing in `ChangeDetector.enumerate` and `statOptInDotFiles` |
 | The matcher (§2.4) | `GI` (`src/gi.ts`): `ignored`, `ignoredAsync`, `preloadAsync`, `invalidate`, `dirIgnored`; the four places in `isWhitelistedGitignoreDir` / `whitelistedGitignoreDirs`. Built in `main.ts` with `whitelistedGitignoreDirs(configDir)` for the engine and with every level honoured for the collection's walk |
@@ -1419,6 +1417,11 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `tests/sync2/gitignore-markers.test.ts` and
   `tests/sync2/gitignore-version-line.test.ts`.
 - **The switches.** `tests/settings/toggle-rules.test.ts`.
+- **The queue and a narrower set.** `tests/sync2/drain.test.ts` ("a queued change whose
+  path left the set before the drain": content, a deletion, a rename into an excluded
+  folder, a batch left empty, an empty repository, the asynchronous answer);
+  `tests/sync2/drain-deps.test.ts` (the question reaches the drain itself); on real
+  GitHub, `settings-lifecycle/I12-queued-change-left-the-set`.
 - **Remote deletions.** `tests/sync2/vault-file-reader.test.ts`; on real GitHub,
   `self-protection/remote-delete-keeps-{gitignore,obsidian-settings,own-plugin}`.
 - **The gate, the collection and the removal from GitHub.**
@@ -1438,8 +1441,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   off). The live round (`pnpm test:live`) runs the scope ladder on a copy of a real
   vault.
 - **Not pinned by any test**, known from reading the code and from probes run against
-  the real code with a scratch test: the queue not reached by a narrower set (§2.9,
-  read); deleting the root `.gitignore` sending the defaults (§2.8, read); a discarded
+  the real code with a scratch test: deleting the root `.gitignore` sending the defaults (§2.8, read); a discarded
   proposal still removing the old files from GitHub (§2.10, read); a copy's newer
   version line making the device leave the file alone (§2.5, read); the two-rule
   dot-folder in the settings folder accepted by the drain and not listed by the Commit

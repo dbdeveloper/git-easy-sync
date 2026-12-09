@@ -235,7 +235,10 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
   const PLUGIN_ID = "git-easy-sync";
 
   type BaselinesArg = Parameters<typeof buildDrainDeps>[0]["baselines"];
-  const build = (baselines?: BaselinesArg) => {
+  const build = (
+    baselines?: BaselinesArg,
+    isSyncable: (p: string) => boolean | Promise<boolean> = () => true,
+  ) => {
     const dir = mkdtempSync(path.join(tmpdir(), "drain-deps-test-"));
     const vault = new Vault(dir);
     const syncStore = new SyncStore({
@@ -293,7 +296,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
         getMany: async () => new Map(),
       },
       tokenExpired: async () => false,
-      isSyncable: () => true,
+      isSyncable,
       deviceLabel: () => "test-device",
       maxAutoMergeFileSize: () => 1000,
       now: () => 1_700_000_000_000,
@@ -304,6 +307,21 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
   // §5.4: a hold copies every baseline under the plugin's folder, with
   // `{mtime, size}` (without them the stat short-circuit is defeated for
   // good). One GROUP read (§2.2.1), never a `get` per path.
+  it("isSyncable reaches the drain itself, not only discovery — the queued-entry filter asks it", async () => {
+    const asked: string[] = [];
+    const { deps, dir } = build(undefined, async (p) => {
+      asked.push(p);
+      return p !== "out.md";
+    });
+    try {
+      expect(await deps.isSyncable("out.md")).toBe(false);
+      expect(await deps.isSyncable("in.md")).toBe(true);
+      expect(asked).toEqual(["out.md", "in.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("baselines.listUnder: the full entries under a folder prefix, through ONE group read", async () => {
     const table = new Map([
       [".obsidian/plugins/p/main.js", { baselineSha: "s1", mtime: 5, size: 10 }],

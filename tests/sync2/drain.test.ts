@@ -266,6 +266,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     conflictStore,
     siblingTx,
     tokenExpired: async () => false,
+    isSyncable: () => true,
     vaultFiles,
     mergeBlobs: mergeBlobsWithMainThreadDiff3,
     computeSha: calculateGitBlobSHA,
@@ -583,6 +584,37 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
       vaultFiles.files.set(MAIN, { content: oldMain, mtime: 50 });
       vaultFiles.files.set(MANIFEST, { content: oldManifest, mtime: 50 });
     };
+
+    // A batch staged BEFORE the hold can still carry the held folder's
+    // paths. In production the drain's "is this path synchronized?" is
+    // checkSyncable, which refuses a held folder too (isHeldPath, read
+    // live) — so the queue's filter must leave held entries to the held
+    // branch, which skips them under ITS reason, not "left the set".
+    it("a batch staged before the hold: a held entry is skipped as HELD, not as \"no longer synchronized\"", async () => {
+      await seedInstalled();
+      await world.commitFiles({
+        [MAIN]: "NEW BUNDLE THAT NEEDS 1.13",
+        [MANIFEST]: manifestAt("2.24.3", "1.13.0"),
+      });
+      const isSyncable = (p: string): boolean =>
+        !(heldState[ID] !== undefined && p.startsWith(`${DIR}/`));
+      await stageBatch({ [MAIN]: "HAND-INSTALLED OLDER", "fresh.md": "new note\n" });
+      const warns: Array<[string, unknown]> = [];
+      const r = await drainOnce(
+        makeDeps({
+          isSyncable,
+          logger: { info: () => {}, warn: (m: string, d?: unknown) => void warns.push([m, d]) },
+        }),
+      );
+      expect(r.status).toBe("ok");
+      expect(heldState[ID]).toBeDefined();
+      expect(dec(world.headFiles().get(MAIN)!.bytes)).toBe("NEW BUNDLE THAT NEEDS 1.13");
+      expect(dec(world.headFiles().get("fresh.md")!.bytes)).toBe("new note\n");
+      expect(warns.filter(([m]) => m === "batch entry skipped: plugin update held")).toEqual([
+        ["batch entry skipped: plugin update held", { path: MAIN }],
+      ]);
+      expect(warns.filter(([m]) => m.startsWith("drain: queued change not sent"))).toEqual([]);
+    });
 
     it("🎯 6.4.1 the MANIFEST is read, the BUNDLE is never downloaded", async () => {
       await seedInstalled();
@@ -2128,6 +2160,140 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(r.pushedCommits).toEqual([]); // empty-tree check held
     expect(dec(world.headFiles().get("only.md")!.bytes)).toBe("solo\n");
     expect(world.commits).toHaveLength(1); // the seed alone
+  });
+
+  // ── A queued change whose path has left the set (owner, 2026-12-06/08) ──
+  // The Commit queued it while the path was synchronized; a switch or a
+  // rule took the path out before the drain ran. The drain asks the same
+  // question with its own operation's answer, and an entry that is out
+  // is not sent — content, deletion or either half of a rename alike —
+  // dropped from the batch with one log line naming it.
+  describe("a queued change whose path left the set before the drain", () => {
+    const OUT = ".obsidian/plugins/foo/data.json";
+    const LINE = "drain: queued change not sent — the path is no longer synchronized";
+    const notOut = (p: string): boolean => p !== OUT;
+    let warns: Array<[string, unknown]>;
+    const logger = {
+      info: () => {},
+      warn: (m: string, d?: unknown) => void warns.push([m, d]),
+    };
+    beforeEach(() => {
+      warns = [];
+    });
+    const ours = () => warns.filter(([m]) => m === LINE);
+
+    it("🔑 is not sent; the rest of the batch is; one log line names it", async () => {
+      await setupAligned();
+      await stageBatch({ [OUT]: '{"a":1}', "note.md": "one\ntwo\nthree\nfour\n" });
+      const r = await drainOnce(makeDeps({ isSyncable: notOut, logger }));
+      expect(r.status).toBe("ok");
+      expect(world.headFiles().has(OUT)).toBe(false);
+      expect(dec(world.headFiles().get("note.md")!.bytes)).toBe("one\ntwo\nthree\nfour\n");
+      expect(ours()).toEqual([[LINE, { path: OUT }]]);
+      expect(batches[0].removed).toBe(true);
+      // The count the user sees is of what is sent.
+      expect(progressLog.at(-1)?.[1]).toBe(1);
+    });
+
+    it("a batch it leaves empty: no commit, and the batch is done", async () => {
+      await setupAligned();
+      const commitsBefore = world.commits.length;
+      await stageBatch({ [OUT]: '{"a":1}' });
+      const r = await drainOnce(makeDeps({ isSyncable: notOut, logger }));
+      expect(r.status).toBe("ok");
+      expect(r.pushedCommits).toEqual([]);
+      expect(world.commits.length).toBe(commitsBefore);
+      expect(batches[0].removed).toBe(true);
+      expect(ours()).toEqual([[LINE, { path: OUT }]]);
+    });
+
+    it("a queued DELETION of such a path is not sent: the file stays on GitHub", async () => {
+      baseCommit = await world.commitFiles({ "note.md": V0, [OUT]: '{"a":1}' });
+      baselines.set("note.md", { baselineSha: await sha(V0), mtime: 50, size: enc(V0).byteLength });
+      baselines.set(OUT, { baselineSha: await sha('{"a":1}'), mtime: 50, size: 7 });
+      vaultFiles.files.set("note.md", { content: V0, mtime: 50 });
+      const commitsBefore = world.commits.length;
+      await stageBatch({ [OUT]: null });
+      const r = await drainOnce(makeDeps({ isSyncable: notOut, logger }));
+      expect(r.status).toBe("ok");
+      expect(world.commits.length).toBe(commitsBefore);
+      expect(world.headFiles().has(OUT)).toBe(true);
+      expect(ours()).toEqual([[LINE, { path: OUT }]]);
+      // The baseline stays: the next full Commit drops it silently.
+      expect(baselines.get(OUT)?.baselineSha).toBe(await sha('{"a":1}'));
+    });
+
+    it("🔑 an edit that is not sent leaves the file's baseline as it was — never marked as synchronized", async () => {
+      // A baseline at the new content would read as "sent": turned back
+      // on, the switch would find nothing to send and the edit would
+      // never reach GitHub.
+      baseCommit = await world.commitFiles({ "note.md": V0, [OUT]: '{"a":1}' });
+      baselines.set("note.md", { baselineSha: await sha(V0), mtime: 50, size: enc(V0).byteLength });
+      baselines.set(OUT, { baselineSha: await sha('{"a":1}'), mtime: 50, size: 7 });
+      vaultFiles.files.set("note.md", { content: V0, mtime: 50 });
+      vaultFiles.files.set(OUT, { content: '{"a":2}', mtime: 60 });
+      await stageBatch({ [OUT]: '{"a":2}' });
+      const r = await drainOnce(makeDeps({ isSyncable: notOut, logger }));
+      expect(r.status).toBe("ok");
+      expect(dec(world.headFiles().get(OUT)!.bytes)).toBe('{"a":1}');
+      expect(baselines.get(OUT)?.baselineSha).toBe(await sha('{"a":1}'));
+      expect(vaultFiles.files.get(OUT)!.content).toBe('{"a":2}');
+    });
+
+    it("a 422 restart claims the batch again: the line is still written once", async () => {
+      await setupAligned();
+      await stageBatch({ [OUT]: '{"a":1}', "note.md": "one\ntwo\nthree\nfour\n" });
+      const client = world.makeClient();
+      const origPush = client.pushCommitFromTree.bind(client);
+      let failures = 0;
+      client.pushCommitFromTree = async (args) => {
+        if (failures === 0) {
+          failures += 1;
+          await world.commitFiles({ "other.md": "raced\n" });
+          throw new ValidationError("422: head moved");
+        }
+        return origPush(args);
+      };
+      const r = await drainOnce(makeDeps({ client, isSyncable: notOut, logger }));
+      expect(r.status).toBe("ok");
+      expect(failures).toBe(1);
+      expect(world.headFiles().has(OUT)).toBe(false);
+      expect(ours()).toEqual([[LINE, { path: OUT }]]);
+    });
+
+    it("a rename into an excluded folder: the old path's deletion is sent, the new path is not", async () => {
+      const A = "a.md";
+      const B = "private/a.md";
+      baseCommit = await world.commitFiles({ [A]: "x\n" });
+      baselines.set(A, { baselineSha: await sha("x\n"), mtime: 50, size: 2 });
+      vaultFiles.files.set(B, { content: "x\n", mtime: 60 });
+      await stageBatch({ [A]: null, [B]: "x\n" });
+      const r = await drainOnce(
+        makeDeps({ isSyncable: (p) => !p.startsWith("private/"), logger }),
+      );
+      expect(r.status).toBe("ok");
+      expect(world.headFiles().has(A)).toBe(false);
+      expect(world.headFiles().has(B)).toBe(false);
+      expect(ours()).toEqual([[LINE, { path: B }]]);
+    });
+
+    it("an empty repository is never seeded with such a path", async () => {
+      await stageBatch({ [OUT]: '{"a":1}', "hello.md": "first\n" });
+      const r = await drainOnce(makeDeps({ isSyncable: notOut, logger }));
+      expect(r.status).toBe("ok");
+      expect(world.headFiles().has(OUT)).toBe(false);
+      expect(dec(world.headFiles().get("hello.md")!.bytes)).toBe("first\n");
+    });
+
+    it("the answer is awaited — the real check is asynchronous", async () => {
+      await setupAligned();
+      await stageBatch({ [OUT]: '{"a":1}', "note.md": "one\ntwo\nthree\nfour\n" });
+      const r = await drainOnce(
+        makeDeps({ isSyncable: async (p) => notOut(p), logger }),
+      );
+      expect(r.status).toBe("ok");
+      expect(world.headFiles().has(OUT)).toBe(false);
+    });
   });
 
   // ── P: Layer 2 + lying discovery ─────────────────────────────────

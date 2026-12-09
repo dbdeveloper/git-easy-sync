@@ -378,10 +378,13 @@ list, which GitHub answers with 404; the drain recognizes it and treats it as
 "no files", not as an error.
 
 Discovery works only with files that are synchronized at all (chapter 2, §2.2); changes to
-other paths in the repository are ignored. The dot-paths it covers and the settings
-*Sync configs* and *Sync plugins data.json* are read when the drain starts and kept to
-its end, whatever a Commit started meanwhile reads or the person changes; the `.gitignore` rules are read as they are at each question (chapter 3,
-§3.4).
+other paths in the repository are ignored. The drain asks the same question about every
+entry of a batch it takes from the queue, before anything reads the batch: an entry whose
+path has left the set since its Commit is not sent (§4.7, "Entries left out of a batch").
+The dot-paths the question covers and the settings *Sync configs* and *Sync plugins
+data.json* are read when the drain starts and kept to its end, whatever a Commit
+started meanwhile reads or the person changes; the `.gitignore` rules are read as they
+are at each question (chapter 3, §3.4).
 
 ### Adding the answers to the tracked files
 
@@ -599,7 +602,13 @@ If GitHub refuses with 422, §4.8 applies.
   stays in the vault, and it is asked about again (§4.5). The others: a file of 40 MB or more, an entry whose content is gone from both
   the sync store and the vault, and a plugin file whose update is held back
   (chapter 7). The batch then leaves the queue without them; whether such a file is
-  sent later depends on the reason (chapters 3 and 7).
+  sent later depends on the reason (chapters 3 and 7). One more is left out before the
+  batch is read at all: an entry whose path is no longer synchronized — a switch turned
+  off or a rule added after its Commit (a held plugin's entry is not counted here: it
+  is skipped as held, above). Its content, its deletion or either half of a rename is
+  not sent; the log says "drain: queued change not sent — the path is no
+  longer synchronized" with the path, once per drain. A batch left with nothing to send
+  makes no commit and leaves the queue (chapter 2, §2.9).
 - **Deleting a file GitHub does not have.** A deletion is added to the file list only
   if the head has a file list to remove it from. In an empty repository a batch that
   only deletes files makes no commit and does not create the branch. A deletion of a
@@ -976,6 +985,7 @@ of a note that suddenly became empty (chapter 6, §6.8); it never sends anything
 | Layer 2 | `drain.ts`, before the short-circuit; `LAYER2_TREE_THRESHOLD = 4`; `getContentsMetadataAtRef` in `src/github/client.ts` |
 | The decision rule | `_diff3` in `src/sync2/diff3.ts`; text merge `mergeBlobs` (worker); line endings `three-way-merge.ts` |
 | Plugin version rule | `resolvePluginCollision` in `drain.ts` (chapter 7) |
+| Queued entries left out of the set | `withoutPathsOutOfSet` in `drain.ts`, right after `claimBatch`; the question is the `isSyncable` dep (`drain-deps.ts`, bound to the drain's scope in `Sync2Manager.buildDeps`) |
 | Sending | `src/sync2/tree-accumulator.ts` (`addFileToTree`, `MAX_INLINE_BYTES = 1_000_000`, `UploadedBlobs` in `<batch>/uploaded-blobs.json`); `pushCommitFromTree` in `client.ts` |
 | Guarded head read | `MainHeadGuard` in `src/sync2/drain-deps.ts` (10-second window) |
 | Refusal cap | `ERROR_422_CAP = 5` in `drain.ts` |

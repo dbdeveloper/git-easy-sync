@@ -197,6 +197,7 @@ describe("diff2 port real composition (drainOnce → conflicts.json → findAllC
     conflictStore,
     siblingTx,
     tokenExpired: async () => false,
+    isSyncable: () => true,
     vaultFiles,
     mergeBlobs: mergeBlobsWithMainThreadDiff3,
     computeSha: calculateGitBlobSHA,
