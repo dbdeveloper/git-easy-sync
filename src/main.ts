@@ -1799,14 +1799,9 @@ export default class GitHubSyncPlugin extends Plugin {
       if (r.kind !== "already-done") {
         this.logger.info("gitignore migration resume", r);
       }
-      // No window (owner, 2026-12-09): nothing is lost and nothing is
-      // asked of the person — the next check offers the rules again.
-      if (r.kind === "stalled") {
-        this.logger.error(
-          "gitignore migration: an earlier run stopped before its proposal was saved — the next check offers its rules again",
-          { sources: r.sources },
-        );
-      }
+      // A stall gets no window (owner, 2026-12-09): nothing is lost and
+      // nothing is asked of the person — the next check offers the rules
+      // again. Its error line is the module's own (it names the files).
     } catch (err) {
       this.logger.error("gitignore migration resume failed", `${err}`);
     }

@@ -957,18 +957,19 @@ describe("§8.1.5b the analysis wait", () => {
 // window (owner, 2026-12-09): nothing is lost and nothing is asked of the
 // person — the next full run offers the rules again from the `.bak`
 // files. The 15 s notice it had said they "were not saved" and pointed
-// at the log as if they had to be restored by hand. A pin on the source:
-// the start-up block runs inside onload, out of a unit test's reach.
+// at the log as if they had to be restored by hand. The error line is the
+// collection's own (gitignore-migration.test.ts pins its text); the
+// start-up block adds neither a window nor a second copy of that line. A
+// pin on the source: the start-up block runs inside onload, out of a unit
+// test's reach.
 describe("a stall found at start-up is logged, never shown", () => {
-  it("🔑 pin: the resume block has the new log line and no Notice", () => {
+  it("🔑 pin: the resume block shows no Notice and logs no second error line", () => {
     const src = fs.readFileSync(path.join(__dirname, "../src/main.ts"), "utf8");
     const start = src.indexOf("await runMigrationResume(this.migrationDeps());");
     expect(start).toBeGreaterThan(0);
     const block = src.slice(start, src.indexOf("} catch (err) {", start));
-    expect(block).toContain('r.kind === "stalled"');
-    expect(block).toContain(
-      "gitignore migration: an earlier run stopped before its proposal was saved — the next check offers its rules again",
-    );
     expect(block).not.toContain("new Notice(");
+    expect(block).not.toContain("logger.error(");
+    expect(block).not.toContain("stopped before its proposal was saved");
   });
 });
