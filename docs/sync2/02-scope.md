@@ -1532,7 +1532,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `folder-watcher.test.ts`; on real GitHub, `gitkeep/GK1-folders-travel`.
 - **On real GitHub** (`tests/integration/scenarios/sync2/`): `gitignore/` (the first
   sync adopting the repository's root file without a conflict, a scope per operation,
-  renames across rules), `secrets/S1-no-secret-leak`, and `settings-lifecycle/` — I2 and
+  renames across rules, a nested `.gitignore` set aside by the collection removed from
+  GitHub by the first sync after a Reset), `secrets/S1-no-secret-leak`, and `settings-lifecycle/` — I2 and
   I3 (*Sync configs* off and on; I3 pins that widening looks forward), I5 (a device with
   the switch off ignores the settings folder on the pull side), I10 (the switch turned
   back on in the middle of a Commit), I11 (the repository wins only after a Commit while
