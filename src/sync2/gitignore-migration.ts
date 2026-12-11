@@ -132,10 +132,11 @@ export type MigrationKind =
   | "stalled";
 
 // What a FRESH run (runMigrationFull) can end in: `resumed` and `stalled`
-// come only out of runMigrationResume, at start-up.
-export type FullRunResult = MigrationResult & {
-  kind: Exclude<MigrationKind, "resumed" | "stalled">;
-};
+// come only out of runMigrationResume, at start-up. An `incomplete` one
+// always knows where its walk stopped — the report window names it.
+export type FullRunResult =
+  | (MigrationResult & { kind: Exclude<MigrationKind, "resumed" | "stalled" | "incomplete"> })
+  | (MigrationResult & { kind: "incomplete"; stopped: { folder: string; more: number } });
 
 // `the folder "a/b"` — the root folder in words, since its path is empty.
 function folderWords(folder: string): string {
@@ -708,10 +709,7 @@ export function migrationReportText(
       // "try again": the check comes back by itself, and when the cause
       // stays, a retry by hand changes nothing.
       const s = result.stopped;
-      const where =
-        s === undefined
-          ? "part of the vault"
-          : `${folderWords(s.folder)}${s.more > 0 ? ` (and ${s.more} more)` : ""}`;
+      const where = `${folderWords(s.folder)}${s.more > 0 ? ` (and ${s.more} more)` : ""}`;
       return {
         title: "Could not check the whole vault",
         body:

@@ -25,6 +25,7 @@ import {
   IN_PROGRESS_MARKER_NAME,
   DONE_MARKER_NAME,
   type MigrationDeps,
+  type FullRunResult,
 } from "../../src/sync2/gitignore-migration";
 import {
   serializeMigrationList,
@@ -638,11 +639,15 @@ describe("§8.1.3 the proposal's shape", () => {
 });
 
 describe("§8.1.5 what the Settings button reports", () => {
+  // An `incomplete` result always carries where its walk stopped.
   const r = (
-    kind: Parameters<typeof migrationReportText>[0]["kind"],
+    kind: FullRunResult["kind"],
     sources: string[] = [],
     conflictPath: string | null = null,
-  ) => ({ kind, sources, conflictPath });
+  ): FullRunResult =>
+    kind === "incomplete"
+      ? { kind, sources, conflictPath, stopped: { folder: "Notes", more: 0 } }
+      : { kind, sources, conflictPath };
 
   it("🔑 nothing found AND nothing open → reassurance, not silence", async () => {
     // A button that says nothing reads as broken, which is why the owner
