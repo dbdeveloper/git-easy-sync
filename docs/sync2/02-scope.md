@@ -250,10 +250,21 @@ A dot-file inside an ordinary folder — `notes/.editorconfig` — cannot be opt
 all: no form of rule names it, since finding it would take a listing of every folder.
 
 A rule that names a dot-path without wildcards but grants nothing is written to the
-log as a warning that names it: "gitignore: this rule does not make a dot-path
-syncable — anchor it with a leading slash, e.g. `!/name/` instead of `!name/` (an
-unanchored rule matches at any depth, and the sync cannot know WHERE to look)". The
-example inside it is the log's own text. A rule with a wildcard grants nothing and
+log as a warning that names it, in the words true for its shape:
+
+- `!.name/`: "gitignore: this rule brings such folders back only inside folders that
+  are already synced. To sync the folder at the top of the vault, add a leading slash,
+  e.g. `!/name/`";
+- a dot-file in an ordinary folder, `!notes/.x`: "gitignore: this rule cannot make the
+  file sync. A dot-file is synced only at the top of the vault or inside a folder that
+  is synced whole (a rule like `!/name/`)";
+- a file in a dot-folder that is not opted in, `!.cfg/a.json`: "gitignore: this rule
+  cannot make the file sync on its own. Sync its folder whole with a rule like
+  `!/.cfg/`" — the outermost dot-folder on the path, by its real name.
+
+`!/name/` in the first two is the log's own text. A rule for a path where nothing
+exists yet is not logged: a folder there later makes it work, and a file there is
+warned about from then on. A rule with a wildcard grants nothing and
 is not logged. Nor is a rule for a path inside an opted-in folder, in whichever order
 the two rules stand: it adds nothing to the set because nothing is needed — the
 folder's listing finds the path, and the rule is what lets it past `.*`.
@@ -1389,8 +1400,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
   widening should also bring in what changed meanwhile is not decided.
-- **The unanchored `!.name/` is logged as granting nothing** (§2.3), although it opens
-  the dot-folders of that name inside opted-in folders.
 - **A collection walk that cannot finish is walked again before every run** (§2.10):
   every run, automatic or the person's, waits for the whole walk once more — on a phone
   that can take tens of seconds — until the folder that cannot be listed, or the tree
@@ -1495,7 +1504,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `tests/sync2/secret-leak-guard.test.ts`: secrets with and without `.gitignore` files,
   the settings folder off, the plugin's own folder, and the bottom block's patterns.
 - **Dot-paths and the matcher.** `tests/sync2/dot-space.test.ts` (the forms of §2.3 and
-  the warning, "a rule for a path inside a walked folder is not warned about", and
+  the warning, "a rule for a path inside a walked folder is not warned about", "the
+  warning says what is true for the rule's shape", and
   the opt-in set, "Sync configs off: a root rule into the settings folder opens nothing,
   silently"); `tests/diff2/synthetic-detector.test.ts` "toggle off: a root rule naming a
   folder INSIDE configDir does not bring it back"; `tests/gi.test.ts` (the four places, no entry into an

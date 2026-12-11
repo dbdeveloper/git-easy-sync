@@ -259,9 +259,79 @@ describe("readRootGitignore", () => {
 
     it("a buried dot-file outside every walked folder is still warned about", async () => {
       mkdir("notes");
+      w("notes/.buried", "x");
       expect(await warningsFor("!notes/.buried\n")).toEqual([
         { rule: "!notes/.buried", path: "notes/.buried" },
       ]);
+    });
+  });
+
+  // What the warning says, by the rule's shape (owner, 2026-12-09 and
+  // 2026-12-11). One text for every shape said something false for some:
+  // "anchor it with a leading slash" does not help a dot-file in an
+  // ordinary folder, and "a dot-file" is not what `a.json` is.
+  describe("the warning says what is true for the rule's shape", () => {
+    const UNANCHORED =
+      "gitignore: this rule brings such folders back only inside folders that are already synced. " +
+      "To sync the folder at the top of the vault, add a leading slash, e.g. `!/name/`";
+    const BURIED =
+      "gitignore: this rule cannot make the file sync. A dot-file is synced only at the top of the " +
+      "vault or inside a folder that is synced whole (a rule like `!/name/`)";
+    const inDotFolder = (folder: string) =>
+      `gitignore: this rule cannot make the file sync on its own. Sync its folder whole with a rule like \`!/${folder}/\``;
+
+    const messagesFor = async (rule: string): Promise<Array<{ msg: string; data?: unknown }>> => {
+      w(".gitignore", `${rule}\n`);
+      const out: Array<{ msg: string; data?: unknown }> = [];
+      await readRootGitignore({
+        vault: vault as unknown as import("obsidian").Vault,
+        configDir: CONFIG_DIR,
+        syncConfigDir: () => true,
+        logger: { warn: (msg, data) => out.push({ msg, data }) },
+      });
+      return out;
+    };
+
+    it("🔑 `!.name/` (no leading slash): such folders come back only inside synced folders — there or not", async () => {
+      expect(await messagesFor("!.test/")).toEqual([{ msg: UNANCHORED, data: { rule: "!.test/", path: ".test" } }]);
+      mkdir(".test");
+      expect(await messagesFor("!.test/")).toEqual([{ msg: UNANCHORED, data: { rule: "!.test/", path: ".test" } }]);
+    });
+
+    it("🔑 a dot-file in an ordinary folder, with or without a leading slash", async () => {
+      mkdir("notes");
+      w("notes/.buried", "x");
+      expect(await messagesFor("!notes/.buried")).toEqual([
+        { msg: BURIED, data: { rule: "!notes/.buried", path: "notes/.buried" } },
+      ]);
+      expect(await messagesFor("!/notes/.buried")).toEqual([
+        { msg: BURIED, data: { rule: "!/notes/.buried", path: "notes/.buried" } },
+      ]);
+    });
+
+    it("🔑 a file in a dot-folder: the rule to sync that folder whole, with its real name", async () => {
+      mkdir(".cfg");
+      w(".cfg/a.json", "{}");
+      expect(await messagesFor("!.cfg/a.json")).toEqual([
+        { msg: inDotFolder(".cfg"), data: { rule: "!.cfg/a.json", path: ".cfg/a.json" } },
+      ]);
+    });
+
+    it("the folder named is the outermost dot-folder on the path", async () => {
+      mkdir("notes/.sub");
+      w("notes/.sub/x.md", "x");
+      expect((await messagesFor("!notes/.sub/x.md")).map((m) => m.msg)).toEqual([inDotFolder("notes/.sub")]);
+      mkdir(".a");
+      w(".a/.b", "x");
+      expect((await messagesFor("!.a/.b")).map((m) => m.msg)).toEqual([inDotFolder(".a")]);
+    });
+
+    it("🔑 nothing at the rule's path yet: no warning — a folder there later makes it work", async () => {
+      mkdir("notes");
+      expect(await messagesFor("!notes/.x")).toEqual([]);
+      expect(await messagesFor("!.cfg/a.json")).toEqual([]);
+      mkdir("notes/.x"); // it becomes a folder: the rule works, still no warning
+      expect(await messagesFor("!notes/.x")).toEqual([]);
     });
   });
 

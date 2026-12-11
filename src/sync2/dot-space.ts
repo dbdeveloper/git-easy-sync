@@ -169,7 +169,7 @@ export async function readRootGitignore(
   // Rules that add nothing, warned about once every rule is read: one for
   // a path inside a folder another rule makes a walk target adds nothing
   // and needs to add nothing (below), whichever comes first in the file.
-  const grantNothing: Array<{ rule: string; path: string }> = [];
+  const grantNothing: Array<{ rule: string; path: string; isDir: boolean; onDisk: "file" | "dir" | null }> = [];
   // With Sync configs off the settings folder is out on this device, and
   // all of it: a shared root rule that points at it or into it
   // (`!/<configDir>/.foo/`) must not open a corner of it here. Skipped
@@ -192,25 +192,51 @@ export async function readRootGitignore(
     if (addressed.path === deps.configDir) continue;
     if (target.kind === "file") dotFiles.add(target.path);
     else if (target.kind === "dir") walkTargets.add(target.path);
-    else grantNothing.push({ rule, path: addressed.path });
+    else grantNothing.push({ rule, path: addressed.path, isDir: addressed.isDir, onDisk });
   }
-  for (const { rule, path } of grantNothing) {
+  for (const { rule, path, isDir, onDisk } of grantNothing) {
     // Inside a walked folder the listing finds the path, and the rule is
     // what lets it past `.*`: it works, and adds nothing because nothing
     // is needed. Not a refusal, so not a warning.
     if (underWalkTarget(path, walkTargets)) continue;
     // It addresses a real dot-path (addressedPath said so) and still
     // grants nothing — so the user wrote something that LOOKS right,
-    // git would honour it, and we deliberately do not. Say so.
-    deps.logger?.warn(
-      "gitignore: this rule does not make a dot-path syncable — " +
-        "anchor it with a leading slash, e.g. `!/name/` instead of " +
-        "`!name/` (an unanchored rule matches at any depth, and the " +
-        "sync cannot know WHERE to look)",
-      { rule, path },
-    );
+    // git would honour it, and we deliberately do not. Say so, in the
+    // words true for its shape (owner, 2026-12-09 / 2026-12-11).
+    const message = grantNothingMessage(path, isDir, onDisk);
+    if (message !== null) deps.logger?.warn(message, { rule, path });
   }
   return { dotFiles, walkTargets };
+}
+
+// The warning for a `!`-rule that names a dot-path and grants nothing —
+// null when there is nothing true to warn about yet. classifyRule leaves
+// exactly two shapes here:
+// - `!.name/`, a folder rule with no slash before the name: it matches
+//   at any depth, so it opens no folder at the top, only such folders
+//   inside folders already synced;
+// - a path in a folder with no trailing slash (`!notes/.x`) that is not
+//   a folder on disk. Nothing there yet → no warning: a folder there
+//   later makes the rule work. A file → which folder would have to be
+//   synced whole, when one on the path starts with a dot.
+function grantNothingMessage(path: string, isDir: boolean, onDisk: "file" | "dir" | null): string | null {
+  if (isDir) {
+    return (
+      "gitignore: this rule brings such folders back only inside folders that are already synced. " +
+      "To sync the folder at the top of the vault, add a leading slash, e.g. `!/name/`"
+    );
+  }
+  if (onDisk === null) return null;
+  const segments = path.split("/");
+  const dotFolder = segments.slice(0, -1).findIndex((seg) => seg.startsWith("."));
+  if (dotFolder >= 0) {
+    const folder = segments.slice(0, dotFolder + 1).join("/");
+    return `gitignore: this rule cannot make the file sync on its own. Sync its folder whole with a rule like \`!/${folder}/\``;
+  }
+  return (
+    "gitignore: this rule cannot make the file sync. A dot-file is synced only at the top of the " +
+    "vault or inside a folder that is synced whole (a rule like `!/name/`)"
+  );
 }
 
 // True when `path` sits under one of the walk targets (or IS one).
