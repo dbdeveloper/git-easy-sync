@@ -519,9 +519,10 @@ describe("§8.1.4 recovery — one test per crash window", () => {
 
   it("🔑 STALLED is reported, not papered over", async () => {
     // Sources renamed, staging gone. Unreachable while resume precedes the
-    // sweep — but if it ever happens the rules are in the `.bak` files and
-    // cannot be re-derived, so the marker is KEPT and the state named.
-    const errors: unknown[] = [];
+    // sweep — but if it ever happens this run cannot finish: the marker is
+    // KEPT and the state named, and the next full run offers the rules
+    // again from the `.bak` files (the STALL test further down).
+    const errors: string[] = [];
     const deps = setup({
       ".gitignore": ROOT,
       "a/.gitignore.bak": "build\n",
@@ -530,12 +531,16 @@ describe("§8.1.4 recovery — one test per crash window", () => {
     deps.logger = {
       info: () => {},
       warn: () => {},
-      error: (_m, d) => errors.push(d),
+      error: (m) => errors.push(m),
     };
     const r = await runMigrationResume(deps);
     expect(r.kind).toBe("stalled");
     expect(r.sources).toEqual(["a/.gitignore"]);
-    expect(errors).toHaveLength(1);
+    // The log says what happens next (owner, 2026-12-09) — not "restore by
+    // hand", which was false once the next full run re-reads the `.bak`.
+    expect(errors).toEqual([
+      "gitignore migration: an earlier run stopped before its proposal was saved — the next check offers its rules again",
+    ]);
     // Kept deliberately: a forgotten stall is a silent one.
     expect(exists(`${PLUGIN_DIR}/${IN_PROGRESS_MARKER_NAME}`)).toBe(true);
     expect(exists(`${PLUGIN_DIR}/.runtime/${DONE_MARKER_NAME}`)).toBe(false);
@@ -666,11 +671,53 @@ describe("§8.1.5 what the Settings button reports", () => {
   it("the failure kinds say what to do, and offer no resolve link", async () => {
     // Each of these means "nothing changed"; offering a Resolve button
     // would point at nothing.
-    for (const kind of ["incomplete", "refused", "stalled"] as const) {
+    for (const kind of ["incomplete", "refused"] as const) {
       const out = migrationReportText(r(kind, ["a/.gitignore"]), null);
       expect(out.resolvePath, kind).toBeNull();
       expect(out.body.length, kind).toBeGreaterThan(40);
     }
+  });
+
+  // Owner, 2026-12-09: the window names the folder, so the person can find
+  // what keeps the check from finishing, and says the check is not done
+  // and comes back by itself — "try again" misled when the cause stays.
+  describe("an unfinished check names the folder it stopped at", () => {
+    const tail =
+      ", so a .gitignore file may have been missed. " +
+      "The check is not marked as done and runs again before each sync.";
+
+    it("🔑 one folder", () => {
+      const out = migrationReportText({ ...r("incomplete"), stopped: { folder: "Notes", more: 0 } }, null);
+      expect(out.title).toBe("Could not check the whole vault");
+      expect(out.body).toBe(`Could not check the folder "Notes"${tail}`);
+    });
+
+    it("several folders: the first one, and how many more", () => {
+      const out = migrationReportText({ ...r("incomplete"), stopped: { folder: "a/b", more: 2 } }, null);
+      expect(out.body).toBe(`Could not check the folder "a/b" (and 2 more)${tail}`);
+    });
+
+    it("the vault's root folder is said in words", () => {
+      const out = migrationReportText({ ...r("incomplete"), stopped: { folder: "", more: 0 } }, null);
+      expect(out.body).toBe(`Could not check the vault's root folder${tail}`);
+    });
+
+    it("🔑 the walk's own stop reaches the window: a real run, not a hand-built result", async () => {
+      const deps = setup({ ".gitignore": ROOT, "locked/n.md": "n\n" });
+      const real = deps.vault.adapter;
+      deps.vault = {
+        ...deps.vault,
+        adapter: {
+          ...real,
+          list: async (dir: string) => {
+            if (dir === "locked") throw new Error("EACCES");
+            return real.list(dir);
+          },
+        },
+      } as unknown as import("obsidian").Vault;
+      const out = migrationReportText(await runMigrationFull(deps), null);
+      expect(out.body).toBe(`Could not check the folder "locked"${tail}`);
+    });
   });
 });
 

@@ -42,7 +42,7 @@ import {
   migrationReportText,
   isMigrationDone,
   type MigrationDeps,
-  type MigrationResult,
+  type FullRunResult,
 } from "./sync2/gitignore-migration";
 import { GitignoreAnalysisModal } from "./sync2/views/gitignore-analysis-modal";
 import { GitignoreWarningModal } from "./gitignore-editor/gitignore-warning";
@@ -1786,9 +1786,9 @@ export default class GitHubSyncPlugin extends Plugin {
     // same reason recoverAutosaveDirs does: the staged proposal lives under
     // a `.ges-tmp` name, and the naive sweep drops any unmarked staging
     // file ("Always safe to drop"). Were it to win the race, the sources
-    // would already be `*.bak` with the staging gone — a state whose rules
-    // cannot be re-derived, so the migration would report success having
-    // moved nothing.
+    // would already be `*.bak` with the staging gone — a run the resume
+    // cannot finish ("stalled"), whose rules only the next full run brings
+    // back, from the `.bak` files.
     //
     // Only the resume path here: it needs neither the vault walk nor
     // enforce(), because the staging file is already built and the
@@ -1799,15 +1799,12 @@ export default class GitHubSyncPlugin extends Plugin {
       if (r.kind !== "already-done") {
         this.logger.info("gitignore migration resume", r);
       }
+      // No window (owner, 2026-12-09): nothing is lost and nothing is
+      // asked of the person — the next check offers the rules again.
       if (r.kind === "stalled") {
-        this.logger.error("gitignore migration stalled: rules of renamed files were not saved", {
-          sources: r.sources,
-        });
-        new Notice(
-          `The .gitignore migration did not finish: ${r.sources.length} ` +
-            `file(s) were renamed to .bak but their rules were not saved. ` +
-            `See the log — the .bak files still hold them.`,
-          15000,
+        this.logger.error(
+          "gitignore migration: an earlier run stopped before its proposal was saved — the next check offers its rules again",
+          { sources: r.sources },
         );
       }
     } catch (err) {
@@ -2742,7 +2739,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // `analysisPromise` doubles as the "is it running" flag AND as what the
   // waiting modal races against, so there is one source of truth rather
   // than a boolean that can disagree with reality.
-  private analysisPromise: Promise<MigrationResult | null> | null = null;
+  private analysisPromise: Promise<FullRunResult | null> | null = null;
   private analysisDirs = 0;
   private analysisStartedAt = 0;
 
@@ -2750,13 +2747,13 @@ export default class GitHubSyncPlugin extends Plugin {
   // is dismissed. The waiting modal races against this, and folding the
   // report into it would leave the "still checking…" window up underneath
   // the very window that replaces it.
-  private startMigrationAnalysis(): Promise<MigrationResult | null> {
+  private startMigrationAnalysis(): Promise<FullRunResult | null> {
     // Already running: join it. A second walk would double the work and,
     // worse, let two migrations write at once.
     if (this.analysisPromise !== null) return this.analysisPromise;
     this.analysisDirs = 0;
     this.analysisStartedAt = Date.now();
-    const run = (async (): Promise<MigrationResult | null> => {
+    const run = (async (): Promise<FullRunResult | null> => {
       try {
         const r = await runMigrationFull({
           ...this.migrationDeps(),
@@ -2796,7 +2793,7 @@ export default class GitHubSyncPlugin extends Plugin {
   // discard, which is a QUESTION, and a question that fades unread has not
   // been asked.
   private async showMigrationReport(
-    result: MigrationResult,
+    result: FullRunResult,
     unresolvedProposal: string | null,
   ): Promise<void> {
     const report = migrationReportText(result, unresolvedProposal);
@@ -3066,7 +3063,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // without this the user would have no way back except the Settings
       // button. Joins the running one otherwise; never a second walk.
       const analysis = this.startMigrationAnalysis();
-      let result: MigrationResult | null = null;
+      let result: FullRunResult | null = null;
       if (origin === "auto") {
         // An automatic run WAITS for the collection it started or joined —
         // no quiet window, no window at all — and then takes the branch a

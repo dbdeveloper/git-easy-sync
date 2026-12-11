@@ -1126,7 +1126,11 @@ again whenever the person asks, for a `.gitignore` they added to a folder later,
 the plugin does not notice by itself. It always reports in a window: rules collected,
 nothing found, a walk that could not finish, or a root file without its bottom block
 (then no proposal is built: accepting one without that block would drop the rules that
-must hold, `*.conflict-from-*` among them). To point the window at a `.gitignore` copy
+must hold, `*.conflict-from-*` among them). For a walk that could not finish it names the
+first folder, so the person can find the cause: "Could not check the folder "Notes", so
+a .gitignore file may have been missed. The check is not marked as done and runs again
+before each sync." — with "(and 2 more)" after the name when there were more, and "the
+vault's root folder" for the root. To point the window at a `.gitignore` copy
 still in dispute, it looks for one as the gate does; if that check fails, the person
 sees "Could not check .gitignore files:" with the error instead of the window, although
 the collection itself has finished.
@@ -1149,10 +1153,10 @@ gets as far reads the rules back from the `.bak` files and offers them with any 
 finds, each in its place in the order. Their originals that GitHub may hold are queued
 for removal like the others. A `.bak` file the person has deleted meanwhile is skipped,
 with "gitignore migration: a file set aside is gone, its rules cannot be offered" in
-the log. The state "originals renamed, staged proposal gone" is also reported at start:
-the plugin logs it and shows "The .gitignore migration did not finish: … file(s) were
-renamed to .bak but their rules were not saved. See the log — the .bak files still hold
-them."; the next full run offers those rules.
+the log. The state "originals renamed, staged proposal gone" is also noted at start, in
+the log only: "gitignore migration: an earlier run stopped before its proposal was
+saved — the next check offers its rules again". Nothing is shown: nothing is lost, and
+nothing is asked of the person — the next full run offers those rules.
 
 The done marker, `.runtime/.gitignore-migration-done`, is inside the plugin's records,
 so a Reset (chapter 1, §1.5.1) runs the collection again. The in-progress marker and the
@@ -1524,7 +1528,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   `tests/sync2/gitignore-migration.test.ts` (including stops at every step; rules set
   aside in a `.bak` offered by the next run that finishes — after a refusal, a walk that
   could not finish, an error, a stall, a power loss after each write; "the GitHub-removal
-  list is rebuilt from the .bak files after a Reset"),
+  list is rebuilt from the .bak files after a Reset"; "an unfinished check names the
+  folder it stopped at"),
   `tests/sync2/gitignore-remote-cleanup.test.ts`,
   `tests/main-remote-cleanup-gate.test.ts`.
 - **Folders and `.gitkeep`.** `tests/sync2/gitkeep-plan.test.ts`,

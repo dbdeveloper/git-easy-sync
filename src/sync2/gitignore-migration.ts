@@ -125,17 +125,27 @@ export type MigrationKind =
   // The root file has no `final` section, so no proposal can be built
   // without risking the absolute rules. NOT marked done.
   | "refused"
-  // ⚠️ Sources are already `*.bak` but the staging file is gone, so the
-  // rules cannot be re-derived. Should be unreachable while resume
+  // ⚠️ Sources are already `*.bak` but the staging file is gone, so this
+  // run cannot finish. The next full run reads their rules back from the
+  // `.bak` files and offers them. Should be unreachable while resume
   // precedes the sweep; detected rather than assumed away.
   | "stalled";
 
-// "the folder "a/b" could not be listed (and 2 more)" — the root folder in
-// words, since its path is empty.
+// What a FRESH run (runMigrationFull) can end in: `resumed` and `stalled`
+// come only out of runMigrationResume, at start-up.
+export type FullRunResult = MigrationResult & {
+  kind: Exclude<MigrationKind, "resumed" | "stalled">;
+};
+
+// `the folder "a/b"` — the root folder in words, since its path is empty.
+function folderWords(folder: string): string {
+  return folder === "" ? "the vault's root folder" : `the folder "${folder}"`;
+}
+
+// "the folder "a/b" could not be listed (and 2 more)", for the log.
 function walkStopText(stopped: NonNullable<MigrationWalkResult["stopped"]>): string {
-  const where = stopped.folder === "" ? "the vault's root folder" : `the folder "${stopped.folder}"`;
   const more = stopped.more > 0 ? ` (and ${stopped.more} more)` : "";
-  return `${where} ${stopped.cause}${more}`;
+  return `${folderWords(stopped.folder)} ${stopped.cause}${more}`;
 }
 
 export interface MigrationResult {
@@ -148,6 +158,9 @@ export interface MigrationResult {
   // Set for `incomplete` / `refused` / `stalled`, for the caller to log
   // or surface.
   reason?: string;
+  // Set for `incomplete`: the first folder the walk could not check, and
+  // how many more — for the report window (`reason` is the log's).
+  stopped?: { folder: string; more: number };
 }
 
 export interface DoneMarker {
@@ -412,9 +425,8 @@ export async function runMigrationResume(
   // them. Should be unreachable while this runs before the sweep;
   // reported rather than assumed away, and the marker is KEPT.
   deps.logger?.error(
-    "gitignore migration STALLED: sources were renamed but the staged " +
-      "proposal is gone. Their rules are in the .bak files listed here " +
-      "and must be restored by hand.",
+    "gitignore migration: an earlier run stopped before its proposal was " +
+      "saved — the next check offers its rules again",
     { sources },
   );
   return {
@@ -429,7 +441,7 @@ export async function runMigrationResume(
 export async function runMigrationFull(
   deps: MigrationDeps,
   opts: { force?: boolean } = {},
-): Promise<MigrationResult> {
+): Promise<FullRunResult> {
   refuseIfRetired();
   const none = { sources: [], conflictPath: null };
   // The done marker gates the AUTOMATIC run only. The Settings button
@@ -508,6 +520,7 @@ export async function runMigrationFull(
       kind: "incomplete",
       ...none,
       reason: `the vault walk could not finish: ${walkStopText(walk.stopped)}`,
+      stopped: { folder: walk.stopped.folder, more: walk.stopped.more },
     };
   }
   deps.logger?.info("gitignore migration: walk finished", {
@@ -657,7 +670,7 @@ export async function runMigrationFull(
 // in; nothing at all → say so reassuringly, because "no output" reads as
 // "the button is broken".
 export function migrationReportText(
-  result: MigrationResult,
+  result: FullRunResult,
   unresolvedProposal: string | null,
 ): { title: string; body: string; resolvePath: string | null } {
   const n = result.sources.length;
@@ -689,21 +702,24 @@ export function migrationReportText(
             body: "No .gitignore files outside the root need collecting. Nothing to do.",
             resolvePath: null,
           };
-    case "resumed":
-      return {
-        title: "Finished an interrupted check",
-        body: `A previous check was interrupted and has now completed (${files}).`,
-        resolvePath: result.conflictPath ?? unresolvedProposal,
-      };
-    case "incomplete":
+    case "incomplete": {
+      // Owner, 2026-12-09: the folder, so the person can find the cause.
+      // Not "could not be read": a walk also stops at the depth cap. Not
+      // "try again": the check comes back by itself, and when the cause
+      // stays, a retry by hand changes nothing.
+      const s = result.stopped;
+      const where =
+        s === undefined
+          ? "part of the vault"
+          : `${folderWords(s.folder)}${s.more > 0 ? ` (and ${s.more} more)` : ""}`;
       return {
         title: "Could not check the whole vault",
         body:
-          "Part of the vault could not be read, so a .gitignore file may " +
-          "have been missed. Nothing was changed. Try again — the check " +
-          "has NOT been marked as done.",
+          `Could not check ${where}, so a .gitignore file may have been missed. ` +
+          "The check is not marked as done and runs again before each sync.",
         resolvePath: null,
       };
+    }
     case "refused":
       return {
         title: "Root .gitignore is not ready",
@@ -711,15 +727,6 @@ export function migrationReportText(
           "The plugin's managed block is missing from the root .gitignore, " +
           "so a change to it cannot be prepared safely. It is rewritten on " +
           "the next sync — try again after that.",
-        resolvePath: null,
-      };
-    case "stalled":
-      return {
-        title: "A previous check did not finish",
-        body:
-          `${files} were renamed to .bak but their rules were never saved. ` +
-          `The .bak files still hold them and must be restored by hand; ` +
-          `the log lists which.`,
         resolvePath: null,
       };
   }
