@@ -2475,6 +2475,50 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(batchPaths()).toEqual(["deleted gone/.gitkeep", "deleted gone/sub/.gitkeep"]);
     });
 
+    // Obsidian's index lists a folder link to outside the vault and every
+    // folder behind it (mock-obsidian-platform pins it). The phase never
+    // writes through a link, and a record behind one is forgotten — a
+    // deletion would travel to every device.
+    const outsideDir = (): string => fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "mgr-gitkeep-ext-")));
+    it("🔑 a link to a folder outside the vault: no .gitkeep is written through it", async () => {
+      withLog();
+      const ext = outsideDir();
+      try {
+        fs.mkdirSync(path.join(ext, "sub"));
+        mkdir("notes");
+        fs.symlinkSync(ext, path.join(dir, "notes/ext"));
+        manager.markFolder("notes");
+        await manager.commitOnly();
+        expect(fs.existsSync(path.join(ext, ".gitkeep"))).toBe(false);
+        expect(fs.existsSync(path.join(ext, "sub/.gitkeep"))).toBe(false);
+        expect(batchPaths()).toEqual(["added notes/.gitkeep"]);
+      } finally {
+        fs.rmSync(ext, { recursive: true, force: true });
+      }
+    });
+
+    it("🔑 a recorded .gitkeep now behind a link — live or dead — is forgotten, never deleted or sent", async () => {
+      withLog();
+      const ext = outsideDir();
+      try {
+        mkdir("notes");
+        fs.symlinkSync(ext, path.join(dir, "notes/ext"));
+        fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "notes/dead"));
+        await baselinesRef.setMany([
+          { path: "notes/ext/.gitkeep", baselineSha: "1111111111111111111111111111111111111111", mtime: 1, size: 1 },
+          { path: "notes/dead/.gitkeep", baselineSha: EMPTY, mtime: 1, size: 0 },
+        ]);
+        manager.markFolder("notes");
+        await manager.commitOnly();
+        expect(fs.existsSync(path.join(ext, ".gitkeep"))).toBe(false);
+        expect(batchPaths()).toEqual(["added notes/.gitkeep"]);
+        expect(await baselinesRef.get("notes/ext/.gitkeep")).toBeFalsy();
+        expect(await baselinesRef.get("notes/dead/.gitkeep")).toBeFalsy();
+      } finally {
+        fs.rmSync(ext, { recursive: true, force: true });
+      }
+    });
+
     it("an excluded folder's record is forgotten silently — nothing sent", async () => {
       withLog();
       put(".gitignore", "/secret/\n");

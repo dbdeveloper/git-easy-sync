@@ -247,6 +247,41 @@ describe("MOCK_PLATFORM", () => {
         await expect(vault.adapter.list("box")).rejects.toThrow("ENOENT");
       });
 
+      it("the index follows a link as Obsidian's does: outside the vault yes; dead, or into the vault, no; on a phone never", async () => {
+        // Read from Obsidian 1.14.5's code (reconcileSymbolicLinkCreation).
+        const ext = fs.realpathSync(mkdtempSync(path.join(tmpdir(), "mock-index-ext-")));
+        const extFile = fs.realpathSync(mkdtempSync(path.join(tmpdir(), "mock-index-file-")));
+        try {
+          fs.mkdirSync(path.join(ext, "sub"));
+          fs.writeFileSync(path.join(ext, "sub/x.md"), "x");
+          fs.writeFileSync(path.join(ext, "one.md"), "1");
+          fs.writeFileSync(path.join(extFile, "two.md"), "2");
+          fs.mkdirSync(path.join(tmp, "Notes"));
+          fs.writeFileSync(path.join(tmp, "Notes/a.md"), "a");
+          fs.symlinkSync(ext, path.join(tmp, "Notes/ext"), "dir");
+          fs.symlinkSync(path.join(extFile, "two.md"), path.join(tmp, "Notes/two.md"), "file");
+          fs.symlinkSync(path.join(tmp, "Notes"), path.join(tmp, "again"), "dir");
+          // Inside a folder link already followed (`ext` lists before them):
+          // Obsidian compares the real path with the watched ones, for a
+          // file link as for a folder link.
+          fs.symlinkSync(path.join(ext, "sub"), path.join(tmp, "Notes/ext-sub"), "dir");
+          fs.symlinkSync(path.join(ext, "one.md"), path.join(tmp, "Notes/ext-one.md"), "file");
+          fs.symlinkSync(path.join(tmp, "nowhere"), path.join(tmp, "Notes/dead"));
+          const files = vault.getFiles().map((f) => f.path).sort();
+          const folders = vault.getAllFolders().map((f) => f.path).sort();
+          if (platform === "desktop") {
+            expect(files).toEqual(["Notes/a.md", "Notes/ext/one.md", "Notes/ext/sub/x.md", "Notes/two.md"]);
+            expect(folders).toEqual(["Notes", "Notes/ext", "Notes/ext/sub"]);
+          } else {
+            expect(files).toEqual(["Notes/a.md"]);
+            expect(folders).toEqual(["Notes"]);
+          }
+        } finally {
+          rmSync(ext, { recursive: true, force: true });
+          rmSync(extFile, { recursive: true, force: true });
+        }
+      });
+
       it("copy: an existing target is refused, a missing target folder is not made", async () => {
         await vault.adapter.write("a.md", "a");
         await vault.adapter.write("b.md", "b");

@@ -1261,6 +1261,7 @@ export class Sync2Manager {
     )
       .getAllFolders()
       .map((f) => f.path);
+    const links = this.deps.detector.newLinkCheck();
     const plan = await planGitkeeps({
       snapshot,
       folders,
@@ -1269,6 +1270,9 @@ export class Sync2Manager {
       // No scope: the phase asks only of ordinary-folder `.gitkeep`s,
       // which need no dot-path set.
       syncable: (p) => this.deps.detector.checkSyncable(p, null),
+      // The link question, with a check of the phase's own: each folder
+      // on the way listed once.
+      linked: async (folder) => links !== null && (await links.behind(folder)),
       queued: async (p) => {
         const sha = await index.peekLatestPathSha(p);
         if (sha === null) return undefined;

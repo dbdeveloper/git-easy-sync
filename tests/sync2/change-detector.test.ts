@@ -1802,6 +1802,197 @@ describe("a link to a folder, on the computer", () => {
   });
 });
 
+// Links among ordinary notes, on the computer. Obsidian's index follows a
+// link to a file or folder outside the vault (read from its 1.14.5 code;
+// the mock does the same — mock-obsidian-platform pins it), so the Commit
+// meets those notes in vault.getFiles(). The plugin never goes through a
+// link: nothing behind one is sent, deleted, or received. The check costs
+// in proportion to the changes — an unchanged note is not asked about.
+describe("an ordinary note and a link, on the computer", () => {
+  let root: string;
+  let vault: Vault;
+  let store: FileBaselinesStore;
+  let detector: ChangeDetector;
+  const outside: string[] = [];
+
+  beforeEach(async () => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "change-detector-note-links-")));
+    fs.mkdirSync(path.join(root, CONFIG_DIR), { recursive: true });
+    vault = new Vault(root);
+    const hot = new HotMetadataStore({ vault: vault as unknown as import("obsidian").Vault, selfPluginId: SELF_PLUGIN_ID });
+    await hot.load();
+    store = new FileBaselinesStore({ vault: vault as unknown as import("obsidian").Vault, selfPluginId: SELF_PLUGIN_ID });
+    detector = new ChangeDetector({
+      vault: vault as unknown as import("obsidian").Vault,
+      hotMeta: hot,
+      baselines: store,
+      gi: new GI(root),
+      configDir: CONFIG_DIR,
+      selfPluginId: SELF_PLUGIN_ID,
+      vaultRoot: root,
+      syncConfigDir: () => true,
+    } as ConstructorParameters<typeof ChangeDetector>[0]);
+    writeFile(root, ".gitignore", "!/.editorconfig\n");
+    writeFile(root, "Notes/a.md", "a");
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(root, { recursive: true, force: true });
+    for (const d of outside.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  const outsideFolder = (files: Record<string, string> = {}): string => {
+    const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ges-note-ext-")));
+    outside.push(d);
+    for (const [rel, content] of Object.entries(files)) writeFile(d, rel, content);
+    return d;
+  };
+  const linkAt = (target: string, at: string): void => {
+    fs.mkdirSync(path.dirname(path.join(root, at)), { recursive: true });
+    fs.symlinkSync(target, path.join(root, at));
+  };
+  const indexed = (): string[] => vault.getFiles().map((f) => f.path);
+  const changes = async (): Promise<string[]> =>
+    (await detector.findChanges()).map((c) => `${c.kind} ${c.path}`).sort();
+  const syncable = async (p: string): Promise<boolean> => {
+    const scope = await detector.beginScan();
+    try {
+      return await detector.checkSyncable(p, scope);
+    } finally {
+      detector.endScan(scope);
+    }
+  };
+  const baselineOf = async (rel: string, content: string, stat?: { mtime: number; size: number }): Promise<void> => {
+    const st = stat ?? (() => {
+      const s = fs.statSync(path.join(root, rel));
+      return { mtime: s.mtimeMs, size: s.size };
+    })();
+    await store.set(rel, { baselineSha: await shaOf(content), ...st });
+  };
+
+  it("🔑 a note behind a link to a folder outside the vault is not sent, and the drain's question says no", async () => {
+    linkAt(outsideFolder({ "x.md": "x" }), "Notes/ext");
+    expect(indexed()).toContain("Notes/ext/x.md"); // Obsidian's index lists it
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await syncable("Notes/ext/x.md")).toBe(false);
+    expect(await syncable("Notes/ext/new.md")).toBe(false);
+    expect(await syncable("Notes/a.md")).toBe(true);
+    expect(await syncable("Notes/new/b.md")).toBe(true); // a folder not there yet
+  });
+
+  it("🔑 a note that is itself a link to a file outside the vault is not sent", async () => {
+    linkAt(path.join(outsideFolder({ "x.md": "x" }), "x.md"), "Notes/l.md");
+    expect(indexed()).toContain("Notes/l.md");
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await syncable("Notes/l.md")).toBe(false);
+  });
+
+  it("🔑 an opted-in dot-file that is a link is not sent", async () => {
+    linkAt(path.join(outsideFolder({ "e": "root = true" }), "e"), ".editorconfig");
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await syncable(".editorconfig")).toBe(false);
+  });
+
+  // A note with a baseline that is now behind a link: never a deletion,
+  // never a change, and the drain neither writes nor removes it (its
+  // question says no — discovery and the queue's send ask the same).
+  describe.each([
+    {
+      name: "a folder link, the note changed behind it",
+      setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
+        await t.baselineOf("Notes/ext/x.md", "x", { mtime: 1, size: 1 });
+        t.linkAt(t.outsideFolder({ "x.md": "changed" }), "Notes/ext");
+      },
+      path: "Notes/ext/x.md",
+      baselineKept: false,
+    },
+    {
+      name: "a folder link whose target is gone",
+      setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
+        await t.baselineOf("Notes/ext/x.md", "x", { mtime: 1, size: 1 });
+        t.linkAt(path.join(root, "nowhere"), "Notes/ext");
+      },
+      path: "Notes/ext/x.md",
+      baselineKept: false,
+    },
+    {
+      name: "a real folder replaced by a link",
+      setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
+        writeFile(root, "Old/b.md", "b");
+        await t.baselineOf("Old/b.md", "b");
+        fs.rmSync(path.join(root, "Old"), { recursive: true });
+        t.linkAt(t.outsideFolder({ "b.md": "someone else's b" }), "Old");
+      },
+      path: "Old/b.md",
+      baselineKept: false,
+    },
+    {
+      name: "a note replaced by a link to a file outside",
+      setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
+        writeFile(root, "Notes/b.md", "b");
+        await t.baselineOf("Notes/b.md", "b");
+        fs.rmSync(path.join(root, "Notes/b.md"));
+        t.linkAt(path.join(t.outsideFolder({ "b.md": "other" }), "b.md"), "Notes/b.md");
+      },
+      path: "Notes/b.md",
+      baselineKept: false,
+    },
+    {
+      name: "a note replaced by a dead link",
+      setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
+        writeFile(root, "Notes/b.md", "b");
+        await t.baselineOf("Notes/b.md", "b");
+        fs.rmSync(path.join(root, "Notes/b.md"));
+        t.linkAt(path.join(root, "nowhere.md"), "Notes/b.md");
+      },
+      path: "Notes/b.md",
+      baselineKept: false,
+    },
+    {
+      // The one state the cost rule leaves: an UNCHANGED note behind a
+      // link is not asked about (asking would list every folder of the
+      // vault on every Commit), so it keeps its baseline — and still
+      // nothing is sent, deleted, or received for it.
+      name: "a folder link, the note unchanged since its baseline",
+      setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
+        t.linkAt(t.outsideFolder({ "x.md": "x" }), "Notes/ext");
+        await t.baselineOf("Notes/ext/x.md", "x");
+      },
+      path: "Notes/ext/x.md",
+      baselineKept: true,
+    },
+  ])("🔑 a note with a baseline, now behind a link: $name", ({ setup, path: p, baselineKept }) => {
+    it("no change and no deletion; the drain's question says no", async () => {
+      await setup({ baselineOf, linkAt, outsideFolder });
+      expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+      expect((await store.get(p)) !== undefined).toBe(baselineKept);
+      expect(await syncable(p)).toBe(false);
+    });
+  });
+
+  it("🔑 the cost: an unchanged note is not asked about; a changed one lists only the folders on its way", async () => {
+    writeFile(root, "Notes/A/x.md", "x");
+    writeFile(root, "Notes/B/y.md", "y");
+    for (const [rel, c] of [["Notes/a.md", "a"], ["Notes/A/x.md", "x"], ["Notes/B/y.md", "y"], [".gitignore", "!/.editorconfig\n"]]) {
+      await baselineOf(rel, c);
+    }
+    const real = fs.promises.readdir;
+    const listed: string[] = [];
+    vi.spyOn(fs.promises, "readdir").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+      listed.push(path.relative(root, String(p)).split(path.sep).join("/"));
+      return (real as (p: fs.PathLike, o?: unknown) => Promise<unknown>).call(fs.promises, p, opts);
+    }) as never);
+    // The root and the settings folder are listed by the dot-space walk
+    // anyway; what matters is the ordinary folders.
+    const ordinary = (): string[] => [...new Set(listed.filter((p) => p !== "" && !p.startsWith(".")))].sort();
+    expect(await changes()).toEqual([]);
+    expect(ordinary()).toEqual([]);
+    writeFile(root, "Notes/A/x.md", "x2");
+    expect(await changes()).toEqual(["modified Notes/A/x.md"]);
+    expect(ordinary()).toEqual(["Notes", "Notes/A"]);
+  });
+});
+
 describe("TD4.3 — a root dotfile that is no longer opted in leaves scope SILENTLY", () => {
   // The behaviour change that came with deleting `walkRootDotfiles`.
   // That walk listed the vault root and took every dotfile it found,

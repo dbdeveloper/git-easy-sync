@@ -40,6 +40,9 @@ export interface GitkeepPlanInput {
   records: Map<string, string>;
   // Does .gitignore let this `.gitkeep` path through?
   syncable: (gitkeepPath: string) => Promise<boolean>;
+  // Is this folder a link, or behind one (link-check.ts)? Obsidian's
+  // folder list goes through a link to outside the vault.
+  linked: (folder: string) => Promise<boolean>;
   // The newest queued batch's view of the path: a sha, null for a queued
   // deletion, undefined when no batch holds it.
   queued: (gitkeepPath: string) => Promise<string | null | undefined>;
@@ -111,9 +114,16 @@ export async function planGitkeeps(input: GitkeepPlanInput): Promise<GitkeepPlan
 
     // folders -> records
     for (const folder of subtree(existing, prefix)) {
-      plan.visited.push(folder);
       const path = gitkeepOf(folder);
       const recorded = input.records.get(path);
+      // A folder that is a link, or behind one, is not this vault's:
+      // nothing is written into it, and its record is forgotten — a
+      // deletion would travel to every device.
+      if (await input.linked(folder)) {
+        if (recorded !== undefined) plan.forget.push(path);
+        continue;
+      }
+      plan.visited.push(folder);
       if (!(await input.syncable(path))) {
         if (recorded !== undefined) plan.forget.push(path);
         continue;
@@ -131,7 +141,9 @@ export async function planGitkeeps(input: GitkeepPlanInput): Promise<GitkeepPlan
       if (existingSet.has(folder)) continue;
       const path = gitkeepOf(folder);
       const recorded = input.records.has(path);
-      if (!(await input.syncable(path))) {
+      // Gone from the list because a link now stands there (Obsidian does
+      // not list a dead one): forgotten, as above, never deleted.
+      if (!(await input.syncable(path)) || (await input.linked(folder))) {
         if (recorded) plan.forget.push(path);
         continue;
       }

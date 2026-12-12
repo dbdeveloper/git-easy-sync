@@ -10,6 +10,14 @@ import {
 } from "fs";
 import * as path from "path";
 
+// One directory entry as Node's readdir(withFileTypes) gives it.
+type IndexEntry = {
+  name: string;
+  isFile: () => boolean;
+  isDirectory: () => boolean;
+  isSymbolicLink: () => boolean;
+};
+
 // ── MOCK_PLATFORM mode ───────────────────────────────────────────────────────
 // Tests can set the simulated platform to expose Capacitor-vs-POSIX
 // divergences that would otherwise be invisible under Node fs.
@@ -177,13 +185,14 @@ export class Vault {
   // change-detector's walkConfigDir helper.)
   getFiles(): TFile[] {
     const out: TFile[] = [];
+    const kindOf = this.indexKind();
     const walk = (relDir: string) => {
       const absDir = relDir === "" ? this.rootPath : path.join(this.rootPath, relDir);
       if (!existsSync(absDir)) return;
       const entries = require("fs").readdirSync(absDir, {
         withFileTypes: true,
       });
-      for (const entry of entries as Array<{ isFile: () => boolean; isDirectory: () => boolean; name: string }>) {
+      for (const entry of entries as IndexEntry[]) {
         const childRel =
           relDir === "" ? entry.name : `${relDir}/${entry.name}`.replace(/\\/g, "/");
         // Skip configDir to match real Obsidian's index behaviour.
@@ -198,7 +207,8 @@ export class Vault {
         // getFiles() returns dot-files. (Until GITKEEP step 1 only the
         // ROOT level was skipped.)
         if (entry.name.startsWith(".")) continue;
-        if (entry.isFile()) {
+        const kind = kindOf(entry, childRel);
+        if (kind === "file") {
           const fullPath = path.join(this.rootPath, childRel);
           const s = statSync(fullPath);
           const file = new TFile(childRel);
@@ -208,7 +218,7 @@ export class Vault {
           file.basename = dot > 0 ? entry.name.slice(0, dot) : entry.name;
           file.extension = dot > 0 ? entry.name.slice(dot + 1) : "";
           out.push(file);
-        } else if (entry.isDirectory()) {
+        } else if (kind === "folder") {
           walk(childRel);
         }
       }
@@ -217,19 +227,58 @@ export class Vault {
     return out;
   }
 
+  // What Obsidian's index makes of one directory entry (read from its
+  // 1.14.5 code, reconcileFileInternal → reconcileSymbolicLinkCreation): a
+  // file or a folder is itself. A LINK, on the computer, is followed when
+  // its target exists (a dead link is not indexed) and the target does not
+  // overlap the vault or a folder link already followed — the same folder,
+  // one inside it or one holding it (Obsidian compares the link's real path
+  // with every watched folder's); a link into the vault is therefore not
+  // indexed, a link to a file or folder outside it is, under the link's
+  // name. Only a followed FOLDER link is watched, so only it joins the
+  // list. On a phone the listing keeps only files and folders. One call per
+  // walk: the followed folders are that walk's.
+  private indexKind(): (entry: IndexEntry, rel: string) => "file" | "folder" | null {
+    const fsSync = require("fs") as typeof import("fs");
+    const desktop = getMockPlatform() === "desktop";
+    let watched: string[] | null = null;
+    return (entry, rel) => {
+      if (entry.isFile()) return "file";
+      if (entry.isDirectory()) return "folder";
+      if (!desktop || !entry.isSymbolicLink()) return null;
+      watched ??= [fsSync.realpathSync(this.rootPath)];
+      const abs = path.join(this.rootPath, rel);
+      let real: string;
+      try {
+        real = fsSync.realpathSync(abs);
+      } catch {
+        return null; // dead link
+      }
+      const overlaps = (w: string) => real === w || real.startsWith(w + path.sep) || w.startsWith(real + path.sep);
+      if (watched.some(overlaps)) return null;
+      const st = fsSync.statSync(abs);
+      if (st.isFile()) return "file";
+      if (!st.isDirectory()) return null;
+      watched.push(real);
+      return "folder";
+    };
+  }
+
   // Mirrors Obsidian's vault.getAllFolders(includeRoot = false): every
   // folder in the index — and the index holds no path with a dot segment
   // (1.13.4 `Dl`), so no `.obsidian/`, `.trash/` or `notes/.hidden/`.
   // Recomputed from disk on each call, like getFiles().
   getAllFolders(includeRoot = false): TFolder[] {
     const out: TFolder[] = includeRoot ? [new TFolder("/")] : [];
+    const kindOf = this.indexKind();
     const walk = (relDir: string) => {
       const absDir = relDir === "" ? this.rootPath : path.join(this.rootPath, relDir);
       if (!existsSync(absDir)) return;
       const entries = require("fs").readdirSync(absDir, { withFileTypes: true });
-      for (const entry of entries as Array<{ isDirectory: () => boolean; name: string }>) {
-        if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+      for (const entry of entries as IndexEntry[]) {
+        if (entry.name.startsWith(".")) continue;
         const childRel = relDir === "" ? entry.name : `${relDir}/${entry.name}`;
+        if (kindOf(entry, childRel) !== "folder") continue;
         out.push(new TFolder(childRel));
         walk(childRel);
       }

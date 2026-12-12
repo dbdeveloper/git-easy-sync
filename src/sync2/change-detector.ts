@@ -689,26 +689,38 @@ export default class ChangeDetector {
       // GITKEEP I9: the journal's, not ours. Obsidian's index never lists
       // a dot-file, so this only holds the line if that ever changes.
       if (isOrdinaryFolderGitkeep(file.path)) continue;
-      // isSyncable is asked for EVERY file, unchanged ones included: a
+      // The rules are asked for EVERY file, unchanged ones included: a
       // gitignore rule may have flipped the path since the last sync, and
       // Pass 2 needs to know (seenIgnored → the baseline is dropped
       // silently, the two-way mute).
-      if (!(await this.checkSyncable(file.path, scope))) {
+      if (!(await this.rulesAllow(file.path, scope))) {
         seenIgnored.add(file.path);
         this.logKeptOut(file.path, scope);
         continue;
       }
-      seenSyncable.add(file.path);
 
       // Over GitHub's limit: left out BEFORE any read. Stays "seen", so a
       // file that was synced and then grew past the limit is not reported
       // as deleted either — the repo keeps its last pushed version.
-      if (file.stat.size > MAX_SYNC_FILE_BYTES) {
+      const tooLarge = file.stat.size > MAX_SYNC_FILE_BYTES;
+      const item = tooLarge ? null : await this.planFor(file, await this.baselines.get(file.path));
+
+      // A file this Commit acts on is asked whether it is a link or behind
+      // one (link-check.ts) — and only such a file: asking of every file
+      // would list every folder of the vault on every Commit. Obsidian's
+      // index lists what a link to outside the vault leads to. Behind a
+      // link the file is out of the set: nothing is sent, and Pass 2 drops
+      // its baseline. An unchanged one is not asked; it keeps its baseline,
+      // and the drain — which asks checkSyncable — leaves it alone.
+      if ((tooLarge || item !== null) && (await this.behindLink(file.path, scope))) {
+        seenIgnored.add(file.path);
+        continue;
+      }
+      seenSyncable.add(file.path);
+      if (tooLarge) {
         this.onTooLarge?.(file.path, file.stat.size);
         continue;
       }
-
-      const item = await this.planFor(file, await this.baselines.get(file.path));
       if (item !== null) plan.push(item);
     }
     t.pass1Ms = now() - tPass1;
@@ -1154,7 +1166,9 @@ export default class ChangeDetector {
   }
 
   // One link check for one operation, on the computer only.
-  private newLinkCheck(): LinkCheck | null {
+  // A link check of its own, for work with no scope (the `.gitkeep` phase);
+  // null where there are no links to ask about (a phone).
+  newLinkCheck(): LinkCheck | null {
     const list = desktopLister(this.vault);
     return list !== null ? createLinkCheck(list) : null;
   }
@@ -1183,6 +1197,25 @@ export default class ChangeDetector {
   // from the settings of the moment (the `.gitkeep` phase asks only of
   // ordinary folders, which neither setting touches).
   async checkSyncable(path: string, scope: ScanScope | null): Promise<boolean> {
+    if (!(await this.rulesAllow(path, scope))) return false;
+    // A path that is a link, or lies behind one, is not synchronized on
+    // this device (link-check.ts): the Commit never sends or deletes it,
+    // and the drain, asking here, neither writes nor removes it.
+    return !(await this.behindLink(path, scope));
+  }
+
+  // Is this path a link, or behind one? Asked with the operation's own
+  // check, so each folder on the way is listed once per operation. No
+  // scope — or one that has ended — and a phone have nothing to ask.
+  private async behindLink(path: string, scope: ScanScope | null): Promise<boolean> {
+    const kept = scope !== null && scope.open ? scope : null;
+    return kept !== null && kept.links !== null && (await kept.links.behind(path));
+  }
+
+  // checkSyncable without the link question: the held plugins, the
+  // unconditional rules and .gitignore. Pass 1 asks it of every file and
+  // the link question only of the files it acts on.
+  private async rulesAllow(path: string, scope: ScanScope | null): Promise<boolean> {
     // PLUGIN-UPDATE-COMPAT §5.3 — a plugin update held back for this
     // Obsidian is invisible to sync in BOTH directions, and this one
     // insertion is the whole mechanism: every caller reaches the
@@ -1199,7 +1232,7 @@ export default class ChangeDetector {
       return false;
     }
     const kept = scope !== null && scope.open ? scope : null;
-    const permitted = await isSyncable(
+    return isSyncable(
       path,
       this.configDir,
       this.selfPluginId,
@@ -1209,15 +1242,6 @@ export default class ChangeDetector {
       kept ? kept.optIn : null,
       kept ? kept.pushPluginsDataJson : this.pushPluginsDataJson(),
     );
-    // A path behind a folder link the walks do not go through is not
-    // synchronized on this device (link-check.ts): the Commit never lists
-    // it, so it is neither sent nor deleted, and the drain, asking here,
-    // writes nothing through the link. Asked of the paths a walk reaches
-    // — those under a walk target; the rest come from Obsidian's index.
-    if (!permitted || kept === null || kept.links === null) return permitted;
-    if (!underWalkTarget(path, kept.optIn.walkTargets)) return permitted;
-    const slash = path.lastIndexOf("/");
-    return slash === -1 || !(await kept.links.behind(path.slice(0, slash)));
   }
 
   // Read one candidate, bring it to the form a commit records

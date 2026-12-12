@@ -315,11 +315,20 @@ a link to a folder like a folder of its own, and fails for the whole folder when
 link's target is gone, so the listing of an opted-in folder is the plugin's own: one
 question to the disk per folder, whose answer also says what each entry is. A link is
 listed as a link — never entered and never read — and one whose target is gone stops
-nothing. A path at or behind a link under an opted-in folder is not synchronized on
-this device: the Commit neither sends nor deletes it, and the drain writes nothing
-through the link, since a write there would change what the link leads to. For a path
-GitHub reports, the drain asks the disk the same thing, folder by folder, once per
-folder in each drain. Every other listing of the vault the plugin makes is the same
+nothing. A path that is a link, or lies behind one, is not synchronized on this device
+— an ordinary note as much as a dot-path: the Commit neither sends nor deletes it, and
+the drain neither writes nor removes it, since a write there would change what the
+link leads to. Obsidian's own index lists a note behind a link to a file or folder
+outside the vault (it leaves out a link into the vault and one whose target is gone),
+so the Commit asks of each note it would send whether the note is a link or behind one.
+It asks only of those: an unchanged note is not asked about, so the cost follows the
+changes, not the size of the vault. An unchanged note behind a link therefore keeps its
+baseline, and still nothing is sent, deleted or received for it; a note behind a link
+whose stat moved loses its baseline without a word. A note whose baseline now lies
+behind a dead link — a removed drive, say — is not read as deleted either. For a path
+GitHub reports, a deletion the Commit would record, and a change waiting in the queue,
+the question is the same: asked of the disk folder by folder, each folder listed once
+per Commit or drain. Every other listing of the vault the plugin makes is the same
 one: the one-time `.gitignore` collection (§2.10), the start-up check for an
 interrupted write (chapter 6) — which removes files, and so would remove them where a
 link leads — the search for conflict copies, and the list of plugin folders whose
@@ -1234,7 +1243,10 @@ ordinary folder of the vault:
 — gets one, whatever the `.gitignore` says: putting the file is unconditional, and
 whether it travels is left to the rules (below). An excluded folder gets one too, which
 then stays on the device like the rest of the folder — in a large excluded tree, one in
-every subfolder (§2.13). The root of the vault gets none. A dot-folder (`.obsidian/`,
+every subfolder (§2.13). The root of the vault gets none. A folder that is a link, or
+lies behind one, gets none — Obsidian's folder list goes through a link to outside the
+vault, and a `.gitkeep` there would be written outside it — and a recorded `.gitkeep`
+there is forgotten, never sent as deleted (§2.3). A dot-folder (`.obsidian/`,
 `.trash/`, `notes/.drafts/`) gets none, and the plugin never removes one there either:
 a `.gitkeep` the person puts into a dot-folder, or at the root, is an ordinary file.
 The bottom block's `!.gitkeep` names the root one, so it travels; in an opted-in
@@ -1379,15 +1391,13 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   something in it — even only a `.DS_Store` (§2.11). It goes for good once it is deleted
   on the device that held something.
 
-- **A path behind a link under an opted-in folder is not synchronized on the computer
-  that has the link** (§2.3), in either direction. Another device without the link syncs the same
-  path normally.
+- **A path that is a link, or behind one, is not synchronized on the computer that has
+  the link** (§2.3), in either direction — an ordinary note as much as a dot-path.
+  Another device without the link syncs the same path normally. An unchanged note
+  behind a link keeps its baseline (the Commit does not ask about it, §2.3).
 
 ### Open — how the code behaves now, not decided as intended
 
-- **The drain can write through a link to a folder in an ordinary folder.** Obsidian's
-  index hides the files behind such a link (§2.3 covers dot-paths only), but a path under
-  it that GitHub reports is still written.
 - **Widening looks forward** (§2.9). A file changed on GitHub while it was outside this
   device's set arrives only with its next change, or when the drain reads the whole file
   list (§2.9). Pinned by `settings-lifecycle/I3-sync-config-dir-off-to-on`; whether
@@ -1493,7 +1503,17 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   (`gitignore-invariants.test.ts`, which also pins that a plugin folder that is a link
   is never written through). A folder holding a link, dead or alive, is never removed as
   empty: the drain's removal (`vault-file-reader.test.ts`) and the Commit's after a
-  forbidden-name move (`sync2-manager.test.ts`).
+  forbidden-name move (`sync2-manager.test.ts`). `change-detector.test.ts` "an ordinary
+  note and a link, on the computer": a note behind a link to an outside folder, a note
+  that is a link, an opted-in dot-file that is a link — none sent, and the drain's
+  question says no; a note with a baseline now behind a link (a changed note behind a
+  folder link, a dead folder link, a real folder replaced by a link, a note replaced by
+  a link or by a dead one, and an unchanged note, which keeps its baseline) — never a
+  change or a deletion; and the cost: an unchanged note lists no folder, a changed one
+  only the folders on its way. `sync2-manager.test.ts` GITKEEP: no `.gitkeep` is written
+  through a folder link, and a recorded one behind a live or dead link is forgotten.
+  The test vault's index follows a link as Obsidian's does
+  (`mock-obsidian-platform.test.ts`).
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out

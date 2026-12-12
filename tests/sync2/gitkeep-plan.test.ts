@@ -19,12 +19,29 @@ const plan = (over: Partial<GitkeepPlanInput>) =>
     folders: [],
     records: new Map(),
     syncable: async () => true,
+    linked: async () => false,
     queued: async () => undefined,
     ...over,
   });
 const rec = (...entries: Array<[string, string]>) => new Map(entries);
 
 describe("planGitkeeps — the table of §3.6.1", () => {
+  it("🔑 a folder that is a link, or behind one: not visited, its record forgotten — never removed", async () => {
+    // `notes/ext` is listed (a link to outside the vault, which Obsidian's
+    // folder list goes through); `notes/dead` is not (a dead link).
+    const linked = async (f: string) => f === "notes/ext" || f.startsWith("notes/ext/") || f === "notes/dead";
+    const p = await plan({
+      snapshot: ["notes"],
+      folders: ["notes", "notes/ext", "notes/ext/sub"],
+      records: rec(["notes/ext/.gitkeep", GITKEEP_SHA], ["notes/dead/.gitkeep", GITKEEP_SHA]),
+      linked,
+    });
+    expect(p.visited).toEqual(["notes"]);
+    expect(p.add).toEqual(["notes/.gitkeep"]);
+    expect(p.remove).toEqual([]);
+    expect(p.forget.sort()).toEqual(["notes/dead/.gitkeep", "notes/ext/.gitkeep"]);
+  });
+
   it("🔑 folder exists, no record → add", async () => {
     const p = await plan({ snapshot: ["notes"], folders: ["notes"] });
     expect(p).toEqual({ add: ["notes/.gitkeep"], update: [], remove: [], forget: [], visited: expect.any(Array) });
