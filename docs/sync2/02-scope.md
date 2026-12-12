@@ -331,7 +331,9 @@ the question is the same: asked of the disk folder by folder, each folder listed
 per Commit or drain. Every other listing of the vault the plugin makes is the same
 one: the one-time `.gitignore` collection (§2.10), the start-up check for an
 interrupted write (chapter 6) — which removes files, and so would remove them where a
-link leads — the search for conflict copies, and the list of plugin folders whose
+link leads — the search for conflict copies (the copies Obsidian's index shows behind a
+link are left out of the clean-up and the conflict panel, so neither removes nor writes
+through one), and the list of plugin folders whose
 `.gitignore` the plugin keeps in shape (a plugin folder that is a link gets nothing
 written through it). Each link the plugin passes by is named in the log once while the
 plugin runs: `skipped a link: <path>`. A phone has no links to ask about: Obsidian's
@@ -1509,7 +1511,9 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   folder link, a dead folder link, a real folder replaced by a link, a note replaced by
   a link or by a dead one, and an unchanged note, which keeps its baseline) — never a
   change or a deletion; and the cost: an unchanged note lists no folder, a changed one
-  only the folders on its way. `sync2-manager.test.ts` GITKEEP: no `.gitkeep` is written
+  only the folders on its way. A conflict copy behind a link to an outside folder is
+  neither removed by the clean-up (`synthetic-conflicts.test.ts`) nor listed in the
+  panel (`diff2/synthetic-detector.test.ts`). `sync2-manager.test.ts` GITKEEP: no `.gitkeep` is written
   through a folder link, and a recorded one behind a live or dead link is forgotten.
   The test vault's index follows a link as Obsidian's does
   (`mock-obsidian-platform.test.ts`).

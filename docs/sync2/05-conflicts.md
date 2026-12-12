@@ -473,7 +473,10 @@ person decides, their own rules apply, never the copy's.
    removes the copy of that file;
 3. **the synthetic clean-up** — synthetic copies that are equal to their file or
    duplicates, wherever it can see them: in Obsidian's list of the vault's files, and
-   in the folders starting with a dot that the person chose to sync. It runs at plugin start, each time the conflict panel
+   in the folders starting with a dot that the person chose to sync. Obsidian's list
+   also holds what a link to outside the vault leads to; on a computer a copy that is a
+   link, or behind one, is not the vault's — the clean-up never removes it, and the
+   conflict panel does not list it (chapter 2, §2.3). It runs at plugin start, each time the conflict panel
    is focused, and on Ctrl/Cmd+R in the panel — next to a running drain, never
    waiting for it.
 

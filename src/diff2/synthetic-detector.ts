@@ -44,7 +44,7 @@ import {
 import { baseFacts, copyMatchesBase, type BaseFacts } from "../sync2/conflict-live";
 import { buildConflictModel, type SyntheticCopy } from "../sync2/conflict-model";
 import { calculateGitBlobSHA } from "../utils";
-import { listFolder } from "../sync2/link-check";
+import { createLinkCheck, desktopLister, listFolder } from "../sync2/link-check";
 
 export type ConflictEntryKind = "tracked" | "synthetic";
 
@@ -262,10 +262,18 @@ export async function findAllConflicts(
   conflictStore: ConflictStoreV2,
 ): Promise<DetectionResult> {
   const tracked = await trackedEntries(vault, conflictStore);
-  return assembleResult([
-    ...tracked,
-    ...syntheticFromIndex(vault, conflictStore),
-  ]);
+  // Obsidian's index lists what a link to outside the vault leads to. A
+  // copy that is a link, or behind one, is not this vault's, and nothing
+  // in the panel may act on it — [←] would write where the link leads
+  // (link-check.ts). Asked only of the copies.
+  const list = desktopLister(vault);
+  const links = list !== null ? createLinkCheck(list) : null;
+  const synthetic: ConflictEntry[] = [];
+  for (const e of syntheticFromIndex(vault, conflictStore)) {
+    if (links !== null && (await links.behind(e.siblingPath))) continue;
+    synthetic.push(e);
+  }
+  return assembleResult([...tracked, ...synthetic]);
 }
 
 // The pre-sync conflict gate's summary (main.ts confirmPendingConflictsBeforeSync).

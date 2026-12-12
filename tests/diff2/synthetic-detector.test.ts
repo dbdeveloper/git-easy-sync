@@ -120,6 +120,24 @@ describe("findAllConflicts", () => {
     expect(byBasePath.size).toBe(0);
   });
 
+  it("🔑 a copy behind a link to a folder outside the vault is not listed — nothing in the panel acts through a link", async () => {
+    // Obsidian's index lists what a link to outside the vault leads to
+    // (mock-obsidian-platform pins it).
+    const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "synthetic-detector-ext-")));
+    try {
+      const name = path.basename(siblingPathFor("a.md", "Phone", Date.UTC(2026, 4, 26, 10, 30, 0)));
+      fs.writeFileSync(path.join(ext, "a.md"), "ours");
+      fs.writeFileSync(path.join(ext, name), "theirs");
+      writeFile(fx.root, "Notes/b.md", "b");
+      fs.symlinkSync(ext, path.join(fx.root, "Notes/ext"));
+      expect(fx.vault.getFiles().map((f) => f.path)).toContain(`Notes/ext/${name}`);
+      const { entries } = await findAllConflicts(fx.vault as unknown as import("obsidian").Vault, fx.store);
+      expect(entries).toEqual([]);
+    } finally {
+      fs.rmSync(ext, { recursive: true, force: true });
+    }
+  });
+
   it("classifies a sibling with a matching conflicts.json entry as tracked", async () => {
     writeFile(fx.root, "note.md", "ours bytes");
     const sibPath = await track(

@@ -94,6 +94,25 @@ describe("cleanSyntheticConflicts", () => {
     expect(found.map((c) => c.path)).toEqual([copy(".editorconfig", "D", T1)]);
   });
 
+  it("🔑 a copy behind a link to a folder outside the vault is never removed, even when equal to its file", async () => {
+    // Obsidian's index lists what a link to outside the vault leads to
+    // (mock-obsidian-platform pins it); the cleanup removes copies the
+    // index lists.
+    const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "synthetic-clean-ext-")));
+    try {
+      const name = path.basename(copy("a.md", "D", T1));
+      fs.writeFileSync(path.join(ext, "a.md"), "same");
+      fs.writeFileSync(path.join(ext, name), "same");
+      fs.mkdirSync(path.join(root, "Notes"));
+      fs.symlinkSync(ext, path.join(root, "Notes/ext"));
+      expect(vault.getFiles().map((f) => f.path)).toContain(`Notes/ext/${name}`);
+      await clean();
+      expect(fs.existsSync(path.join(ext, name))).toBe(true);
+    } finally {
+      fs.rmSync(ext, { recursive: true, force: true });
+    }
+  });
+
   it("🔑 a synthetic copy equal to its file is removed, and the removal says why", async () => {
     put("notes/a.md", "same\n");
     put(copy("notes/a.md", "Phone", T1), "same\n");

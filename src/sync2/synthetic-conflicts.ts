@@ -30,7 +30,7 @@ import { calculateGitBlobSHA } from "../utils";
 import { baseFacts, copyAtPathMatchesBase } from "./conflict-live";
 import { SYNC_BAK_SUFFIX, SYNC_TMP_SUFFIX } from "./atomic-write";
 import { removeIfPresent } from "./cross-platform";
-import { listFolder } from "./link-check";
+import { createLinkCheck, desktopLister, listFolder } from "./link-check";
 
 export interface DotSpaceScope {
   configDir: string;
@@ -164,7 +164,17 @@ export async function cleanSyntheticConflicts(
   const now = deps.now ?? (() => Date.now());
   const started = now();
   const found = new Map<string, SyntheticCopy>();
-  for (const c of syntheticCopiesFromIndex(deps.vault, deps.store)) found.set(c.path, c);
+  // Obsidian's index lists what a link to outside the vault leads to. A
+  // copy that is a link, or behind one, is not this vault's, and removing
+  // it would remove a file where the link leads (link-check.ts). Asked
+  // only of the copies, so the cost follows them; the walk below never
+  // enters a link.
+  const list = desktopLister(deps.vault);
+  const links = list !== null ? createLinkCheck(list) : null;
+  for (const c of syntheticCopiesFromIndex(deps.vault, deps.store)) {
+    if (links !== null && (await links.behind(c.path))) continue;
+    found.set(c.path, c);
+  }
   for (const c of await syntheticCopiesFromDotSpace(deps.vault, deps.store, deps.scope)) {
     found.set(c.path, c);
   }
