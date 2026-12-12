@@ -1110,13 +1110,13 @@ simply ignored, the files they kept private would start to travel. So, once, the
    the root would switch on rules that never applied. On a computer the walk lists
    folders as the Commit's listing does (§2.3): a link is never entered, so a
    `.gitignore` is not collected twice, and a link — a loop, or one whose target is
-   gone — cannot keep the walk from finishing. If the walk cannot finish — a
-   folder cannot be listed, or it is more than 64 levels deep — the collection is not
-   marked as done, because a `.gitignore` it missed must not be forgotten for good. It
+   gone — cannot keep the walk from finishing; so it has no depth limit, and goes to the
+   bottom of the tree. If the walk cannot finish — a folder cannot be listed — the
+   collection is not marked as done, because a `.gitignore` it missed must not be forgotten for good. It
    then runs again with every run that reaches the gate, and the run goes on once the
    walk has ended (§2.13). The log line "gitignore migration" says why: "the vault walk
    could not finish:", then the first folder it could not enter and the cause — "could
-   not be listed" or "more than 64 levels deep" — and how many more there were.
+   not be listed" — and how many more there were.
 3. **How rules are moved.** Each rule is rewritten so that it means the same thing from
    the root. A rule with no slash, or with only a slash at its end, matches at any depth
    below its folder: `p` in folder `d` becomes `d/**/p`, and `p/` becomes `d/**/p/`. An
@@ -1381,10 +1381,9 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   not a fault.
 - **An unfinished listing of an opted-in folder** makes that Commit conclude nothing
   about the folder's files — no deletion is recorded, which is the safe side (§2.3). A
-  file deleted there is recorded by the next Commit whose listing finishes. A folder
-  whose tree goes more than 64 levels deep never finishes, so no deletion under it is
-  recorded until the tree is made shallower; the log line "dot-space walk did not
-  complete" names it on every Commit.
+  file deleted there is recorded by the next Commit whose listing finishes. The log line
+  "dot-space walk did not complete" names the folder on every Commit whose listing of it
+  did not finish.
 - **An excluded folder still gets a `.gitkeep`** in every ordinary subfolder (§2.11); in
   a large excluded tree that is many small files on the device, none of them sent.
 - **A folder deleted on one device comes back empty** when another device still holds
@@ -1404,8 +1403,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   widening should also bring in what changed meanwhile is not decided.
 - **A collection walk that cannot finish is walked again before every run** (§2.10):
   every run, automatic or the person's, waits for the whole walk once more — on a phone
-  that can take tens of seconds — until the folder that cannot be listed, or the tree
-  more than 64 levels deep, is dealt with. The log names the folder.
+  that can take tens of seconds — until the folder that cannot be listed is dealt
+  with. The log names the folder.
 - **Deleting the root `.gitignore` or `<configDir>/.gitignore` on a device sends the
   plugin's defaults** in place of the person's rules on GitHub (§2.8).
 - **A stray version line** in a versioned file is removed without a log entry when one of
@@ -1482,7 +1481,7 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   "scope belongs to the OPERATION, not to the detector", the held folder, "files kept
   out by a .gitignore rule are named in the log, once", and the listing of opted-in
   folders ("pass 3 — walkDotDir…", "PER TARGET…", "reports the incomplete target…", a
-  tree deeper than 64 levels counting as unfinished, one exactly 64 deep listed in full);
+  tree 70 levels deep listed to the bottom with the walk finished);
   "a link to a folder, on the computer" (real links on disk: a loop listed once and
   finished, a link into the vault neither listed nor read as deleted, the drain's
   question without a walk, a link to the vault root, a link outside the vault not

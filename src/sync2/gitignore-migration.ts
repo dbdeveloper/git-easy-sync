@@ -701,9 +701,8 @@ export function migrationReportText(
           };
     case "incomplete": {
       // Owner, 2026-12-09: the folder, so the person can find the cause.
-      // Not "could not be read": a walk also stops at the depth cap. Not
-      // "try again": the check comes back by itself, and when the cause
-      // stays, a retry by hand changes nothing.
+      // Not "try again": the check comes back by itself, and when the
+      // cause stays, a retry by hand changes nothing.
       const s = result.stopped;
       const where = `${folderWords(s.folder)}${s.more > 0 ? ` (and ${s.more} more)` : ""}`;
       return {

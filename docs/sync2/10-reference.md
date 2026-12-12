@@ -991,7 +991,8 @@ not the promises I1–I7) and by the file's name.
 | `DOT-FILES §3.5` "decision" — what a file that comes back meets: sent, nothing to do, a conflict, or the plugin's version | §2.9 |
 | `DOT-FILES §3.5` "decision": reconciling at the moment of widening | not carried |
 | `DOT-FILES §4` — how the Commit finds dot-paths | §2.3, §3.4 |
-| `DOT-FILES §4.1` — listing an opted-in folder: the depth limit, folders seen, an unfinished listing | §2.3 |
+| `DOT-FILES §4.1` — listing an opted-in folder: folders seen, an unfinished listing | §2.3 |
+| `DOT-FILES §4.1` — the depth limit | not carried |
 | `DOT-FILES §4.2` — the opt-in set from the root file's `!` rules; which forms grant something | §2.3 |
 | `DOT-FILES §4.3` — conflict copies under opted-in dot-folders; the conflict counter | §5.7; chapter 9 (not written) |
 | `DOT-FILES §4.3.1` — the conflict panel's two searches | §5.7; chapter 9 (not written) |

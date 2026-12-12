@@ -193,7 +193,7 @@ export interface MigrationWalkResult {
   // the procedure has to be able to say what it skipped and why.
   dirsScanned: number;
   dirsPruned: number;
-  // false when the walk could not finish (unreadable folder, depth cap).
+  // false when the walk could not finish (a folder could not be listed).
   // ⚠️ Load-bearing: an incomplete walk means "a `.gitignore` may have
   // been missed", and a migration that marked itself done on that basis
   // would never look again. Same contract walkDotDir carries.
@@ -201,7 +201,7 @@ export interface MigrationWalkResult {
   // Where the walk could not go on (null when it finished): the first
   // such folder, shallowest first, and why — for the log, so a person can
   // find what keeps the collection from finishing — and how many more.
-  // Only the first is named: a link loop yields a new path on every turn.
+  // Only the first is named.
   stopped: { folder: string; cause: WalkStopCause; more: number } | null;
   // `<dir>/.gitignore` for every folder holding a `<dir>/.gitignore.bak*`
   // and no `<dir>/.gitignore`: a file an earlier collection moved aside.
@@ -215,12 +215,7 @@ export interface MigrationWalkResult {
 
 const SET_ASIDE_NAME = /^\.gitignore\.bak\d*$/;
 
-export type WalkStopCause = "could not be listed" | "more than 64 levels deep";
-
-// Mirrors walkDotDir's cap. A symlink loop produces endless DISTINCT
-// paths, so the visited set alone cannot terminate it — the depth cap is
-// what does.
-const MIGRATION_WALK_MAX_DEPTH = 64;
+export type WalkStopCause = "could not be listed";
 
 // The order rules must land in the proposal: shallowest folder first
 // (last-match-wins — a deeper rule must come LATER to keep overriding the
@@ -257,10 +252,6 @@ export async function findMigrationCandidates(
     const dir = queue.shift() as string;
     if (visited.has(dir)) continue;
     visited.add(dir);
-    if (dir !== "" && dir.split("/").length > MIGRATION_WALK_MAX_DEPTH) {
-      stopAt(dir, "more than 64 levels deep");
-      continue;
-    }
     let listing: { files: string[]; folders: string[] };
     try {
       // The walks' own listing (link-check.ts): a link is listed as a

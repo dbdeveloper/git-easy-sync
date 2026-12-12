@@ -274,12 +274,6 @@ async function readIfPresent(
   }
 }
 
-// How deep below a walk target the enumeration may go. Generous for a
-// notes vault and irrelevant to a healthy one; its only job is to make
-// a symlink loop terminate instead of hanging (§4.1). A folder below it
-// is not listed, so a walk that reaches it has NOT finished.
-const WALK_MAX_DEPTH = 64;
-
 export interface WalkedFile {
   path: string;
   stat: { mtime: number; size: number };
@@ -318,19 +312,12 @@ export async function walkDotDir(
   enterFolder: (folder: string, isTarget: boolean) => Promise<boolean>,
 ): Promise<{ files: WalkedFile[]; completed: boolean }> {
   const out: WalkedFile[] = [];
-  // Cycle safety (§4.1 MUST-FIX). A symlink loop (`a/link -> a`,
-  // desktop only — mobile vaults are sandboxed without symlinks)
-  // produces an endless sequence of DISTINCT paths, so a visited-set
-  // alone cannot stop it; the depth cap is what actually terminates.
-  // The visited set still earns its place against a listing that
-  // repeats a folder. Neither has ever fired in practice — they are
-  // here so a hang is impossible, not because one was observed.
+  // No loop can form: the walk never enters a link (link-check.ts), so
+  // every folder it meets is a real folder of the vault, met once, and
+  // the walk ends with the tree. The visited set is only a guard against
+  // a listing that repeats a folder.
   const visited = new Set<string>();
-  const baseDepth = prefix.split("/").length;
   const stack: string[] = [prefix];
-  // A folder below the cap was not listed: what is in it is unknown, and
-  // a baseline down there must not read as a deletion (§3.3).
-  let cut = false;
   try {
     // A target the walks do not go into is not listed, and that is a
     // finished answer: nothing in it is synchronized here.
@@ -339,10 +326,6 @@ export async function walkDotDir(
       const dir = stack.pop() as string;
       if (visited.has(dir)) continue;
       visited.add(dir);
-      if (dir.split("/").length - baseDepth > WALK_MAX_DEPTH) {
-        cut = true;
-        continue;
-      }
       if (!(await vault.adapter.exists(dir))) continue;
       const { files, folders } = await listFolder(vault, dir);
       for (const filePath of files) {
@@ -367,5 +350,5 @@ export async function walkDotDir(
     // we did collect is still usable.
     return { files: out, completed: false };
   }
-  return { files: out, completed: !cut };
+  return { files: out, completed: true };
 }

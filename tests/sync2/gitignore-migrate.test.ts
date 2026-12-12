@@ -323,13 +323,15 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
       expect(r.candidates.map((c) => c.path)).toEqual(["a/.gitignore", "c/.gitignore"]);
     });
 
-    it("a folder more than 64 levels deep is named", async () => {
-      const deep = Array.from({ length: 65 }, () => "d").join("/");
-      const vault = vaultWith({ [`${deep}/note.md`]: "n\n", "a/.gitignore": "x\n" });
+    it("🔑 a folder 70 levels deep is walked: its .gitignore is collected, and the walk finishes", async () => {
+      // No depth cap: the walk never enters a link, so no loop can keep it
+      // going.
+      const deep = Array.from({ length: 70 }, () => "d").join("/");
+      const vault = vaultWith({ [`${deep}/.gitignore`]: "n\n", "a/.gitignore": "x\n" });
       const r = await walk(vault);
-      expect(r.completed).toBe(false);
-      expect(r.stopped).toEqual({ folder: deep, cause: "more than 64 levels deep", more: 0 });
-      expect(r.candidates.map((c) => c.path)).toEqual(["a/.gitignore"]);
+      expect(r.completed).toBe(true);
+      expect(r.stopped).toBeNull();
+      expect(r.candidates.map((c) => c.path).sort()).toEqual([`${deep}/.gitignore`, "a/.gitignore"].sort());
     });
 
     it("several stops: the first (shallowest) is named, the rest are counted", async () => {
