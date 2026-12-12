@@ -477,7 +477,7 @@ by part, and then moves the file. Only files that sync move, one at a time as th
 Commit meets them; a file `.gitignore` keeps out of sync stays in the old folder,
 under the rule that names it. Then each enclosing folder whose path holds a forbidden
 character is removed, from the bottom up, if it is there and completely empty —
-hidden files included: for `Q?/B/a.md`, first `Q?/B`, then `Q?`. A folder that still
+hidden files and links included: for `Q?/B/a.md`, first `Q?/B`, then `Q?`. A folder that still
 holds anything stays. Commit active file moves only its own file; the rest of the
 folder follows with the next full Commit.
 

@@ -1305,8 +1305,8 @@ A `.gitkeep` the drain removes does not go to the Deleted bin (chapter 1).
 
 After the drain has applied deletions from GitHub, it removes the folders those deletions
 left empty, walking up from each deleted file's folder, deepest first. A folder goes only
-if it is truly empty — a `.DS_Store` or any other dot-file counts as content — and is
-checked again right before it is removed, because no platform offers "remove only if
+if it is truly empty — a `.DS_Store` or any other dot-file counts as content, and so
+does a link, dead or alive (§2.3) — and is checked again right before it is removed, because no platform offers "remove only if
 empty" and the removal itself is recursive. One empty ordinary folder stays: one whose
 `.gitkeep` the person deleted by hand on this device while it still has a baseline,
 because GitHub still has it. That folder is put on the list, so the next Commit writes
@@ -1491,7 +1491,9 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   (`gitignore-migration.test.ts`), a conflict copy (`synthetic-conflicts.test.ts`,
   `conflict-siblings.test.ts`), another plugin's `.gitignore`
   (`gitignore-invariants.test.ts`, which also pins that a plugin folder that is a link
-  is never written through).
+  is never written through). A folder holding a link, dead or alive, is never removed as
+  empty: the drain's removal (`vault-file-reader.test.ts`) and the Commit's after a
+  forbidden-name move (`sync2-manager.test.ts`).
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out

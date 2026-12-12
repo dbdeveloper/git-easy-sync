@@ -2147,6 +2147,18 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(committed()).toEqual(["Проєкти ［2024］/a.md", "Проєкти ［2024］/sub/b.md"]);
     });
 
+    it("🔑 … a link left in the old folder keeps it: the synced files move, the link and its folder stay", async () => {
+      // Obsidian's own listing fails on a dead link, and the look before
+      // the removal then failed the whole Commit.
+      wireFullScan();
+      put("Проєкти [2024]/a.md", "a");
+      fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "Проєкти [2024]/dead"));
+      await manager.commitOnly();
+      expect(fs.readFileSync(path.join(dir, "Проєкти ［2024］/a.md"), "utf8")).toBe("a");
+      expect(fs.lstatSync(path.join(dir, "Проєкти [2024]/dead")).isSymbolicLink()).toBe(true);
+      expect(committed()).toEqual(["Проєкти ［2024］/a.md"]);
+    });
+
     it("🔑 … a file .gitignore keeps out of sync stays where it is, and so does its folder", async () => {
       wireFullScan();
       put(".gitignore", "secret.md\n");

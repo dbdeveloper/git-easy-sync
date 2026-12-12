@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as path from "path";
-import { mkdtempSync, rmSync } from "fs";
+import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { Vault, setMockPlatform } from "../../mock-obsidian";
 import { makeVaultFileReader } from "../../src/sync2/vault-file-reader";
@@ -201,6 +201,27 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
       expect(await vault.adapter.exists("a/.DS_Store")).toBe(true);
       expect(await r.removeFolderIfEmpty!("empty")).toBe(true);
       expect(await vault.adapter.exists("empty")).toBe(false);
+    });
+
+    it.runIf(platform === "desktop")("🔑 a link keeps its folder: it is listed, and a folder holding only a link — dead or alive — is never removed", async () => {
+      // Obsidian's own listing fails on a dead link, and the drain's
+      // folder sweep then failed the whole drain.
+      const outside = mkdtempSync(path.join(tmpdir(), "vfr-out-"));
+      try {
+        writeFileSync(path.join(outside, "keep.md"), "k");
+        await vault.adapter.mkdir("a");
+        await vault.adapter.mkdir("b");
+        symlinkSync(path.join(dir, "nowhere"), path.join(dir, "a/dead"));
+        symlinkSync(outside, path.join(dir, "b/ext"));
+        const r = reader();
+        expect(await r.listFolder!("a")).toEqual(["dead"]);
+        expect(await r.removeFolderIfEmpty!("a")).toBe(false);
+        expect(lstatSync(path.join(dir, "a/dead")).isSymbolicLink()).toBe(true);
+        expect(await r.removeFolderIfEmpty!("b")).toBe(false);
+        expect(readFileSync(path.join(outside, "keep.md"), "utf8")).toBe("k");
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
     });
 
     it("🔑 GITKEEP I5a: a .gitkeep READS as empty, whatever is on disk", async () => {

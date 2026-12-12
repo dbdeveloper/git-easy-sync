@@ -38,6 +38,7 @@ import {
 } from "./plugin-update-bootloader";
 import { refuseIfRetired } from "./live-drains";
 import { removeIfPresent } from "./cross-platform";
+import { listFolder as listOwnFolder } from "./link-check";
 
 export interface VaultFileReaderDeps {
   vault: Vault;
@@ -237,18 +238,21 @@ export function makeVaultFileReader(
     // EISDIR), Capacitor's rmdir is always recursive. So the emptiness
     // check is ours, right before a recursive rmdir, nothing in between
     // — the list-then-rmdir Obsidian Sync itself uses.
+    // The walks' own listing (link-check.ts): a link counts as something
+    // living in the folder, dead or alive, so a folder holding one is
+    // never removed — and a dead one does not fail the look.
     async listFolder(folder) {
       const normalized = normalizePath(folder);
       if (!(await deps.vault.adapter.exists(normalized))) return null;
-      const { files, folders } = await deps.vault.adapter.list(normalized);
-      return [...files, ...folders].map((p) => p.slice(p.lastIndexOf("/") + 1));
+      const { files, folders, links } = await listOwnFolder(deps.vault, normalized);
+      return [...files, ...folders, ...links].map((p) => p.slice(p.lastIndexOf("/") + 1));
     },
 
     async removeFolderIfEmpty(folder) {
       refuseIfRetired();
       const normalized = normalizePath(folder);
-      const { files, folders } = await deps.vault.adapter.list(normalized);
-      if (files.length > 0 || folders.length > 0) return false;
+      const { files, folders, links } = await listOwnFolder(deps.vault, normalized);
+      if (files.length + folders.length + links.length > 0) return false;
       await deps.vault.adapter.rmdir(normalized, true);
       return true;
     },
