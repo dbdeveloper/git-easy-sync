@@ -309,19 +309,19 @@ not in it, so the Commit looks for them itself:
   levels below the folder. What lies deeper is not listed, so the listing then counts
   as unfinished (below): no file down there is recorded as deleted.
 
-**Folder links, on a computer.** Obsidian lists through a link to a folder, so the
-listing would walk one like a folder of its own. It does not go through a link whose
-real folder is one of the folders above it, contains one of them, or lies inside one —
-the vault itself included — nor through a link that leads nowhere. That covers a loop,
-a link to a folder above the vault, and a second name for a folder of the vault, whose
-files already travel under their own name. A link to a folder outside the vault is
-followed, and its files travel under the link's name. A path behind a skipped link is
-not synchronized on this device: the Commit neither sends nor deletes it, and the drain
-writes nothing through the link, since a write there would change the real folder.
-Whether a folder is a link is asked of the disk, once per folder in each Commit or
-drain; for a path GitHub reports, the drain asks the same thing, so the two agree. The
-check costs about 9 µs per path under an opted-in folder, measured on a computer (about
-0.2 s for 20 000 paths and 1.9 s for 200 000). A phone has no links and does no check.
+**Links, on a computer.** The plugin never goes through a link — to a file or to a
+folder, whether its target is there or gone. Obsidian's own listing on a computer walks
+a link to a folder like a folder of its own, and fails for the whole folder when a
+link's target is gone, so the listing of an opted-in folder is the plugin's own: one
+question to the disk per folder, whose answer also says what each entry is. A link is
+listed as a link — never entered and never read — and one whose target is gone stops
+nothing. A path at or behind a link under an opted-in folder is not synchronized on
+this device: the Commit neither sends nor deletes it, and the drain writes nothing
+through the link, since a write there would change what the link leads to. For a path
+GitHub reports, the drain asks the disk the same thing, folder by folder, once per
+folder in each drain. Each link the plugin passes by is named in the log once while the
+plugin runs: `skipped a link: <path>`. A phone has no links to ask about: Obsidian's
+listing there keeps only files and folders.
 
 If a listing fails part-way, the Commit knows exactly which folder's listing did not
 finish, logs "dot-space walk did not complete" (the code's word for dot-paths is
@@ -1093,9 +1093,10 @@ simply ignored, the files they kept private would start to travel. So, once, the
    dot-folder only when the root rules let git into it. Whether a folder is excluded is
    judged as git would, by every `.gitignore` on the way. A `.gitignore` inside an
    excluded folder is one git never reads, so it is not collected: moving its rules to
-   the root would switch on rules that never applied. On a computer the walk skips the
-   folder links the Commit's listing skips (§2.3), so a loop cannot keep it from
-   finishing and a `.gitignore` is not collected twice. If the walk cannot finish — a
+   the root would switch on rules that never applied. On a computer the walk lists
+   folders as the Commit's listing does (§2.3): a link is never entered, so a
+   `.gitignore` is not collected twice, and a link — a loop, or one whose target is
+   gone — cannot keep the walk from finishing. If the walk cannot finish — a
    folder cannot be listed, or it is more than 64 levels deep — the collection is not
    marked as done, because a `.gitignore` it missed must not be forgotten for good. It
    then runs again with every run that reaches the gate, and the run goes on once the
@@ -1373,26 +1374,18 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   something in it — even only a `.DS_Store` (§2.11). It goes for good once it is deleted
   on the device that held something.
 
-- **A path behind a skipped folder link is not synchronized on the computer that has
-  the link** (§2.3), in either direction. Another device without the link syncs the same
+- **A path behind a link under an opted-in folder is not synchronized on the computer
+  that has the link** (§2.3), in either direction. Another device without the link syncs the same
   path normally.
 
 ### Open — how the code behaves now, not decided as intended
 
-- **A folder link whose target is gone fails the listing of the folder that holds it**
-  (§2.3), on a computer: Obsidian's own listing does not survive it. In an opted-in
-  folder the Commit's listing is then unfinished on every Commit, and no deletion under
-  that folder is recorded. Anywhere the one-time collection walks (§2.10), the
-  collection can never finish: it is walked again before every Sync and every automatic
-  run, writes its log line each time, and offers none of the rules it was to collect
-  until the link is removed or mended. The start-up check for an interrupted write
-  skips that folder whole, so a write cut short in it is not finished or undone.
-- **Two links to one folder outside the vault are both followed** (§2.3): its files
-  travel under both names. Obsidian's own index follows only the first.
-- **The start-up check for an interrupted write walks the whole vault through every
-  folder link**, with no depth stop (`AtomicWriteRecovery`, chapter 6). Only the system's
-  own limit on links in one path (32 on macOS) ends a loop; a folder with two links back
-  to itself makes that walk branch at every level.
+- **The start-up check for an interrupted write lists folders with Obsidian's own
+  listing** (`AtomicWriteRecovery`, chapter 6): it walks the whole vault through every
+  folder link, with no depth stop. Only the system's own limit on links in one path (32
+  on macOS) ends a loop; a folder with two links back to itself makes that walk branch
+  at every level; and a folder holding a link whose target is gone cannot be listed, so
+  a write cut short in it is not finished or undone.
 - **The drain can write through a link to a folder in an ordinary folder.** Obsidian's
   index hides the files behind such a link (§2.3 covers dot-paths only), but a path under
   it that GitHub reports is still written.
@@ -1483,12 +1476,16 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   tree deeper than 64 levels counting as unfinished, one exactly 64 deep listed in full);
   "a link to a folder, on the computer" (real links on disk: a loop listed once and
   finished, a link into the vault neither listed nor read as deleted, the drain's
-  question without a walk, a link to the vault root, a link outside the vault followed,
-  a vault path with `й`, a dangling link). `tests/sync2/link-check.test.ts`: the rule over
-  a described disk (into the vault, above it, outside and a loop inside it, a whole
-  segment only, unresolvable, an ordinary folder above, one disk question per folder).
-  `tests/sync2/gitignore-migrate.test.ts` "a link to a folder, on the computer": the
-  collection's walk over a loop and a second name.
+  question without a walk, a link to the vault root, a link outside the vault not
+  followed, a walk target that is a link not entered, a vault path with `й`, a dead link
+  passed by with the walk finished). `tests/sync2/link-check.test.ts`: the listing (each
+  kind of link in its own list, a dead link not failing it, the root, a gone folder, the
+  phone's listing, no base path), the log line once per link per run, and the question
+  "is this path a link, or behind one?" (outside the vault, a second name, a loop, a
+  file link alive or dead, a gone folder, a failed listing throws, one listing per
+  folder). `tests/sync2/gitignore-migrate.test.ts` "a link, on the computer": the
+  collection's walk over a loop, a second name, a folder outside the vault and a dead
+  link.
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out

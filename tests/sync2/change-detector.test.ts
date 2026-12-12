@@ -10,6 +10,7 @@ import {
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { failListingAt } from "../helpers/listing-faults";
 import * as crypto from "crypto";
 import GI, { whitelistedGitignoreDirs } from "../../src/gi";
 import HotMetadataStore from "../../src/sync2/hot-metadata";
@@ -1651,11 +1652,12 @@ describe("pass 3 — walkDotDir: only what was opted in, and no way to hang", ()
   });
 });
 
-// A link to a folder, on the computer. Obsidian's adapter lists through
-// a link (the mock does too, on "desktop"); the walk must survive a loop,
-// must not list a second name for files the vault already syncs, and must
-// follow a link to a folder outside the vault. Built with real links on
-// disk and the production probe.
+// Links, on the computer. Obsidian's adapter lists through a link and
+// fails whole on a dead one (the mock does too, on "desktop"); the walk
+// lists folders itself and never goes through a link (link-check.ts): a
+// loop, a second name for a folder of the vault, a folder outside the
+// vault, a dead link — none is entered, and none stops the walk. Built
+// with real links on disk.
 describe("a link to a folder, on the computer", () => {
   let root: string;
   let vault: Vault;
@@ -1673,7 +1675,6 @@ describe("a link to a folder, on the computer", () => {
     await hot.load();
     store = new FileBaselinesStore({ vault: vault as unknown as import("obsidian").Vault, selfPluginId: SELF_PLUGIN_ID });
     incomplete = [];
-    const { desktopLinkProbe } = await import("../../src/sync2/link-check");
     detector = new ChangeDetector({
       vault: vault as unknown as import("obsidian").Vault,
       hotMeta: hot,
@@ -1684,7 +1685,6 @@ describe("a link to a folder, on the computer", () => {
       vaultRoot: root,
       syncConfigDir: () => true,
       logWalkIncomplete: (t) => incomplete.push(t),
-      linkProbe: desktopLinkProbe(root),
     } as ConstructorParameters<typeof ChangeDetector>[0]);
     writeFile(root, ".gitignore", "!/.myconfig/\n");
   };
@@ -1756,15 +1756,26 @@ describe("a link to a folder, on the computer", () => {
     expect(incomplete).toEqual([]);
   });
 
-  it("🔑 a link to a folder outside the vault is followed: its files are listed and synchronized", async () => {
+  it("🔑 a link to a folder outside the vault is not followed: nothing behind it is listed or synchronized", async () => {
     await make();
     const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ges-ext-")));
     outside.push(ext);
     fs.writeFileSync(path.join(ext, "x.md"), "x");
     fs.mkdirSync(path.join(root, ".myconfig"));
     link(ext, ".myconfig/ext");
-    expect(await paths()).toEqual([".gitignore", ".myconfig/ext/x.md"]);
-    expect(await syncable(".myconfig/ext/x.md")).toBe(true);
+    expect(await paths()).toEqual([".gitignore"]);
+    expect(await syncable(".myconfig/ext/x.md")).toBe(false);
+    expect(incomplete).toEqual([]);
+  });
+
+  it("🔑 a walk target that is itself a link is not entered", async () => {
+    await make();
+    const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ges-ext-")));
+    outside.push(ext);
+    fs.writeFileSync(path.join(ext, "x.md"), "x");
+    link(ext, ".myconfig");
+    expect(await paths()).toEqual([".gitignore"]);
+    expect(incomplete).toEqual([]);
   });
 
   it("a vault whose path has `й` in it: a link into it is still skipped, a plain folder `й` is walked", async () => {
@@ -1775,18 +1786,19 @@ describe("a link to a folder, on the computer", () => {
     expect(await paths()).toEqual([".gitignore", ".myconfig/й/b.md", "Notes/a.md"]);
   });
 
-  it("today: a link whose target is gone fails the listing — the walk is unfinished, nothing is read as deleted", async () => {
-    // Obsidian's own list stats every entry with no try, so one dangling
-    // link fails the listing of its folder (mock-obsidian-platform pins
-    // it). The walk then counts as unfinished on every Commit until the
-    // link is removed or mended.
+  it("🔑 a link whose target is gone: the walk finishes, the link is passed by, nothing is read as deleted", async () => {
+    // Obsidian's own list stats every entry with no try, so one dead link
+    // fails the listing of its folder (mock-obsidian-platform pins it);
+    // the walk's own listing reports it as a link and goes on.
     await make();
     writeFile(root, ".myconfig/note.md", "n");
     await withBaseline(".myconfig/note.md", "n");
+    writeFile(root, ".myconfig/new.md", "w");
     fs.symlinkSync(path.join(root, "nowhere"), path.join(root, ".myconfig/dangling"));
     const out = await detector.findChanges();
     expect(out.filter((c) => c.kind === "deleted")).toEqual([]);
-    expect(incomplete).toEqual([".myconfig"]);
+    expect(out.map((c) => c.path)).toContain(".myconfig/new.md");
+    expect(incomplete).toEqual([]);
   });
 });
 
@@ -1848,22 +1860,13 @@ describe("Pass 2 belt — an interrupted walk is not a mass deletion (§3.3)", (
     f = fixture();
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(f.root, { recursive: true, force: true });
   });
 
   // Make ONE directory's listing throw, leaving the rest of the vault
   // enumerable — the shape of a folder vanishing mid-walk on Android.
-  const breakListingOf = (dir: string) => {
-    const real = f.vault.adapter;
-    const wrapped = {
-      ...real,
-      list: async (p: string) => {
-        if (p === dir) throw new Error("EPERM: simulated mid-walk failure");
-        return real.list(p);
-      },
-    };
-    Object.defineProperty(f.vault, "adapter", { get: () => wrapped });
-  };
+  const breakListingOf = (dir: string) => failListingAt(f.root, [dir]);
 
   it("a failed target's snapshot paths are neither deleted nor forgotten", async () => {
     writeFile(f.root, ".myconfig/note.md", "a");
@@ -3244,6 +3247,7 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
   let f: ReturnType<typeof fixture>;
   let warns: Array<[string, unknown]>;
   afterEach(() => {
+    vi.restoreAllMocks();
     fs.rmSync(f.root, { recursive: true, force: true });
   });
 
@@ -3403,17 +3407,15 @@ describe("a rule a person adds: what it opens, the Commit finds", () => {
       expect(out).not.toContain(`${CONFIG_DIR}/plugins/bar/themes/a.css`);
     });
 
-    // The folders the walk lists, seen through one pinned adapter (the
-    // mock's getter builds a fresh one per access).
+    // The folders the walk lists, seen at the disk: on the computer the
+    // walk lists a folder itself (link-check.ts), with Node's readdir.
     const listedFolders = (): string[] => {
-      const adapter = f.vault.adapter as unknown as { list: (p: string) => Promise<unknown> };
-      Object.defineProperty(f.vault, "adapter", { configurable: true, get: () => adapter });
-      const original = adapter.list;
+      const real = fs.promises.readdir;
       const seen: string[] = [];
-      adapter.list = async (p: string) => {
-        seen.push(p);
-        return original.call(adapter, p);
-      };
+      vi.spyOn(fs.promises, "readdir").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+        seen.push(path.relative(f.root, String(p)).split(path.sep).join("/"));
+        return (real as (p: fs.PathLike, o?: unknown) => Promise<unknown>).call(fs.promises, p, opts);
+      }) as never);
       return seen;
     };
 

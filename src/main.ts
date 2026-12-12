@@ -3,7 +3,7 @@
 // AGPL-3.0 — see LICENSE.
 
 import { cleanSyntheticConflicts, type DotSpaceScope } from "./sync2/synthetic-conflicts";
-import { createLinkCheck, desktopLinkProbe } from "./sync2/link-check";
+import { logSkippedLinksWith } from "./sync2/link-check";
 import type { SyntheticCopy } from "./sync2/conflict-model";
 import {
   App,
@@ -744,6 +744,8 @@ export default class GitHubSyncPlugin extends Plugin {
       // re-index, not our staging I/O. Logs only slow writes (≥200 ms).
       setAtomicWritePerfSink((p) => this.logger.warn("atomicWrite slow", p));
       setCommitStepSink((p) => this.logger.info("diff2 commitStep", p));
+      // A link the walks pass by (link-check.ts): one line per link per run.
+      logSkippedLinksWith((link) => this.logger.info(`skipped a link: ${link}`));
       // The ONE place windows are touched: atomicWriteFile/promoteInPlace invoke this for the
       // rename branch (large existing file / new file). Closes any tab showing `path` → runs
       // the write → reopens it fresh with cursor restored. Makes large writes (diff2 [←] AND
@@ -1096,6 +1098,7 @@ export default class GitHubSyncPlugin extends Plugin {
     retireThisCopy();
     this.connectionModal?.close();
     this.dataDamagedModal?.close();
+    logSkippedLinksWith(null);
     // What was asked during OUR OWN pending reload crosses to the new copy —
     // only when this onunload IS that reload; switched off for any other
     // reason (the person, another tool), nothing is carried.
@@ -1687,9 +1690,6 @@ export default class GitHubSyncPlugin extends Plugin {
       // target keeps failing is this line.
       logWalkIncomplete: (target) =>
         this.logger.warn("dot-space walk did not complete", { target }),
-      // Folder links (link-check.ts): only a computer has them, and only a
-      // computer has Node to ask the disk about them.
-      linkProbe: Platform.isDesktopApp && vaultRoot !== "" ? desktopLinkProbe(vaultRoot) : null,
       // COMMIT-PASS-PERF Крок 1: hash candidates in the worker, not on
       // the UI thread (constructed above, before this detector) — and
       // MOVE the bytes there and back rather than clone them.
@@ -2566,8 +2566,6 @@ export default class GitHubSyncPlugin extends Plugin {
     // Vault-relative mode ("" root), so the reader gets the same paths the
     // adapter takes.
     const gi = new GI("", undefined, () => true);
-    const basePath = (this.app.vault.adapter as unknown as { basePath?: string }).basePath ?? "";
-    const linkProbe = Platform.isDesktopApp && basePath !== "" ? desktopLinkProbe(basePath) : null;
     const reader = async (
       abs: string,
     ): Promise<{ content: string; mtime: number } | null> => {
@@ -2592,9 +2590,6 @@ export default class GitHubSyncPlugin extends Plugin {
         await gi.preloadAsync(`${relDir}/.gitignore`, reader);
         return gi.dirIgnored(relDir);
       },
-      // The links the Commit's walk does not go through (link-check.ts):
-      // one check for this run, on a computer only.
-      links: linkProbe !== null ? createLinkCheck(linkProbe) : null,
       nowMs: () => Date.now(),
       enforce: async () => {
         await this.invariants?.enforce();

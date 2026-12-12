@@ -1,121 +1,129 @@
-// Folder links on the computer (chapter 2 §2.3).
+// Links on the computer (chapter 2 §2.3).
 //
-// Obsidian's desktop adapter lists THROUGH a link — it stats each entry,
-// and a stat follows the link — so a walk of a folder walks a link in it
-// like a folder of its own. A link back to a folder above it is a loop: a
-// new path on every turn. A link to a folder elsewhere in the vault is a
-// second name for files that already sync under their own: listed twice,
-// and a write through the second name changes the first.
+// The plugin never goes through a link: to a file or to a folder, whether
+// its target is there or gone. Obsidian's desktop listing stats each entry,
+// and a stat follows the link — a link to a folder is listed as a folder (a
+// loop, a second name for a folder of the vault, or a folder elsewhere on
+// the disk), and a link whose target is gone fails the listing of its
+// whole folder. So on the computer the walks list a folder themselves, with
+// one readdir that reports each entry's own type: a link is listed as a
+// link, never entered, and a dead one breaks nothing. The phone's listing
+// keeps only files and folders already, so a phone needs nothing here.
 //
-// The rule, which depends on the path and the disk alone, so that a
-// Commit's listing and a drain's question about one path give the same
-// answer: a folder that IS a link is skipped when its real path equals,
-// contains or lies inside the real path of one of its own ancestor
-// folders, the vault root included, or when it cannot be resolved. That
-// covers a link into the vault, a link to a folder above the vault, and
-// a loop anywhere. A link to a folder outside the vault that overlaps no
-// ancestor is followed. A path behind a skipped link is not synchronized
-// on this device: nothing is sent, nothing is deleted, and the drain
-// writes nothing through it. (Obsidian's own file index skips the same
-// links; it also skips a second link to a folder another link already
-// reached — this rule follows both.)
-//
-// The phone has no links and gets no probe: no check, no cost.
+// A path at or behind a link is not synchronized on this device: nothing
+// is sent, nothing is deleted on GitHub, and the drain writes nothing
+// through it. Each link is logged once per run of the plugin.
 
-export interface LinkProbe {
-  // Is this vault-relative folder a link? Asked of the disk (lstat), never
-  // inferred from a real path that differs from the expected one: the OS
-  // may spell a real path in another letter case or Unicode form.
-  isLink(folder: string): Promise<boolean>;
-  // The OS's real path of this vault-relative folder ("" = the vault
-  // root), with "/" separators; null when it cannot be resolved.
-  realPath(folder: string): Promise<string | null>;
+import { Platform, normalizePath, type Vault } from "obsidian";
+
+export interface FolderListing {
+  files: string[];
+  folders: string[];
+  // Entries that are links, to anything, alive or dead. No walk enters
+  // them; a question "is this folder empty?" counts them.
+  links: string[];
 }
 
-export interface LinkCheck {
-  // Is this vault-relative folder, or any folder above it, a link the
-  // walks do not go through?
-  behind(folder: string): Promise<boolean>;
+export type ListFolder = (folder: string) => Promise<FolderListing>;
+
+// One folder of the vault ("" = the root), in the paths Obsidian's own
+// listing returns (it passes each through normalizePath). Throws, as
+// Obsidian's does, when the folder is gone or cannot be read.
+export async function listFolder(vault: Vault, folder: string): Promise<FolderListing> {
+  const own = desktopLister(vault);
+  if (own !== null) return own(folder);
+  const { files, folders } = await vault.adapter.list(folder);
+  return { files, folders, links: [] };
 }
 
-// One check per operation (a Commit, a drain, one listing of conflict
-// copies): each folder is asked of the disk once, and every question in
-// the operation gets the same answer.
-export function createLinkCheck(probe: LinkProbe): LinkCheck {
-  const isLink = new Map<string, Promise<boolean>>();
-  const real = new Map<string, Promise<string | null>>();
-  const skipped = new Map<string, Promise<boolean>>();
-  const once = <T>(memo: Map<string, Promise<T>>, key: string, ask: () => Promise<T>): Promise<T> => {
-    let answer = memo.get(key);
-    if (answer === undefined) {
-      answer = ask();
-      memo.set(key, answer);
-    }
-    return answer;
-  };
-  const realOf = (folder: string): Promise<string | null> => once(real, folder, () => probe.realPath(folder));
-  // The folder's own level: is IT a link that overlaps an ancestor?
-  const ownLevel = (folder: string): Promise<boolean> =>
-    once(skipped, folder, async () => {
-      if (!(await once(isLink, folder, () => probe.isLink(folder)))) return false;
-      const target = await realOf(folder);
-      if (target === null) return true;
-      for (const ancestor of foldersAbove(folder)) {
-        const above = await realOf(ancestor);
-        if (above === null || overlaps(target, above)) return true;
-      }
-      return false;
-    });
-  return {
-    behind: async (folder) => {
-      for (const level of [...foldersAbove(folder).slice(1), folder]) {
-        if (await ownLevel(level)) return true;
-      }
-      return false;
-    },
-  };
-}
-
-// "", "a", "a/b" for "a/b/c": the vault root and every folder above.
-function foldersAbove(folder: string): string[] {
-  const parts = folder.split("/");
-  const out = [""];
-  for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
-  return out;
-}
-
-// Equal, or one inside the other — at a "/" boundary, so `/a/vault2` is
-// not inside `/a/vault`.
-function overlaps(a: string, b: string): boolean {
-  if (a === b) return true;
-  const inside = (x: string, y: string): boolean => x.startsWith(y.endsWith("/") ? y : `${y}/`);
-  return inside(a, b) || inside(b, a);
-}
-
-// The probe on the computer: Node's fs, reached inside the function so a
-// phone (no Node) never evaluates it at load. null when there is no Node.
-export function desktopLinkProbe(basePath: string): LinkProbe | null {
+// The computer's listing: Node's fs, reached inside the function so a phone
+// (no Node) never evaluates it at load. null on a phone, and wherever there
+// is no Node or no folder on disk to list.
+export function desktopLister(vault: Vault): ListFolder | null {
+  if (!Platform.isDesktopApp) return null;
+  const base = (vault.adapter as unknown as { basePath?: unknown }).basePath;
+  if (typeof base !== "string" || base === "") return null;
   let fsp: typeof import("fs").promises;
   try {
     fsp = require("fs").promises;
   } catch {
     return null;
   }
-  const abs = (folder: string): string => (folder === "" ? basePath : `${basePath}/${folder}`);
+  return async (folder) => {
+    const rel = folder === "/" ? "" : folder;
+    const out: FolderListing = { files: [], folders: [], links: [] };
+    for (const entry of await fsp.readdir(rel === "" ? base : `${base}/${rel}`, { withFileTypes: true })) {
+      const p = normalizePath(rel === "" ? entry.name : `${rel}/${entry.name}`);
+      if (entry.isSymbolicLink()) {
+        out.links.push(p);
+        noteSkippedLink(p);
+      } else if (entry.isDirectory()) out.folders.push(p);
+      else if (entry.isFile()) out.files.push(p);
+    }
+    return out;
+  };
+}
+
+// The log line for a skipped link, once per link per run of the plugin.
+// main.ts sets the writer at start and clears it at unload.
+let skippedLinkLog: ((link: string) => void) | null = null;
+const loggedLinks = new Set<string>();
+
+export function logSkippedLinksWith(log: ((link: string) => void) | null): void {
+  skippedLinkLog = log;
+  loggedLinks.clear();
+}
+
+function noteSkippedLink(link: string): void {
+  if (skippedLinkLog === null || loggedLinks.has(link)) return;
+  loggedLinks.add(link);
+  skippedLinkLog(link);
+}
+
+export interface LinkCheck {
+  // Is this path a link, or is a folder above it one?
+  behind(path: string): Promise<boolean>;
+}
+
+// One check per operation (a Commit, a drain, one listing of conflict
+// copies): each folder on the way is listed once, and every question in
+// the operation gets the same answer. A folder that is gone has nothing in
+// it to go through; any other failure to list one is a failed check and
+// throws.
+export function createLinkCheck(list: ListFolder): LinkCheck {
+  const linksIn = new Map<string, Promise<Set<string> | null>>();
+  const linksOf = (folder: string): Promise<Set<string> | null> => {
+    let answer = linksIn.get(folder);
+    if (answer === undefined) {
+      answer = list(folder).then(
+        (listing) => new Set(listing.links),
+        (err: unknown) => {
+          if (isGone(err)) return null;
+          throw err;
+        },
+      );
+      linksIn.set(folder, answer);
+    }
+    return answer;
+  };
   return {
-    isLink: async (folder) => {
-      try {
-        return (await fsp.lstat(abs(folder))).isSymbolicLink();
-      } catch {
-        return false;
+    behind: async (path) => {
+      let folder = "";
+      for (const name of path.split("/")) {
+        const here = folder === "" ? name : `${folder}/${name}`;
+        const links = await linksOf(folder);
+        if (links === null) return false;
+        if (links.has(here)) return true;
+        folder = here;
       }
-    },
-    realPath: async (folder) => {
-      try {
-        return (await fsp.realpath(abs(folder))).replace(/\\/g, "/");
-      } catch {
-        return null;
-      }
+      return false;
     },
   };
+}
+
+// The folder is not there (ENOENT), or a file stands where a folder on the
+// way should be (ENOTDIR).
+function isGone(err: unknown): boolean {
+  const code = (err as { code?: unknown } | null)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }

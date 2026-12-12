@@ -48,7 +48,6 @@ import {
   parseMigrationList,
 } from "./gitignore-migrate";
 import { refuseIfRetired } from "./live-drains";
-import type { LinkCheck } from "./link-check";
 
 // In the PLUGIN DIR, not `.runtime/`. RESET does `rmdir(.runtime, true)`,
 // and a half-renamed migration must still finish afterwards — the exact
@@ -88,9 +87,6 @@ export interface MigrationDeps {
   // findMigrationCandidates for why this must be a DIRECTORY verdict from
   // a GI honouring every level.
   dirIgnored: (relDir: string) => boolean | Promise<boolean>;
-  // Folder links on the computer — see MigrationWalkDeps.links. Absent or
-  // null = no links, as on a phone.
-  links?: LinkCheck | null;
   nowMs: () => number;
   // Progress for the "analysis in progress" surface (§8.1.5b). Directories,
   // no total — see MigrationWalkDeps.onProgress.
@@ -510,7 +506,6 @@ export async function runMigrationFull(
     configDir: deps.configDir,
     dirIgnored: deps.dirIgnored,
     onProgress: deps.onProgress,
-    links: deps.links,
   });
   if (walk.stopped !== null) {
     // The walk did not finish (`completed` is false): a `.gitignore` may

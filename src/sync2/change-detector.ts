@@ -24,7 +24,7 @@ import { PIN_OWNER_COMMIT } from "./sync-store";
 import { DELETED_SHA_HASH } from "./discovery";
 import { needsSanitization } from "./cross-platform";
 import WorkerClient from "../worker/worker-client";
-import { createLinkCheck, type LinkCheck, type LinkProbe } from "./link-check";
+import { createLinkCheck, desktopLister, type LinkCheck } from "./link-check";
 
 // isSyncable for sync2: hardcoded deny list + per-device configDir
 // gate + gi.ignoredAsync. The configDir gate (`syncConfigDir`) is
@@ -293,10 +293,6 @@ export interface ChangeDetectorDeps {
   // because it is diagnostics — the BELT that protects the data does
   // not depend on anyone listening (§3.3).
   logWalkIncomplete?: (target: string) => void;
-  // Folder links on the computer (link-check.ts): the disk asked whether
-  // a folder is a link and where it leads. Absent or null = no links, as
-  // on a phone: no check and no cost.
-  linkProbe?: LinkProbe | null;
   // COMMIT-PASS-PERF Крок 1: the git-blob SHA of a candidate's bytes,
   // with the bytes handed back. Production wires the worker orchestra
   // (`WorkerClient.hashGitBlob`), which MOVES the buffer to the worker
@@ -472,8 +468,9 @@ export interface ScanScope {
   readonly optIn: OptInSet;
   readonly syncConfigDir: boolean;
   readonly pushPluginsDataJson: boolean;
-  // The operation's folder-link answers (link-check.ts), so its listing
-  // and its questions about single paths agree; null with no probe.
+  // The operation's link answers (link-check.ts), so its listing and its
+  // questions about single paths agree; null on a phone, which has no
+  // links to ask about.
   readonly links: LinkCheck | null;
   open: boolean;
 }
@@ -494,7 +491,6 @@ export default class ChangeDetector {
   private readonly logWalkIncomplete:
     | ((target: string) => void)
     | undefined;
-  private readonly linkProbe: LinkProbe | null;
   // Files already named in the log as kept out by a .gitignore rule —
   // once per file for the detector's life, i.e. per session (keptOutLine).
   private readonly keptOutLogged = new Set<string>();
@@ -525,7 +521,6 @@ export default class ChangeDetector {
     this.queue = deps.queue;
     this.conflictBaseSha = deps.conflictBaseSha;
     this.logWalkIncomplete = deps.logWalkIncomplete;
-    this.linkProbe = deps.linkProbe ?? null;
     this.hashBlob =
       deps.hashBlob ??
       (async (bytes) => ({ sha: await calculateGitBlobSHA(bytes), bytes }));
@@ -577,8 +572,7 @@ export default class ChangeDetector {
       syncConfigDir: () => syncConfigDir,
       logger: this.logger,
     });
-    const links = this.linkProbe !== null ? createLinkCheck(this.linkProbe) : null;
-    return { optIn, syncConfigDir, pushPluginsDataJson, links, open: true };
+    return { optIn, syncConfigDir, pushPluginsDataJson, links: this.newLinkCheck(), open: true };
   }
 
   // Owner, 2026-12-02 (chapter 2, item 7): two files a person expects to
@@ -1140,14 +1134,14 @@ export default class ChangeDetector {
     return change;
   }
 
-  // May a walk go into this folder (walkDotDir's question)? Not when it,
-  // or a folder above it, is a link the walks do not go through
-  // (link-check.ts) — which is all that is asked of a walk target. A
-  // folder inside the target is also asked, when its name starts with a
-  // dot, whether git would enter it (mayEnterDotFolder).
+  // May a walk go into this folder (walkDotDir's question)? A walk target
+  // not when it, or a folder above it, is a link (link-check.ts) — which
+  // is all that is asked of a target. A folder inside the target was
+  // listed as a folder, never as a link, so the walk asks it only, when
+  // its name starts with a dot, whether git would enter it
+  // (mayEnterDotFolder).
   async mayEnterFolder(folder: string, links: LinkCheck | null, isTarget: boolean): Promise<boolean> {
-    if (links !== null && (await links.behind(folder))) return false;
-    if (isTarget) return true;
+    if (isTarget) return links === null || !(await links.behind(folder));
     const name = folder.slice(folder.lastIndexOf("/") + 1);
     return !name.startsWith(".") || (await this.mayEnterDotFolder(folder));
   }
@@ -1155,8 +1149,14 @@ export default class ChangeDetector {
   // The same question for a walk outside any operation (the conflict-copy
   // list): one link check for the whole listing.
   folderQuestion(): (folder: string, isTarget: boolean) => Promise<boolean> {
-    const links = this.linkProbe !== null ? createLinkCheck(this.linkProbe) : null;
+    const links = this.newLinkCheck();
     return (folder, isTarget) => this.mayEnterFolder(folder, links, isTarget);
+  }
+
+  // One link check for one operation, on the computer only.
+  private newLinkCheck(): LinkCheck | null {
+    const list = desktopLister(this.vault);
+    return list !== null ? createLinkCheck(list) : null;
   }
 
   // Would git enter this dot-folder inside a walked one? The walk's

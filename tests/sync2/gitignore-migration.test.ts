@@ -10,7 +10,7 @@
 // A test that only ran the happy path would say nothing about the windows
 // this module exists for.
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
@@ -42,6 +42,7 @@ import { beginMarker } from "../../src/sync2/gitignore-markers";
 import { MIGRATION_DEVICE_LABEL } from "../../src/sync2/conflict-siblings";
 import { wipeRuntimeDir } from "../../src/sync2/reset";
 import { deleteMigratedFromRemote, type RemoteCleanupClient } from "../../src/sync2/gitignore-remote-cleanup";
+import { failListingAt } from "../helpers/listing-faults";
 
 const INVARIANTS_BEGIN = beginMarker("invariants");
 const FINAL_BEGIN = beginMarker("final");
@@ -72,6 +73,7 @@ const ROOT = [
 
 let root: string;
 afterEach(() => {
+  vi.restoreAllMocks();
   if (root && fs.existsSync(root)) {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -203,15 +205,7 @@ describe("§8.1.4 the forward path", () => {
     // collapse: marking done on the first reading means never looking
     // again.
     const deps = setup({ ".gitignore": ROOT });
-    deps.vault = {
-      ...deps.vault,
-      adapter: {
-        ...deps.vault.adapter,
-        list: async () => {
-          throw new Error("EIO");
-        },
-      },
-    } as unknown as import("obsidian").Vault;
+    failListingAt(root, [""]);
     const r = await runMigrationFull(deps);
     expect(r.kind).toBe("incomplete");
     expect(exists(`${PLUGIN_DIR}/.runtime/${DONE_MARKER_NAME}`)).toBe(false);
@@ -219,17 +213,7 @@ describe("§8.1.4 the forward path", () => {
 
   it("🔑 an incomplete walk's reason names the folder it stopped at, for the log", async () => {
     const deps = setup({ ".gitignore": ROOT, "a/.gitignore": "x\n", "locked/n.md": "n\n" });
-    const real = deps.vault.adapter;
-    deps.vault = {
-      ...deps.vault,
-      adapter: {
-        ...real,
-        list: async (dir: string) => {
-          if (dir === "locked") throw new Error("EACCES");
-          return real.list(dir);
-        },
-      },
-    } as unknown as import("obsidian").Vault;
+    failListingAt(root, ["locked"]);
     const r = await runMigrationFull(deps);
     expect(r.kind).toBe("incomplete");
     expect(r.reason).toBe('the vault walk could not finish: the folder "locked" could not be listed');
@@ -238,15 +222,7 @@ describe("§8.1.4 the forward path", () => {
 
   it("the vault's root folder unreadable is said in words, not as an empty name", async () => {
     const deps = setup({ ".gitignore": ROOT });
-    deps.vault = {
-      ...deps.vault,
-      adapter: {
-        ...deps.vault.adapter,
-        list: async () => {
-          throw new Error("EIO");
-        },
-      },
-    } as unknown as import("obsidian").Vault;
+    failListingAt(root, [""]);
     const r = await runMigrationFull(deps);
     expect(r.reason).toBe("the vault walk could not finish: the vault's root folder could not be listed");
   });
@@ -709,17 +685,7 @@ describe("§8.1.5 what the Settings button reports", () => {
 
     it("🔑 the walk's own stop reaches the window: a real run, not a hand-built result", async () => {
       const deps = setup({ ".gitignore": ROOT, "locked/n.md": "n\n" });
-      const real = deps.vault.adapter;
-      deps.vault = {
-        ...deps.vault,
-        adapter: {
-          ...real,
-          list: async (dir: string) => {
-            if (dir === "locked") throw new Error("EACCES");
-            return real.list(dir);
-          },
-        },
-      } as unknown as import("obsidian").Vault;
+      failListingAt(root, ["locked"]);
       const out = migrationReportText(await runMigrationFull(deps), null);
       expect(out.body).toBe(`Could not check the folder "locked"${tail}`);
     });
@@ -821,14 +787,8 @@ describe("rules set aside in a .bak are offered by the next run that finishes", 
 
   it("🔑 rescued, then the walk could not finish → the next run that finishes offers the rules", async () => {
     const deps = withEnforce(setup({ ".gitignore": ROOT, [PLUGINS]: USER_PLUGINS, "locked/n.md": "n\n" }));
-    const real = deps.vault.adapter;
     let locked = true;
-    wrapAdapter(deps, {
-      list: async (dir: string) => {
-        if (locked && dir === "locked") throw new Error("EACCES");
-        return real.list(dir);
-      },
-    });
+    failListingAt(root, ["locked"], () => locked);
     expect((await runMigrationFull(deps)).kind).toBe("incomplete");
     expect(await isMigrationDone(deps)).toBe(false);
     locked = false;
@@ -915,14 +875,8 @@ describe("rules set aside in a .bak are offered by the next run that finishes", 
     expect(await isMigrationDone(deps)).toBe(true);
 
     fs.writeFileSync(path.join(root, PLUGINS), USER_PLUGINS); // the person adds a rule later
-    const real = deps.vault.adapter;
     let locked = true;
-    wrapAdapter(deps, {
-      list: async (dir: string) => {
-        if (locked && dir === "locked") throw new Error("EACCES");
-        return real.list(dir);
-      },
-    });
+    failListingAt(root, ["locked"], () => locked);
     expect((await runMigrationFull(deps, { force: true })).kind).toBe("incomplete");
     expect(await isMigrationDone(deps)).toBe(false);
     locked = false;

@@ -511,14 +511,17 @@ If `.gitignore` commits keep coming, a conflict copy appears, or a line is lost:
         keeps its scroll and selected row, and typing in another note is NOT interrupted (the
         cursor stays there, also on an interval/background sync);
         the log has a WARN line for it.
-- [ ] 🖥️ **Folder links (new 2026-12-09; run under Node only so far).** On a computer, in a copy of a vault with
+- [ ] 🖥️ **Links (run under Node only so far).** On a computer, in a copy of a vault with
       *Sync configs* on and `!/.myconfig/` in the root `.gitignore`:
       - `ln -s "$PWD/.myconfig" .myconfig/loop` (a loop): **Commit** finishes at once, the log has NO
         "dot-space walk did not complete", and nothing under `.myconfig/loop/` is sent;
       - `ln -s "$PWD/Notes" .myconfig/notes` (a second name for a vault folder): nothing under `.myconfig/notes/`
         is sent or deleted; editing `Notes/a.md` sends `Notes/a.md` only;
-      - `ln -s ~/some-outside-folder .myconfig/ext`: its files ARE sent, under `.myconfig/ext/`;
-      - Settings → `.gitignore` → **Check now** with the loop in place: the check finishes (no "could not finish").
+      - `ln -s ~/some-outside-folder .myconfig/ext`: nothing under `.myconfig/ext/` is sent;
+      - `ln -s "$PWD/nowhere" .myconfig/dead` (a dead link): **Commit** finishes, no "did not complete";
+      - the log names each link once: `skipped a link: .myconfig/loop` and so on;
+      - Settings → `.gitignore` → **Check now** with the loop and the dead link in place: the check finishes
+        (no "could not finish").
       Remove the links afterwards.
 
 ## 5c. Plugin updates across Obsidian versions (📱🖥️🌐 · PLUGIN-UPDATE-COMPAT)

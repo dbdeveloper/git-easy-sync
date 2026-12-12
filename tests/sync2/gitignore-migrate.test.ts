@@ -6,12 +6,13 @@
 // `.gitignore` files must move, and what each of their rules becomes
 // once it lives in the root file instead.
 
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as crypto from "crypto";
 import { Vault } from "../../mock-obsidian";
+import { failListingAt } from "../helpers/listing-faults";
 import {
   needsMigration,
   translateRule,
@@ -182,6 +183,7 @@ describe("translateFile — one source file becomes a labelled block", () => {
 describe("§8.1.1a the walk: every directory, minus what git would not enter", () => {
   let root: string;
   afterEach(() => {
+    vi.restoreAllMocks();
     if (root && fs.existsSync(root)) fs.rmSync(root, { recursive: true, force: true });
   });
 
@@ -302,20 +304,9 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
     // a migration that marks itself done on that basis would never look
     // again. Same contract walkDotDir already carries.
     const vault = vaultWith({ "a/.gitignore": "x\n" });
-    const broken = {
-      adapter: {
-        list: async () => {
-          throw new Error("EIO");
-        },
-      },
-    };
-    const r = await findMigrationCandidates({
-      vault: broken as unknown as import("obsidian").Vault,
-      configDir: CONFIG_DIR,
-      dirIgnored: () => false,
-    });
+    failListingAt(root, [""]);
+    const r = await walk(vault);
     expect(r.completed).toBe(false);
-    void vault;
   });
 
   // Which folder stopped the walk, and why — for the log line, so a
@@ -323,26 +314,10 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
   // link loop yields a new path on every turn, so only the first is
   // named and the rest are counted.
   describe("a walk that could not finish names where it stopped", () => {
-    const listFailingAt = (vault: Vault, ...bad: string[]) => {
-      const real = vault.adapter;
-      return {
-        adapter: {
-          ...real,
-          list: async (dir: string) => {
-            if (bad.includes(dir)) throw new Error("EACCES");
-            return real.list(dir);
-          },
-        },
-      } as unknown as import("obsidian").Vault;
-    };
-
     it("🔑 a folder that cannot be listed is named; the other folders are still collected", async () => {
       const vault = vaultWith({ "a/.gitignore": "x\n", "bad/note.md": "n\n", "c/.gitignore": "y\n" });
-      const r = await findMigrationCandidates({
-        vault: listFailingAt(vault, "bad"),
-        configDir: CONFIG_DIR,
-        dirIgnored: () => false,
-      });
+      failListingAt(root, ["bad"]);
+      const r = await walk(vault);
       expect(r.completed).toBe(false);
       expect(r.stopped).toEqual({ folder: "bad", cause: "could not be listed", more: 0 });
       expect(r.candidates.map((c) => c.path)).toEqual(["a/.gitignore", "c/.gitignore"]);
@@ -359,11 +334,8 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
 
     it("several stops: the first (shallowest) is named, the rest are counted", async () => {
       const vault = vaultWith({ "bad1/n.md": "n\n", "x/bad2/n.md": "n\n", "x/bad3/n.md": "n\n" });
-      const r = await findMigrationCandidates({
-        vault: listFailingAt(vault, "bad1", "x/bad2", "x/bad3"),
-        configDir: CONFIG_DIR,
-        dirIgnored: () => false,
-      });
+      failListingAt(root, ["bad1", "x/bad2", "x/bad3"]);
+      const r = await walk(vault);
       expect(r.stopped).toEqual({ folder: "bad1", cause: "could not be listed", more: 2 });
     });
 
@@ -374,24 +346,14 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
     });
   });
 
-  // A link to a folder, on the computer: Obsidian's list goes through it
-  // (the mock does too). The walk skips the links the Commit's walk skips
-  // (link-check.ts): a loop, a second name for a folder of the vault.
-  describe("a link to a folder, on the computer", () => {
-    const withLinks = async (vault: Vault) => {
-      const { createLinkCheck, desktopLinkProbe } = await import("../../src/sync2/link-check");
-      return findMigrationCandidates({
-        vault: vault as unknown as import("obsidian").Vault,
-        configDir: CONFIG_DIR,
-        dirIgnored: () => false,
-        links: createLinkCheck(desktopLinkProbe(fs.realpathSync(root))!),
-      });
-    };
-
+  // Links, on the computer: Obsidian's own list goes through a link and
+  // fails whole on a dead one (the mock does too). The walk lists folders
+  // itself (link-check.ts): a link is listed as a link and never entered.
+  describe("a link, on the computer", () => {
     it("🔑 a loop in an ordinary folder: the walk finishes, and each .gitignore is collected once", async () => {
       const vault = vaultWith({ "Notes/.gitignore": "x\n", "Notes/a.md": "a" });
       fs.symlinkSync(path.join(root, "Notes"), path.join(root, "Notes/loop"), "dir");
-      const r = await withLinks(vault);
+      const r = await walk(vault);
       expect(r.stopped).toBeNull();
       expect(r.completed).toBe(true);
       expect(r.candidates.map((c) => c.path)).toEqual(["Notes/.gitignore"]);
@@ -400,20 +362,32 @@ describe("§8.1.1a the walk: every directory, minus what git would not enter", (
     it("a link to another folder of the vault: its .gitignore is collected under its own name only", async () => {
       const vault = vaultWith({ "Notes/.gitignore": "x\n", "Other/b.md": "b" });
       fs.symlinkSync(path.join(root, "Notes"), path.join(root, "Other/notes"), "dir");
-      const r = await withLinks(vault);
+      const r = await walk(vault);
       expect(r.completed).toBe(true);
       expect(r.candidates.map((c) => c.path)).toEqual(["Notes/.gitignore"]);
     });
 
-    it("without the check (a phone has no links): the loop does not let the walk finish", async () => {
-      // Which stop comes first is the system's: macOS gives up resolving a
-      // path after 32 links (ELOOP, "could not be listed"), before the
-      // walk's own 64 levels.
-      const vault = vaultWith({ "Notes/a.md": "a" });
-      fs.symlinkSync(path.join(root, "Notes"), path.join(root, "Notes/loop"), "dir");
+    it("🔑 a link to a folder outside the vault is not entered: its .gitignore is not collected", async () => {
+      const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migrate-ext-")));
+      try {
+        fs.writeFileSync(path.join(ext, ".gitignore"), "y\n");
+        const vault = vaultWith({ "Notes/a.md": "a" });
+        fs.symlinkSync(ext, path.join(root, "Notes/ext"), "dir");
+        const r = await walk(vault);
+        expect(r.completed).toBe(true);
+        expect(r.candidates).toEqual([]);
+      } finally {
+        fs.rmSync(ext, { recursive: true, force: true });
+      }
+    });
+
+    it("🔑 a dead link does not keep the walk from finishing", async () => {
+      const vault = vaultWith({ "Notes/.gitignore": "x\n" });
+      fs.symlinkSync(path.join(root, "nowhere"), path.join(root, "Notes/dead"), "dir");
       const r = await walk(vault);
-      expect(r.completed).toBe(false);
-      expect(r.stopped?.folder.startsWith("Notes/loop/loop")).toBe(true);
+      expect(r.stopped).toBeNull();
+      expect(r.completed).toBe(true);
+      expect(r.candidates.map((c) => c.path)).toEqual(["Notes/.gitignore"]);
     });
   });
 });

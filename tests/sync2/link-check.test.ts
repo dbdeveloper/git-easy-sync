@@ -1,88 +1,174 @@
-import { describe, it, expect } from "vitest";
-import { createLinkCheck, type LinkProbe } from "../../src/sync2/link-check";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import * as fs from "fs";
+import * as os from "os";
+import * as path from "path";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
+import {
+  createLinkCheck,
+  desktopLister,
+  listFolder,
+  logSkippedLinksWith,
+  type FolderListing,
+  type ListFolder,
+} from "../../src/sync2/link-check";
 
-// The rule of src/sync2/link-check.ts over a disk described in a table:
-// which vault-relative folders are links, and the real path of each
-// folder ("" = the vault root). A folder that is not a link and not in
-// the table has the real path of its parent plus its name.
-function probe(
-  links: Record<string, string | null>,
-  rootReal = "/home/me/vault",
-): LinkProbe & { asked: string[] } {
-  const asked: string[] = [];
-  const realOf = (folder: string): string | null => {
-    if (folder === "") return rootReal;
-    if (folder in links) return links[folder];
-    const slash = folder.lastIndexOf("/");
-    const parent = realOf(slash === -1 ? "" : folder.slice(0, slash));
-    return parent === null ? null : `${parent}/${folder.slice(slash + 1)}`;
-  };
-  return {
-    asked,
-    isLink: async (folder) => {
+// The plugin never goes through a link (src/sync2/link-check.ts). Built
+// with real links on disk: the computer's listing is Node's own readdir.
+
+let root: string;
+let outside: string;
+let vault: import("obsidian").Vault;
+
+beforeEach(() => {
+  root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "link-check-")));
+  outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "link-check-out-")));
+  vault = new Vault(root) as unknown as import("obsidian").Vault;
+});
+afterEach(() => {
+  setMockPlatform("desktop");
+  logSkippedLinksWith(null);
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(outside, { recursive: true, force: true });
+});
+
+const put = (rel: string, content = "x"): void => {
+  fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+  fs.writeFileSync(path.join(root, rel), content);
+};
+const link = (target: string, at: string): void => {
+  fs.mkdirSync(path.dirname(path.join(root, at)), { recursive: true });
+  fs.symlinkSync(target, path.join(root, at));
+};
+const sorted = (l: FolderListing): FolderListing => ({
+  files: [...l.files].sort(),
+  folders: [...l.folders].sort(),
+  links: [...l.links].sort(),
+});
+
+describe("the computer's listing reports a link as a link", () => {
+  it("🔑 files, folders and links — to a file, to a folder, alive or dead — each in its own list", async () => {
+    put("Notes/a.md");
+    put("Notes/sub/b.md");
+    fs.writeFileSync(path.join(outside, "x.md"), "x");
+    link(outside, "Notes/ext");
+    link(path.join(outside, "x.md"), "Notes/x.md");
+    link(path.join(root, "Notes/sub"), "Notes/again");
+    link(path.join(root, "nowhere"), "Notes/dead");
+    expect(sorted(await listFolder(vault, "Notes"))).toEqual({
+      files: ["Notes/a.md"],
+      folders: ["Notes/sub"],
+      links: ["Notes/again", "Notes/dead", "Notes/ext", "Notes/x.md"],
+    });
+  });
+
+  it("🔑 a dead link does not fail the listing of its folder (Obsidian's own listing fails whole)", async () => {
+    put("a.md");
+    link(path.join(root, "nowhere"), "dead.md");
+    await expect(vault.adapter.list("")).rejects.toThrow();
+    expect(sorted(await listFolder(vault, ""))).toEqual({
+      files: ["a.md"],
+      folders: [".obsidian"],
+      links: ["dead.md"],
+    });
+  });
+
+  it("the root is listed as \"\" and as \"/\", with paths as Obsidian gives them", async () => {
+    put("a.md");
+    expect((await listFolder(vault, "/")).files).toEqual(["a.md"]);
+    expect((await listFolder(vault, "")).files).toEqual(["a.md"]);
+  });
+
+  it("a folder that is gone throws, as Obsidian's listing does", async () => {
+    await expect(listFolder(vault, "missing")).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("on a phone the listing is Obsidian's own, and it keeps no links", async () => {
+    setMockPlatform("mobile");
+    put("Notes/a.md");
+    link(outside, "Notes/ext");
+    link(path.join(root, "nowhere"), "Notes/dead");
+    expect(desktopLister(vault)).toBeNull();
+    expect(sorted(await listFolder(vault, "Notes"))).toEqual({ files: ["Notes/a.md"], folders: [], links: [] });
+  });
+
+  it("a vault with no folder on disk to list (no base path) gets Obsidian's listing", async () => {
+    const bare = { adapter: { list: async () => ({ files: ["a.md"], folders: [] }) } } as unknown as import("obsidian").Vault;
+    expect(desktopLister(bare)).toBeNull();
+    expect(await listFolder(bare, "")).toEqual({ files: ["a.md"], folders: [], links: [] });
+  });
+});
+
+describe("each skipped link is logged once per run of the plugin", () => {
+  it("🔑 listed twice, logged once; a new run logs it again", async () => {
+    const lines: string[] = [];
+    logSkippedLinksWith((l) => lines.push(l));
+    link(path.join(root, "nowhere"), "Notes/dead");
+    await listFolder(vault, "Notes");
+    await listFolder(vault, "Notes");
+    expect(lines).toEqual(["Notes/dead"]);
+    logSkippedLinksWith((l) => lines.push(l));
+    await listFolder(vault, "Notes");
+    expect(lines).toEqual(["Notes/dead", "Notes/dead"]);
+  });
+
+  it("with no writer set, nothing is logged and the listing still works", async () => {
+    link(path.join(root, "nowhere"), "dead");
+    expect((await listFolder(vault, "")).links).toEqual(["dead"]);
+  });
+});
+
+describe("createLinkCheck — is a path a link, or behind one?", () => {
+  const counting = (): ListFolder & { asked: string[] } => {
+    const list = desktopLister(vault) as ListFolder;
+    const asked: string[] = [];
+    return Object.assign(async (folder: string) => {
       asked.push(folder);
-      return folder in links;
-    },
-    realPath: async (folder) => realOf(folder),
+      return list(folder);
+    }, { asked });
   };
-}
 
-describe("createLinkCheck — which folder links a walk does not go through", () => {
-  it("a folder that is no link is never skipped, whatever its name", async () => {
-    const c = createLinkCheck(probe({}));
-    expect(await c.behind(".myconfig/notes")).toBe(false);
-    expect(await c.behind(".myconfig/й")).toBe(false);
+  it("🔑 a link to a folder outside the vault, a second name for a vault folder, a loop: the link and all behind it", async () => {
+    put("Notes/a.md");
+    link(outside, "ext");
+    link(path.join(root, "Notes"), "again");
+    link(root, "Notes/loop");
+    const c = createLinkCheck(counting());
+    for (const p of ["ext", "ext/x.md", "again", "again/a.md", "Notes/loop", "Notes/loop/Notes/a.md"]) {
+      expect(await c.behind(p)).toBe(true);
+    }
+    expect(await c.behind("Notes/a.md")).toBe(false);
+    expect(await c.behind("Notes")).toBe(false);
   });
 
-  it("a link into the vault is skipped — and so is everything behind it", async () => {
-    const c = createLinkCheck(probe({ ".myconfig/notes": "/home/me/vault/Notes" }));
-    expect(await c.behind(".myconfig/notes")).toBe(true);
-    expect(await c.behind(".myconfig/notes/deep")).toBe(true);
-    expect(await c.behind(".myconfig")).toBe(false);
+  it("🔑 a file that is a link — alive or dead — is behind a link itself", async () => {
+    fs.writeFileSync(path.join(outside, "x.md"), "x");
+    link(path.join(outside, "x.md"), ".editorconfig");
+    link(path.join(root, "nowhere"), "Notes/dead.md");
+    const c = createLinkCheck(counting());
+    expect(await c.behind(".editorconfig")).toBe(true);
+    expect(await c.behind("Notes/dead.md")).toBe(true);
   });
 
-  it("a link to the vault root, or to a folder above it, is skipped", async () => {
-    expect(await createLinkCheck(probe({ ".myconfig/up": "/home/me/vault" })).behind(".myconfig/up")).toBe(true);
-    expect(await createLinkCheck(probe({ ".myconfig/up": "/home/me" })).behind(".myconfig/up")).toBe(true);
-    expect(await createLinkCheck(probe({ ".myconfig/up": "/" })).behind(".myconfig/up")).toBe(true);
+  it("a path whose folder is gone is behind nothing: there is nothing there to go through", async () => {
+    const c = createLinkCheck(counting());
+    expect(await c.behind("gone/deeper/a.md")).toBe(false);
   });
 
-  it("a link to a folder outside the vault is followed; a loop inside it is skipped", async () => {
-    const c = createLinkCheck(
-      probe({ ".myconfig/ext": "/data/shared", ".myconfig/ext/back": "/data/shared", ".myconfig/ext/sub/up": "/data" }),
-    );
-    expect(await c.behind(".myconfig/ext")).toBe(false);
-    expect(await c.behind(".myconfig/ext/sub")).toBe(false);
-    expect(await c.behind(".myconfig/ext/back")).toBe(true);
-    expect(await c.behind(".myconfig/ext/sub/up")).toBe(true);
+  it("a folder that cannot be listed for any other reason is a failed check: it throws", async () => {
+    const failing: ListFolder = async () => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    await expect(createLinkCheck(failing).behind("Notes/a.md")).rejects.toMatchObject({ code: "EACCES" });
   });
 
-  it("only a whole path segment overlaps: `/home/me/vault2` is not inside `/home/me/vault`", async () => {
-    const c = createLinkCheck(probe({ ".myconfig/other": "/home/me/vault2", ".myconfig/pre": "/home/me/vau" }));
-    expect(await c.behind(".myconfig/other")).toBe(false);
-    expect(await c.behind(".myconfig/pre")).toBe(false);
-  });
-
-  it("a link that cannot be resolved is skipped", async () => {
-    const c = createLinkCheck(probe({ ".myconfig/gone": null }));
-    expect(await c.behind(".myconfig/gone")).toBe(true);
-    expect(await c.behind(".myconfig/gone/x")).toBe(true);
-  });
-
-  it("an ordinary folder above the walked one that is a link into the vault counts too", async () => {
-    // `notes/.drafts` opted in, `notes` itself a second name for `Notes`.
-    const c = createLinkCheck(probe({ notes: "/home/me/vault/Notes" }));
-    expect(await c.behind("notes/.drafts")).toBe(true);
-  });
-
-  it("each folder is asked of the disk once per check, however many paths go through it", async () => {
-    const p = probe({ ".myconfig/ext": "/data/shared" });
-    const c = createLinkCheck(p);
-    await c.behind(".myconfig/ext/a");
-    await c.behind(".myconfig/ext/a/b");
-    await c.behind(".myconfig/ext/c");
-    expect([...p.asked].sort()).toEqual(
-      [".myconfig", ".myconfig/ext", ".myconfig/ext/a", ".myconfig/ext/a/b", ".myconfig/ext/c"].sort(),
-    );
+  it("each folder on the way is listed once per check, however many paths go through it", async () => {
+    put("a/b/c.md");
+    put("a/d.md");
+    const list = counting();
+    const c = createLinkCheck(list);
+    await c.behind("a/b/c.md");
+    await c.behind("a/b/e.md");
+    await c.behind("a/d.md");
+    expect([...list.asked].sort()).toEqual(["", "a", "a/b"]);
   });
 });

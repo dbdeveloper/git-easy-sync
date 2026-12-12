@@ -280,6 +280,9 @@ export class Vault {
   get adapter() {
     const enoent = (op: string, p: string) => Object.assign(new Error(`ENOENT: no such file or directory, ${op} '${p}'`), { code: "ENOENT" });
     return {
+      // The vault's folder on disk, as Obsidian's adapters carry it (the
+      // computer's lists folders itself from it: link-check.ts).
+      basePath: this.rootPath,
       read: async (filePath: string) => {
         const fullPath = path.join(this.rootPath, filePath);
         return readFileSync(fullPath, "utf8");

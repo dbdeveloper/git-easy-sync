@@ -20,6 +20,7 @@
 // two that have to agree.
 
 import { normalizePath, type Vault } from "obsidian";
+import { listFolder } from "./link-check";
 
 // What a single `!`-rule resolved to.
 export type RuleTarget =
@@ -284,7 +285,9 @@ export interface WalkedFile {
   stat: { mtime: number; size: number };
 }
 
-// Recursively enumerate ONE walk target via adapter.list().
+// Recursively enumerate ONE walk target, with the walks' own listing
+// (link-check.ts: on the computer a link is listed as a link and never
+// entered).
 //
 // Lives here rather than inside ChangeDetector because it has two
 // consumers: the change scan (push discovery) and diff2's
@@ -294,9 +297,8 @@ export interface WalkedFile {
 //
 // Every folder is entered exactly when `enterFolder` says so — the target
 // itself first (`isTarget`), then each folder below it. The callers ask
-// two things (ChangeDetector.mayEnterFolder). Is the folder, or one above
-// it, a link the walks do not go through (link-check.ts: a loop, a second
-// name for a folder of the vault)? And, for a dot-folder inside the
+// two things (ChangeDetector.mayEnterFolder). Is the target, or a folder
+// above it, a link (link-check.ts)? And, for a dot-folder inside the
 // target, would git enter it — the matcher's answer, the same one that
 // decides whether the files in it are synchronized, so a file the
 // question lets in is a file this walk lists: never "synchronized but not
@@ -342,7 +344,7 @@ export async function walkDotDir(
         continue;
       }
       if (!(await vault.adapter.exists(dir))) continue;
-      const { files, folders } = await vault.adapter.list(dir);
+      const { files, folders } = await listFolder(vault, dir);
       for (const filePath of files) {
         const stat = await vault.adapter.stat(filePath);
         if (!stat) continue;
