@@ -24,6 +24,7 @@ import {
   parseVersionLine,
 } from "./gitignore-markers";
 import { refuseIfRetired } from "./live-drains";
+import { listFolder } from "./link-check";
 
 // Markers of the managed `invariants` section. Editing anything between
 // BEGIN and END on disk triggers a rewrite back to canonical on the next
@@ -555,7 +556,9 @@ export default class GitignoreInvariants {
   private async foreignPluginGitignores(): Promise<string[]> {
     let entries: { folders: string[] };
     try {
-      entries = await this.vault.adapter.list(this.pluginsDir);
+      // The walks' own listing (link-check.ts): a plugin folder that is a
+      // link is not one of the folders, so nothing is written through it.
+      entries = await listFolder(this.vault, this.pluginsDir);
     } catch {
       // No plugins folder yet (fresh vault), or unreadable. Nothing to
       // enumerate; the three files we own are handled above.

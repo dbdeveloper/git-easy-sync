@@ -30,6 +30,7 @@ import { calculateGitBlobSHA } from "../utils";
 import { baseFacts, copyAtPathMatchesBase } from "./conflict-live";
 import { SYNC_BAK_SUFFIX, SYNC_TMP_SUFFIX } from "./atomic-write";
 import { removeIfPresent } from "./cross-platform";
+import { listFolder } from "./link-check";
 
 export interface DotSpaceScope {
   configDir: string;
@@ -108,7 +109,7 @@ export async function syntheticCopiesFromDotSpace(
   for (const [dir, members] of byDir) {
     let listing: { files: string[] };
     try {
-      listing = await vault.adapter.list(dir);
+      listing = await listFolder(vault, dir);
     } catch {
       continue; // unreadable or vanished mid-scan — skip-class
     }

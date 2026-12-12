@@ -29,6 +29,7 @@ import { calculateGitBlobSHA } from "../utils";
 import { highestVersionIn, restampVersionLines } from "./gitignore-markers";
 import { utf8RoundTrip } from "./text-normalize";
 import { ensureParentDir } from "./vault-file-reader";
+import { listFolder } from "./link-check";
 
 // Deep-defense fallback only: every conflict birth site (§III STEP1 /
 // pull-folding-refresh / Vault-step-born) lazily fetches the device
@@ -358,7 +359,7 @@ export async function findConflictSiblingFilesInVault(
   const synthetic: SiblingFileInfo[] = [];
   let listing: { files: string[] };
   try {
-    listing = await vault.adapter.list(listDir);
+    listing = await listFolder(vault, listDir);
   } catch {
     return { trackedOnDisk, synthetic };
   }

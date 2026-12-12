@@ -48,6 +48,7 @@ import {
   parseMigrationList,
 } from "./gitignore-migrate";
 import { refuseIfRetired } from "./live-drains";
+import { listFolder } from "./link-check";
 
 // In the PLUGIN DIR, not `.runtime/`. RESET does `rmdir(.runtime, true)`,
 // and a half-renamed migration must still finish afterwards — the exact
@@ -250,7 +251,7 @@ function proposalPathFor(atMs: number): string {
 // this: it knows a run was interrupted but not which moment named it.
 async function findExistingProposal(vault: Vault): Promise<string | null> {
   try {
-    const { files } = await vault.adapter.list("");
+    const { files } = await listFolder(vault, "");
     const prefix = `.gitignore.conflict-from-${MIGRATION_DEVICE_LABEL}-`;
     for (const f of files) {
       const p = normalizePath(f);
@@ -264,7 +265,7 @@ async function findExistingProposal(vault: Vault): Promise<string | null> {
 
 async function findStagingProposal(vault: Vault): Promise<string | null> {
   try {
-    const { files } = await vault.adapter.list("");
+    const { files } = await listFolder(vault, "");
     const prefix = `.gitignore.conflict-from-${MIGRATION_DEVICE_LABEL}-`;
     for (const f of files) {
       const p = normalizePath(f);

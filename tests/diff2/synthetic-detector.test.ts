@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import * as crypto from "crypto";
-import { Vault } from "../../mock-obsidian";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
+import { failListingAt } from "../helpers/listing-faults";
 import ConflictStoreV2, {
   emptyConflictsState,
   type ConflictsState,
@@ -856,6 +857,17 @@ describe("§8.1.5a findGitignoreDisputes — the pre-sync gate's check", () => {
       LABEL,
     );
 
+  it("🔑 a dead link in the vault root does not stop the check: the proposal is still found", async () => {
+    // Obsidian's own listing fails the whole root on a dead link, and a
+    // failed check stops every Sync — for a link the plugin passes by.
+    const sib = `.gitignore.conflict-from-${LABEL}-2026-09-27T10-00-00Z`;
+    writeFile(fx.root, ".gitignore", ".*\n");
+    writeFile(fx.root, sib, "proposed\n");
+    fs.symlinkSync(path.join(fx.root, "nowhere"), path.join(fx.root, "dead.md"));
+    const found = await find();
+    expect(found.map((d) => d.basePath)).toEqual([".gitignore"]);
+  });
+
   it("🔑 the migration proposal is found and marked as one", async () => {
     // It is a dot-file at the root, which neither the index nor the
     // dot-DIR walk can see — the gate must not depend on either.
@@ -995,19 +1007,19 @@ describe("§8.1.5a findGitignoreDisputes — the pre-sync gate's check", () => {
     it("🔑 two copies, the first one's check fails → an error, not the second copy alone or nothing", async () => {
       writeFile(fx.root, OTHER, "something longer\n");
       await expect(
-        findWith((real) => ({
-          list: (async (dir: string) => {
-            const r = (await (real.list as (d: string) => Promise<{ files: string[]; folders: string[] }>)(dir));
-            const rest = r.files.filter((f) => f !== SAME && f !== OTHER);
-            return { ...r, files: [SAME, OTHER, ...rest] };
-          }) as never,
-          readBinary: failing("readBinary", SAME, real),
-        })),
+        findWith((real) => ({ readBinary: failing("readBinary", SAME, real) })),
       ).rejects.toThrow("readBinary failed");
     });
 
     it("the listing of the root folder fails → an error", async () => {
-      await expect(findWith((real) => ({ list: failing("list", "", real) }))).rejects.toThrow("list failed");
+      // On the computer the root is listed with Node's readdir
+      // (link-check.ts); make that fail.
+      failListingAt(fx.root, [""]);
+      try {
+        await expect(find()).rejects.toThrow(/EACCES/);
+      } finally {
+        vi.restoreAllMocks();
+      }
     });
 
     it("the copy's size cannot be read → an error", async () => {
@@ -1051,14 +1063,21 @@ describe("§8.1.5a findGitignoreDisputes — the pre-sync gate's check", () => {
     // copy listed and gone before its size is read is counted as a
     // dispute, where a ledger copy that is gone is not.
     it("today: a copy listed but gone before its size is read is counted as a dispute", async () => {
-      const GONE = siblingPathFor(".gitignore", "Tablet", 1_700_000_200_000);
-      const found = await findWith((real) => ({
-        list: (async (dir: string) => {
-          const r = (await (real.list as (d: string) => Promise<{ files: string[]; folders: string[] }>)(dir));
-          return { ...r, files: [...r.files, GONE] };
-        }) as never,
-      }));
-      expect(found.map((d) => d.siblingPath).sort()).toEqual([GONE, SAME].sort());
+      // On a phone, where the listing is Obsidian's own and can be made
+      // to name a file that is no longer there.
+      setMockPlatform("mobile");
+      try {
+        const GONE = siblingPathFor(".gitignore", "Tablet", 1_700_000_200_000);
+        const found = await findWith((real) => ({
+          list: (async (dir: string) => {
+            const r = (await (real.list as (d: string) => Promise<{ files: string[]; folders: string[] }>)(dir));
+            return { ...r, files: [...r.files, GONE] };
+          }) as never,
+        }));
+        expect(found.map((d) => d.siblingPath).sort()).toEqual([GONE, SAME].sort());
+      } finally {
+        setMockPlatform("desktop");
+      }
     });
   });
 

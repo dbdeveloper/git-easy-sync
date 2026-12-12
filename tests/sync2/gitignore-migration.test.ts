@@ -434,6 +434,17 @@ describe("§8.1.4 recovery — one test per crash window", () => {
     expect(exists("a/.gitignore")).toBe(true);
   });
 
+  it("🔑 a dead link in the vault root does not hide the staged proposal from the resume", async () => {
+    // Obsidian's own listing fails the whole root on a dead link: the
+    // resume then found neither proposal nor staging and called the run
+    // stalled.
+    const deps = seedAfterStep2();
+    fs.symlinkSync(path.join(root, "nowhere"), path.join(root, "dead.md"));
+    const r = await runMigrationResume(deps);
+    expect(r.kind).toBe("resumed");
+    expect(r.conflictPath).toBe(PROPOSAL);
+  });
+
   it("🔑 case 3/4 — marker complete + staging intact → the run finishes", async () => {
     const deps = seedAfterStep2();
     const r = await runMigrationResume(deps);

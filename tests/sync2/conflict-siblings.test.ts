@@ -245,6 +245,15 @@ describe("sibling IO helpers", () => {
       expect(synthetic).toEqual([]);
     });
 
+    it("🔑 a dead link in the base file's folder does not hide a copy there", async () => {
+      // Obsidian's own listing fails the whole folder on a dead link.
+      const name = "root.conflict-from-D-2026-05-08T15-30-00Z.md";
+      fs.writeFileSync(path.join(dir, name), "s");
+      fs.symlinkSync(path.join(dir, "nowhere"), path.join(dir, "dead.md"));
+      const { synthetic } = await findConflictSiblingFilesInVault(vault as never, "root.md", []);
+      expect(synthetic.map((s) => s.path)).toEqual([name]);
+    });
+
     it("root-level base scans the vault root without crashing", async () => {
       fs.writeFileSync(
         path.join(dir, "root.conflict-from-D-2026-05-08T15-30-00Z.md"),

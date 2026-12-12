@@ -609,6 +609,33 @@ describe("the restore pass over a DYNAMIC file set (DOT-FILES §3.1.2)", () => {
     );
   });
 
+  it("🔑 a dead link in the plugins folder does not hide the other plugins' files", async () => {
+    // Obsidian's own listing fails the whole folder on a dead link: no
+    // plugin's .gitignore was kept in shape.
+    const off = fixture(false);
+    fs.mkdirSync(foreignDir(off.root), { recursive: true });
+    fs.writeFileSync(foreign(off.root), "*.map\n");
+    fs.symlinkSync(path.join(off.root, "nowhere"), path.join(off.root, CONFIG_DIR, "plugins", "dead"));
+    await off.inv.enforce();
+    expect(fs.readFileSync(foreign(off.root), "utf8")).toContain(foreignSilencerComment(null));
+    fs.rmSync(off.root, { recursive: true, force: true });
+  });
+
+  it("🔑 a plugin folder that is a link is never written through", async () => {
+    const off = fixture(false);
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "inv-out-")));
+    try {
+      fs.writeFileSync(path.join(outside, ".gitignore"), "*.map\n");
+      fs.mkdirSync(path.join(off.root, CONFIG_DIR, "plugins"), { recursive: true });
+      fs.symlinkSync(outside, path.join(off.root, CONFIG_DIR, "plugins", "linked"));
+      await off.inv.enforce();
+      expect(fs.readFileSync(path.join(outside, ".gitignore"), "utf8")).toBe("*.map\n");
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+      fs.rmSync(off.root, { recursive: true, force: true });
+    }
+  });
+
   it("we never CREATE a .gitignore in someone else's plugin folder", async () => {
     // A plugin folder without one has no deeper node, so the configDir
     // rules already cover it. Writing a file there to say something

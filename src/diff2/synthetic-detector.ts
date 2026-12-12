@@ -44,6 +44,7 @@ import {
 import { baseFacts, copyMatchesBase, type BaseFacts } from "../sync2/conflict-live";
 import { buildConflictModel, type SyntheticCopy } from "../sync2/conflict-model";
 import { calculateGitBlobSHA } from "../utils";
+import { listFolder } from "../sync2/link-check";
 
 export type ConflictEntryKind = "tracked" | "synthetic";
 
@@ -463,7 +464,7 @@ export async function findGitignoreDisputes(
   // a fingerprint that fails is thrown to the caller, as in the loop above:
   // "could not check" must never read as "no dispute" — the gate would
   // open on an error (the gate stops the run on a throw).
-  const { files } = await vault.adapter.list("");
+  const { files } = await listFolder(vault, "");
   for (const f of files) {
     const p = normalizePath(f);
     // A staged proposal is mid-write, not yet a conflict.

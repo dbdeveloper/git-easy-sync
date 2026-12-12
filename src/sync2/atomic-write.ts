@@ -7,6 +7,7 @@ import { calculateGitBlobSHA } from "../utils";
 import type FileBaselinesStore from "./file-baselines";
 import { safeRename } from "./cross-platform";
 import { enterAtomicWrite, leaveAtomicWrite, refuseIfRetired } from "./live-drains";
+import { listFolder } from "./link-check";
 
 // Atomic-with-backup write of a vault file. Crash-safe sequence:
 //
@@ -831,7 +832,11 @@ export class AtomicWriteRecovery {
       const dir = stack.pop() as string;
       let listing: { files: string[]; folders: string[] };
       try {
-        listing = await this.vault.adapter.list(dir);
+        // The walks' own listing (link-check.ts): a link is never
+        // entered — this walk removes files, and one through a link
+        // would remove them where the link leads — and a dead one does
+        // not hide the rest of its folder.
+        listing = await listFolder(this.vault, dir);
       } catch {
         continue;
       }

@@ -319,7 +319,12 @@ nothing. A path at or behind a link under an opted-in folder is not synchronized
 this device: the Commit neither sends nor deletes it, and the drain writes nothing
 through the link, since a write there would change what the link leads to. For a path
 GitHub reports, the drain asks the disk the same thing, folder by folder, once per
-folder in each drain. Each link the plugin passes by is named in the log once while the
+folder in each drain. Every other listing of the vault the plugin makes is the same
+one: the one-time `.gitignore` collection (§2.10), the start-up check for an
+interrupted write (chapter 6) — which removes files, and so would remove them where a
+link leads — the search for conflict copies, and the list of plugin folders whose
+`.gitignore` the plugin keeps in shape (a plugin folder that is a link gets nothing
+written through it). Each link the plugin passes by is named in the log once while the
 plugin runs: `skipped a link: <path>`. A phone has no links to ask about: Obsidian's
 listing there keeps only files and folders.
 
@@ -1380,12 +1385,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 
 ### Open — how the code behaves now, not decided as intended
 
-- **The start-up check for an interrupted write lists folders with Obsidian's own
-  listing** (`AtomicWriteRecovery`, chapter 6): it walks the whole vault through every
-  folder link, with no depth stop. Only the system's own limit on links in one path (32
-  on macOS) ends a loop; a folder with two links back to itself makes that walk branch
-  at every level; and a folder holding a link whose target is gone cannot be listed, so
-  a write cut short in it is not finished or undone.
 - **The drain can write through a link to a folder in an ordinary folder.** Obsidian's
   index hides the files behind such a link (§2.3 covers dot-paths only), but a path under
   it that GitHub reports is still written.
@@ -1485,7 +1484,14 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   file link alive or dead, a gone folder, a failed listing throws, one listing per
   folder). `tests/sync2/gitignore-migrate.test.ts` "a link, on the computer": the
   collection's walk over a loop, a second name, a folder outside the vault and a dead
-  link.
+  link. A dead link next to what a listing looks for hides nothing: a write cut short
+  (`atomic-write.test.ts`, which also pins that nothing outside the vault is touched
+  through a link), the migration proposal at the pre-sync check
+  (`diff2/synthetic-detector.test.ts`) and at the start-up resume
+  (`gitignore-migration.test.ts`), a conflict copy (`synthetic-conflicts.test.ts`,
+  `conflict-siblings.test.ts`), another plugin's `.gitignore`
+  (`gitignore-invariants.test.ts`, which also pins that a plugin folder that is a link
+  is never written through).
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
   `.gitignore` files with a person's lines added: a root `!/<configDir>/.foo/` opens a
   dot-folder in the settings folder; a dot-file inside an opted-in folder stays out

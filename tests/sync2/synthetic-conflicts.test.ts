@@ -14,7 +14,7 @@ import ConflictStoreV2, {
 } from "../../src/sync2/conflict-store-v2";
 import { buildSiblingFilePath } from "../../src/sync2/conflict-siblings";
 import { emptyFileInfo } from "../../src/sync2/diff3";
-import { cleanSyntheticConflicts } from "../../src/sync2/synthetic-conflicts";
+import { cleanSyntheticConflicts, syntheticCopiesFromDotSpace } from "../../src/sync2/synthetic-conflicts";
 import { calculateGitBlobSHA } from "../../src/utils";
 
 // Cleaning up SYNTHETIC conflict copies (owner, 2026-10-12). The drain is
@@ -79,6 +79,20 @@ describe("cleanSyntheticConflicts", () => {
     logs.length = 0;
   });
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("🔑 a dead link next to an opted-in dot-file does not hide that file's copy", async () => {
+    // Obsidian's own listing fails the whole folder on a dead link.
+    put(".gitignore", "!/.editorconfig\n");
+    put(".editorconfig", "a");
+    put(copy(".editorconfig", "D", T1), "b");
+    fs.symlinkSync(path.join(root, "nowhere"), path.join(root, "dead.md"));
+    const found = await syntheticCopiesFromDotSpace(
+      vault as unknown as import("obsidian").Vault,
+      store,
+      cleanDeps().scope,
+    );
+    expect(found.map((c) => c.path)).toEqual([copy(".editorconfig", "D", T1)]);
+  });
 
   it("🔑 a synthetic copy equal to its file is removed, and the removal says why", async () => {
     put("notes/a.md", "same\n");

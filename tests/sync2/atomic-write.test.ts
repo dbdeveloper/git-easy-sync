@@ -173,6 +173,34 @@ describe("AtomicWriteRecovery.sweep", () => {
     expect(fs.existsSync(path.join(f.root, "x.ges-tmp.md"))).toBe(false);
   });
 
+  it("🔑 a dead link in a folder does not hide a write cut short in it", async () => {
+    // Obsidian's own listing fails the whole folder on a dead link, so the
+    // check skipped it: the backup was the only copy and stayed one.
+    fs.mkdirSync(path.join(f.root, "Notes"));
+    fs.writeFileSync(path.join(f.root, "Notes/x.ges-bak.md"), "previous");
+    fs.symlinkSync(path.join(f.root, "nowhere"), path.join(f.root, "Notes/dead"));
+    const recovery = new AtomicWriteRecovery(f.vault as unknown as import("obsidian").Vault, f.store);
+    const result = await recovery.sweep();
+    expect(result.restored).toBe(1);
+    expect(readText(f.root, "Notes/x.md")).toBe("previous");
+  });
+
+  it("🔑 a link is never entered: nothing outside the vault is touched, and a loop is walked once", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sweep-out-")));
+    try {
+      fs.writeFileSync(path.join(outside, "y.ges-tmp.md"), "someone else's file");
+      fs.mkdirSync(path.join(f.root, "Notes"));
+      fs.symlinkSync(outside, path.join(f.root, "Notes/ext"));
+      fs.symlinkSync(path.join(f.root, "Notes"), path.join(f.root, "Notes/loop"));
+      const recovery = new AtomicWriteRecovery(f.vault as unknown as import("obsidian").Vault, f.store);
+      const result = await recovery.sweep();
+      expect(result.cleaned).toBe(0);
+      expect(fs.existsSync(path.join(outside, "y.ges-tmp.md"))).toBe(true);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("only .ges-bak (no original): restored to canonical path", async () => {
     // Crash between step 2 (rename → bak) and step 3 (rename tmp →
     // file): backup is the only intact copy.
