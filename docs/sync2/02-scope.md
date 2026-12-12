@@ -1415,8 +1415,6 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   without one — refused, a walk that could not finish, an error — stops nothing, so a
   plugin those rules kept home is synchronized until a later run offers them and the
   person accepts. Pinned by `tests/sync2/change-detector.test.ts`.
-- **The notice for a collection stopped between renaming the originals and saving the
-  proposal** says the rules "were not saved"; the next full run offers them (§2.10).
 
 ---
 
