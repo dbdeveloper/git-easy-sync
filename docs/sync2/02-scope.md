@@ -322,10 +322,16 @@ link leads to. Obsidian's own index lists a note behind a link to a file or fold
 outside the vault (it leaves out a link into the vault and one whose target is gone),
 so the Commit asks of each note it would send whether the note is a link or behind one.
 It asks only of those: an unchanged note is not asked about, so the cost follows the
-changes, not the size of the vault. An unchanged note behind a link therefore keeps its
-baseline, and still nothing is sent, deleted or received for it; a note behind a link
-whose stat moved loses its baseline without a word. A note whose baseline now lies
-behind a dead link — a removed drive, say — is not read as deleted either. For a path
+changes, not the size of the vault. A note behind a link is *held*: nothing is sent,
+deleted or received for it, and its baseline is kept, whether the note changed behind
+the link or not — a baseline says what GitHub has, and GitHub keeps the note. A note
+whose baseline now lies behind a dead link — a removed drive, say — is held the same
+way, never read as deleted. When the link goes and nothing is put back, every held note
+is recorded as deleted; put back with the same bytes, nothing is. Two exceptions: a path
+a `.gitignore` rule excludes leaves the set as any excluded path does, its baseline
+dropped without a word (§2.9); and in the settings folder, a link stays this device's
+own — a baseline behind it is dropped without a word, so removing the link later
+deletes nothing. For a path
 GitHub reports, a deletion the Commit would record, and a change waiting in the queue,
 the question is the same: asked of the disk folder by folder, each folder listed once
 per Commit or drain. Every other listing of the vault the plugin makes is the same
@@ -1248,7 +1254,7 @@ then stays on the device like the rest of the folder — in a large excluded tre
 every subfolder (§2.13). The root of the vault gets none. A folder that is a link, or
 lies behind one, gets none — Obsidian's folder list goes through a link to outside the
 vault, and a `.gitkeep` there would be written outside it — and a recorded `.gitkeep`
-there is forgotten, never sent as deleted (§2.3). A dot-folder (`.obsidian/`,
+there is held like a note behind a link: kept, never sent as deleted (§2.3). A dot-folder (`.obsidian/`,
 `.trash/`, `notes/.drafts/`) gets none, and the plugin never removes one there either:
 a `.gitkeep` the person puts into a dot-folder, or at the root, is an ordinary file.
 The bottom block's `!.gitkeep` names the root one, so it travels; in an opted-in
@@ -1394,8 +1400,9 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
 
 - **A path that is a link, or behind one, is not synchronized on the computer that has
   the link** (§2.3), in either direction — an ordinary note as much as a dot-path.
-  Another device without the link syncs the same path normally. An unchanged note
-  behind a link keeps its baseline (the Commit does not ask about it, §2.3).
+  Another device without the link syncs the same path normally. A note behind a link
+  keeps its baseline — held — except in the settings folder, or when a rule excludes it
+  (§2.3).
 
 ### Open — how the code behaves now, not decided as intended
 
@@ -1509,12 +1516,16 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   that is a link, an opted-in dot-file that is a link — none sent, and the drain's
   question says no; a note with a baseline now behind a link (a changed note behind a
   folder link, a dead folder link, a real folder replaced by a link, a note replaced by
-  a link or by a dead one, and an unchanged note, which keeps its baseline) — never a
-  change or a deletion; and the cost: an unchanged note lists no folder, a changed one
+  a link or by a dead one, an unchanged note) — never a change or a deletion, its
+  baseline held; the link removed with nothing put back — a deletion for every held
+  note; the folder put back with the same bytes — nothing; a rule beats the link,
+  live or dead — the baseline dropped; the settings folder — dropped, and no deletion
+  once the link goes; and the cost: an unchanged note lists no folder, a changed one
   only the folders on its way. A conflict copy behind a link to an outside folder is
   neither removed by the clean-up (`synthetic-conflicts.test.ts`) nor listed in the
   panel (`diff2/synthetic-detector.test.ts`). `sync2-manager.test.ts` GITKEEP: no `.gitkeep` is written
-  through a folder link, and a recorded one behind a live or dead link is forgotten.
+  through a folder link, and a recorded one behind a live or dead link is held;
+  `gitkeep-plan.test.ts`: held, unless a rule excludes it.
   The test vault's index follows a link as Obsidian's does
   (`mock-obsidian-platform.test.ts`).
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own

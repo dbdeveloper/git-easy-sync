@@ -2477,8 +2477,8 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
 
     // Obsidian's index lists a folder link to outside the vault and every
     // folder behind it (mock-obsidian-platform pins it). The phase never
-    // writes through a link, and a record behind one is forgotten — a
-    // deletion would travel to every device.
+    // writes through a link, and a record behind one is held — kept, never
+    // sent as deleted: it describes what GitHub still has (LINKS.md Б1б).
     const outsideDir = (): string => fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "mgr-gitkeep-ext-")));
     it("🔑 a link to a folder outside the vault: no .gitkeep is written through it", async () => {
       withLog();
@@ -2497,7 +2497,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       }
     });
 
-    it("🔑 a recorded .gitkeep now behind a link — live or dead — is forgotten, never deleted or sent", async () => {
+    it("🔑 a recorded .gitkeep now behind a link — live or dead — is held: kept, never deleted or sent", async () => {
       withLog();
       const ext = outsideDir();
       try {
@@ -2512,8 +2512,8 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
         await manager.commitOnly();
         expect(fs.existsSync(path.join(ext, ".gitkeep"))).toBe(false);
         expect(batchPaths()).toEqual(["added notes/.gitkeep"]);
-        expect(await baselinesRef.get("notes/ext/.gitkeep")).toBeFalsy();
-        expect(await baselinesRef.get("notes/dead/.gitkeep")).toBeFalsy();
+        expect(await baselinesRef.get("notes/ext/.gitkeep")).toBeTruthy();
+        expect(await baselinesRef.get("notes/dead/.gitkeep")).toBeTruthy();
       } finally {
         fs.rmSync(ext, { recursive: true, force: true });
       }

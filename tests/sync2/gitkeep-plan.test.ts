@@ -26,9 +26,11 @@ const plan = (over: Partial<GitkeepPlanInput>) =>
 const rec = (...entries: Array<[string, string]>) => new Map(entries);
 
 describe("planGitkeeps — the table of §3.6.1", () => {
-  it("🔑 a folder that is a link, or behind one: not visited, its record forgotten — never removed", async () => {
+  it("🔑 a folder that is a link, or behind one: not visited, its record HELD — never removed, never forgotten", async () => {
     // `notes/ext` is listed (a link to outside the vault, which Obsidian's
-    // folder list goes through); `notes/dead` is not (a dead link).
+    // folder list goes through); `notes/dead` is not (a dead link). The
+    // records describe what GitHub has (docs/tasks/LINKS.md Б1б), and GitHub
+    // keeps those files until the link itself is sent.
     const linked = async (f: string) => f === "notes/ext" || f.startsWith("notes/ext/") || f === "notes/dead";
     const p = await plan({
       snapshot: ["notes"],
@@ -38,6 +40,19 @@ describe("planGitkeeps — the table of §3.6.1", () => {
     });
     expect(p.visited).toEqual(["notes"]);
     expect(p.add).toEqual(["notes/.gitkeep"]);
+    expect(p.remove).toEqual([]);
+    expect(p.forget).toEqual([]);
+  });
+
+  it("🔑 a rule beats the link: a record behind a link that the rules exclude is forgotten", async () => {
+    const linked = async (f: string) => f === "notes/ext" || f === "notes/dead";
+    const p = await plan({
+      snapshot: ["notes"],
+      folders: ["notes", "notes/ext"],
+      records: rec(["notes/ext/.gitkeep", GITKEEP_SHA], ["notes/dead/.gitkeep", GITKEEP_SHA]),
+      linked,
+      syncable: async (path) => !path.startsWith("notes/ext/") && !path.startsWith("notes/dead/"),
+    });
     expect(p.remove).toEqual([]);
     expect(p.forget.sort()).toEqual(["notes/dead/.gitkeep", "notes/ext/.gitkeep"]);
   });

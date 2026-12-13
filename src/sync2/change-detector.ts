@@ -709,11 +709,17 @@ export default class ChangeDetector {
       // one (link-check.ts) — and only such a file: asking of every file
       // would list every folder of the vault on every Commit. Obsidian's
       // index lists what a link to outside the vault leads to. Behind a
-      // link the file is out of the set: nothing is sent, and Pass 2 drops
-      // its baseline. An unchanged one is not asked; it keeps its baseline,
-      // and the drain — which asks checkSyncable — leaves it alone.
+      // link nothing is sent, and the file is HELD (docs/tasks/LINKS.md
+      // Б1б): seen, its baseline kept, nothing recorded. A baseline
+      // describes what GitHub has, and GitHub keeps the note until the link
+      // itself is sent. An unchanged one is not asked; it keeps its baseline
+      // the same way. The drain — which asks checkSyncable — leaves both
+      // alone. In the settings folder a link stays this device's own (LINKS
+      // Р15), as before: the file is out of the set and Pass 2 drops its
+      // baseline.
       if ((tooLarge || item !== null) && (await this.behindLink(file.path, scope))) {
-        seenIgnored.add(file.path);
+        if (this.inConfigDir(file.path)) seenIgnored.add(file.path);
+        else seenSyncable.add(file.path);
         continue;
       }
       seenSyncable.add(file.path);
@@ -767,9 +773,13 @@ export default class ChangeDetector {
         // Path not in vault at all. Could be deleted, or could have
         // become ignored at a path that no longer exists. Re-check
         // syncability one more time: if ignored, drop silently;
-        // otherwise emit deleted.
+        // otherwise emit deleted. A path the rules exclude is dropped even
+        // behind a link. Behind a link (a dead one too — Obsidian's index
+        // leaves it out) the path is HELD, as in Pass 1: no deletion, the
+        // baseline kept — except in the settings folder (LINKS Р15), where
+        // it is dropped as before.
         if (!(await this.checkSyncable(path, scope))) {
-          removals.push(path);
+          if (this.inConfigDir(path) || !(await this.rulesAllow(path, scope))) removals.push(path);
           continue;
         }
         const gone = await this.changeForGone(path, snap);
@@ -1202,6 +1212,12 @@ export default class ChangeDetector {
     // this device (link-check.ts): the Commit never sends or deletes it,
     // and the drain, asking here, neither writes nor removes it.
     return !(await this.behindLink(path, scope));
+  }
+
+  // In the settings folder, at any depth — where a link stays this
+  // device's own (docs/tasks/LINKS.md Р15).
+  private inConfigDir(path: string): boolean {
+    return path.startsWith(`${this.configDir}/`);
   }
 
   // Is this path a link, or behind one? Asked with the operation's own

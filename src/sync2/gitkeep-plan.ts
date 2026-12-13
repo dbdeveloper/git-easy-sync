@@ -117,10 +117,12 @@ export async function planGitkeeps(input: GitkeepPlanInput): Promise<GitkeepPlan
       const path = gitkeepOf(folder);
       const recorded = input.records.get(path);
       // A folder that is a link, or behind one, is not this vault's:
-      // nothing is written into it, and its record is forgotten — a
-      // deletion would travel to every device.
+      // nothing is written into it, and its record is HELD — kept, never
+      // sent as deleted (docs/tasks/LINKS.md Б1б): it describes what GitHub
+      // has, and GitHub keeps that file until the link itself is sent. A
+      // rule that excludes it still wins (below and in the second loop).
       if (await input.linked(folder)) {
-        if (recorded !== undefined) plan.forget.push(path);
+        if (recorded !== undefined && !(await input.syncable(path))) plan.forget.push(path);
         continue;
       }
       plan.visited.push(folder);
@@ -141,12 +143,14 @@ export async function planGitkeeps(input: GitkeepPlanInput): Promise<GitkeepPlan
       if (existingSet.has(folder)) continue;
       const path = gitkeepOf(folder);
       const recorded = input.records.has(path);
-      // Gone from the list because a link now stands there (Obsidian does
-      // not list a dead one): forgotten, as above, never deleted.
-      if (!(await input.syncable(path)) || (await input.linked(folder))) {
+      // Excluded by the rules: forgotten. Gone from the list because a
+      // link now stands there (Obsidian does not list a dead one): held, as
+      // above — never deleted, never forgotten.
+      if (!(await input.syncable(path))) {
         if (recorded) plan.forget.push(path);
         continue;
       }
+      if (await input.linked(folder)) continue;
       const q = await input.queued(path);
       if (q === null) continue; // its deletion is already queued
       // No record and nothing queued: nothing to take back.

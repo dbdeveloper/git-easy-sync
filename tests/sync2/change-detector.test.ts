@@ -1671,7 +1671,7 @@ describe("a link to a folder, on the computer", () => {
     expect(incomplete).toEqual([]);
   });
 
-  it("🔑 a link into the vault: the files behind it are not listed, and a baseline there is not read as deleted", async () => {
+  it("🔑 a link into the vault: the files behind it are not listed, and a baseline there is held, never read as deleted", async () => {
     await make();
     writeFile(root, "Notes/a.md", "a");
     writeFile(root, ".myconfig/own.md", "o");
@@ -1685,9 +1685,10 @@ describe("a link to a folder, on the computer", () => {
     expect(listed).toContain("Notes/b.md");
     expect(listed).toContain(".myconfig/own.md");
     // Neither the new file nor the old one under the link's name: no
-    // addition, no deletion — the baseline leaves without a word.
+    // addition, no deletion — the baseline is held (docs/tasks/LINKS.md
+    // Б1б): it describes what GitHub has until the link itself is sent.
     expect(listed.filter((p) => p.startsWith(".myconfig/notes/"))).toEqual([]);
-    expect(await store.get(".myconfig/notes/a.md")).toBeUndefined();
+    expect(await store.get(".myconfig/notes/a.md")).toBeDefined();
     expect(incomplete).toEqual([]);
   });
 
@@ -1851,7 +1852,10 @@ describe("an ordinary note and a link, on the computer", () => {
 
   // A note with a baseline that is now behind a link: never a deletion,
   // never a change, and the drain neither writes nor removes it (its
-  // question says no — discovery and the queue's send ask the same).
+  // question says no — discovery and the queue's send ask the same). Its
+  // baseline is HELD — kept, whatever happened behind the link: a record
+  // describes what GitHub has (docs/tasks/LINKS.md Б1б), and GitHub still
+  // has the note until the link itself is sent.
   describe.each([
     {
       name: "a folder link, the note changed behind it",
@@ -1860,7 +1864,6 @@ describe("an ordinary note and a link, on the computer", () => {
         t.linkAt(t.outsideFolder({ "x.md": "changed" }), "Notes/ext");
       },
       path: "Notes/ext/x.md",
-      baselineKept: false,
     },
     {
       name: "a folder link whose target is gone",
@@ -1869,7 +1872,6 @@ describe("an ordinary note and a link, on the computer", () => {
         t.linkAt(path.join(root, "nowhere"), "Notes/ext");
       },
       path: "Notes/ext/x.md",
-      baselineKept: false,
     },
     {
       name: "a real folder replaced by a link",
@@ -1880,7 +1882,6 @@ describe("an ordinary note and a link, on the computer", () => {
         t.linkAt(t.outsideFolder({ "b.md": "someone else's b" }), "Old");
       },
       path: "Old/b.md",
-      baselineKept: false,
     },
     {
       name: "a note replaced by a link to a file outside",
@@ -1891,7 +1892,6 @@ describe("an ordinary note and a link, on the computer", () => {
         t.linkAt(path.join(t.outsideFolder({ "b.md": "other" }), "b.md"), "Notes/b.md");
       },
       path: "Notes/b.md",
-      baselineKept: false,
     },
     {
       name: "a note replaced by a dead link",
@@ -1902,28 +1902,76 @@ describe("an ordinary note and a link, on the computer", () => {
         t.linkAt(path.join(root, "nowhere.md"), "Notes/b.md");
       },
       path: "Notes/b.md",
-      baselineKept: false,
     },
     {
-      // The one state the cost rule leaves: an UNCHANGED note behind a
-      // link is not asked about (asking would list every folder of the
-      // vault on every Commit), so it keeps its baseline — and still
-      // nothing is sent, deleted, or received for it.
+      // An UNCHANGED note behind a link is not even asked about (asking
+      // would list every folder of the vault on every Commit).
       name: "a folder link, the note unchanged since its baseline",
       setup: async (t: { baselineOf: typeof baselineOf; linkAt: typeof linkAt; outsideFolder: typeof outsideFolder }) => {
         t.linkAt(t.outsideFolder({ "x.md": "x" }), "Notes/ext");
         await t.baselineOf("Notes/ext/x.md", "x");
       },
       path: "Notes/ext/x.md",
-      baselineKept: true,
     },
-  ])("🔑 a note with a baseline, now behind a link: $name", ({ setup, path: p, baselineKept }) => {
-    it("no change and no deletion; the drain's question says no", async () => {
+  ])("🔑 a note with a baseline, now behind a link: $name", ({ setup, path: p }) => {
+    it("no change and no deletion, its baseline held; the drain's question says no", async () => {
       await setup({ baselineOf, linkAt, outsideFolder });
       expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
-      expect((await store.get(p)) !== undefined).toBe(baselineKept);
+      expect(await store.get(p)).toBeDefined();
       expect(await syncable(p)).toBe(false);
     });
+  });
+
+  it("🔑 held, then the link removed and nothing put back: a deletion for every held baseline, changed and unchanged alike", async () => {
+    await baselineOf("Notes/ext/x.md", "x", { mtime: 1, size: 1 });
+    const ext = outsideFolder({ "x.md": "changed", "y.md": "y" });
+    linkAt(ext, "Notes/ext");
+    await baselineOf("Notes/ext/y.md", "y"); // its stat read through the link: unchanged
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    fs.unlinkSync(path.join(root, "Notes/ext"));
+    expect(await changes()).toEqual([
+      "added .gitignore",
+      "added Notes/a.md",
+      "deleted Notes/ext/x.md",
+      "deleted Notes/ext/y.md",
+    ]);
+  });
+
+  it("🔑 held, then the link removed and the folder put back with the same bytes: no change", async () => {
+    writeFile(root, "Old/b.md", "b");
+    await baselineOf("Old/b.md", "b");
+    const away = path.join(outsideFolder(), "Old");
+    fs.renameSync(path.join(root, "Old"), away); // a move keeps the stat
+    linkAt(away, "Old");
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    fs.unlinkSync(path.join(root, "Old"));
+    fs.renameSync(away, path.join(root, "Old"));
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get("Old/b.md")).toBeDefined();
+  });
+
+  it("🔑 a rule beats the link: a baseline behind a link — live or dead — that a .gitignore rule also excludes is dropped silently", async () => {
+    writeFile(root, ".gitignore", "!/.editorconfig\n/Notes/ext/x.md\n/Notes/dead/y.md\n");
+    await baselineOf("Notes/ext/x.md", "x", { mtime: 1, size: 1 });
+    await baselineOf("Notes/dead/y.md", "y", { mtime: 1, size: 1 });
+    linkAt(outsideFolder({ "x.md": "changed" }), "Notes/ext"); // listed: Pass 1
+    linkAt(path.join(root, "nowhere"), "Notes/dead"); // not listed: Pass 2
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get("Notes/ext/x.md")).toBeUndefined();
+    expect(await store.get("Notes/dead/y.md")).toBeUndefined();
+  });
+
+  it("🔑 the settings folder stays as it was (LINKS Р15): a baseline behind a link there is dropped silently, never held", async () => {
+    writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
+    expect(await syncable(`${CONFIG_DIR}/snippets/s.css`)).toBe(true); // the rules let it travel
+    await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");
+    const away = path.join(outsideFolder(), "snippets");
+    fs.renameSync(path.join(root, CONFIG_DIR, "snippets"), away);
+    linkAt(away, `${CONFIG_DIR}/snippets`);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeUndefined();
+    fs.unlinkSync(path.join(root, CONFIG_DIR, "snippets"));
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]); // no deletion
   });
 
   it("🔑 the cost: an unchanged note is not asked about; a changed one lists only the folders on its way", async () => {
