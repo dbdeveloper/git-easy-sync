@@ -2519,6 +2519,25 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       }
     });
 
+    it("🔑 a held .gitkeep record, then the link removed and nothing put back: its deletion is recorded", async () => {
+      withLog();
+      const ext = outsideDir();
+      try {
+        mkdir("notes");
+        fs.symlinkSync(ext, path.join(dir, "notes/ext"));
+        await baselinesRef.setMany([{ path: "notes/ext/.gitkeep", baselineSha: EMPTY, mtime: 1, size: 0 }]);
+        manager.markFolder("notes");
+        await manager.commitOnly();
+        expect(batchPaths()).toEqual(["added notes/.gitkeep"]);
+        fs.unlinkSync(path.join(dir, "notes/ext"));
+        manager.markFolder("notes");
+        await manager.commitOnly();
+        expect(batchPaths()).toContain("deleted notes/ext/.gitkeep");
+      } finally {
+        fs.rmSync(ext, { recursive: true, force: true });
+      }
+    });
+
     it("an excluded folder's record is forgotten silently — nothing sent", async () => {
       withLog();
       put(".gitignore", "/secret/\n");

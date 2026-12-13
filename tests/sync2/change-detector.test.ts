@@ -1961,6 +1961,19 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await store.get("Notes/dead/y.md")).toBeUndefined();
   });
 
+  it("🔑 the settings folder, a file replaced by a link to a file: its baseline dropped, never held", async () => {
+    // The folder walk lists the link as a link — never the file it leads to
+    // — so the baseline meets the deletion pass, which drops it there.
+    writeFile(root, ".gitignore", "!/.editorconfig\n!/.obsidian/.x\n");
+    writeFile(root, `${CONFIG_DIR}/.x`, "x");
+    expect(await syncable(`${CONFIG_DIR}/.x`)).toBe(true); // the rules let it travel
+    await baselineOf(`${CONFIG_DIR}/.x`, "x", { mtime: 1, size: 1 });
+    fs.rmSync(path.join(root, CONFIG_DIR, ".x"));
+    linkAt(path.join(outsideFolder({ "x": "other" }), "x"), `${CONFIG_DIR}/.x`);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/.x`)).toBeUndefined();
+  });
+
   it("🔑 the settings folder stays as it was (LINKS Р15): a baseline behind a link there is dropped silently, never held", async () => {
     writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
     expect(await syncable(`${CONFIG_DIR}/snippets/s.css`)).toBe(true); // the rules let it travel

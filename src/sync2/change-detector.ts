@@ -714,12 +714,12 @@ export default class ChangeDetector {
       // describes what GitHub has, and GitHub keeps the note until the link
       // itself is sent. An unchanged one is not asked; it keeps its baseline
       // the same way. The drain — which asks checkSyncable — leaves both
-      // alone. In the settings folder a link stays this device's own (LINKS
-      // Р15), as before: the file is out of the set and Pass 2 drops its
-      // baseline.
+      // alone. No file of the settings folder (where a link stays this
+      // device's own, LINKS Р15) gets here behind a link: Obsidian's index
+      // lists no dot-path, and the folder walk never lists a link nor
+      // enters one — Pass 2 meets such a baseline.
       if ((tooLarge || item !== null) && (await this.behindLink(file.path, scope))) {
-        if (this.inConfigDir(file.path)) seenIgnored.add(file.path);
-        else seenSyncable.add(file.path);
+        seenSyncable.add(file.path);
         continue;
       }
       seenSyncable.add(file.path);
@@ -779,7 +779,8 @@ export default class ChangeDetector {
         // baseline kept — except in the settings folder (LINKS Р15), where
         // it is dropped as before.
         if (!(await this.checkSyncable(path, scope))) {
-          if (this.inConfigDir(path) || !(await this.rulesAllow(path, scope))) removals.push(path);
+          const inSettings = path.startsWith(`${this.configDir}/`);
+          if (inSettings || !(await this.rulesAllow(path, scope))) removals.push(path);
           continue;
         }
         const gone = await this.changeForGone(path, snap);
@@ -1212,12 +1213,6 @@ export default class ChangeDetector {
     // this device (link-check.ts): the Commit never sends or deletes it,
     // and the drain, asking here, neither writes nor removes it.
     return !(await this.behindLink(path, scope));
-  }
-
-  // In the settings folder, at any depth — where a link stays this
-  // device's own (docs/tasks/LINKS.md Р15).
-  private inConfigDir(path: string): boolean {
-    return path.startsWith(`${this.configDir}/`);
   }
 
   // Is this path a link, or behind one? Asked with the operation's own

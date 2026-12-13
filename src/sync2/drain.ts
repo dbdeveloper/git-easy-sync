@@ -1690,7 +1690,8 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // again and gets the same answer; one left empty drops out through
     // the empty-tree check below and is removed like any other. The
     // path's baseline stays: the next full Commit drops it silently, as
-    // for any path that left the set.
+    // for any path that left the set — or, behind a link, holds it
+    // (docs/tasks/LINKS.md Б1б).
     const claimed = await withoutPathsOutOfSet(
       claimedAsQueued,
       deps,

@@ -386,8 +386,9 @@ Each listed file goes through these questions, in order:
 4. A file with a baseline that passes the shortcut (§3.3) is unchanged.
 5. Every other file — new, with a moved size or time, or with something queued — is
    planned to be read, unless, on a computer, it is a link or lies behind one: then it
-   is noted as "seen, excluded" (chapter 2, §2.3). Only these files are asked — and the
-   files of step 3 — so an unchanged vault costs no question to the disk.
+   is *held* — noted as seen, its baseline kept, nothing recorded (chapter 2, §2.3). Only
+   these files are asked — and the files of step 3 — so an unchanged vault costs no
+   question to the disk.
 
 Then the deletions are found, still without reading anything. So before the first
 file is read, the Commit knows how many files it will read, how many bytes they hold
@@ -403,8 +404,10 @@ Every baseline whose path was not seen as synchronized is looked at, except a
   file that leaves the synchronized set is not deleted on GitHub (§2.9); when it
   comes back, the next Commit records it as new (§3.12);
 - **under an opted-in dot-folder whose walk did not finish** → nothing is concluded;
-- **the file is gone, and its path is now excluded** → forgotten, silently; so is one
-  gone because a link now stands where it was, or above it — a dead one included;
+- **the file is gone, and its path is now excluded** → forgotten, silently;
+- **the file is gone because a link now stands where it was, or above it** — a dead one
+  included → *held*: no deletion, the baseline kept (chapter 2, §2.3); in the settings
+  folder it is forgotten, silently;
 - **the file is gone** → its **deletion is recorded**, unless its last recorded state
   already is a deletion: the queue's newest entry for it is a deletion, or, with
   nothing queued, its conflict branch already records the deletion.
