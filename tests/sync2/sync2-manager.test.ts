@@ -1119,6 +1119,40 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     expect(order).not.toContain("plan");
   });
 
+  // The one-file Commit says why it did not commit a file (docs/tasks/LINKS.md
+  // Р23): a .gitignore rule, the file being a link, or a link above it. The
+  // rules are asked first — a path they exclude is "ignored" even behind a link.
+  describe("🔑 a single-file commit says why a file is not committed", () => {
+    let ext: string;
+    beforeEach(() => {
+      ext = fs.realpathSync(mkdtempSync(path.join(tmpdir(), "mgr-commitfile-ext-")));
+      fs.writeFileSync(path.join(ext, "x.md"), "x");
+      fs.mkdirSync(path.join(dir, "Notes"), { recursive: true });
+    });
+    afterEach(() => fs.rmSync(ext, { recursive: true, force: true }));
+
+    it("a .gitignore rule → ignored", async () => {
+      put(".gitignore", "/secret.md\n");
+      put("secret.md", "s");
+      expect(await manager.commitFile("secret.md")).toEqual({ kind: "ignored" });
+    });
+    it("a note behind a folder link → behind-link", async () => {
+      fs.symlinkSync(ext, path.join(dir, "Notes/ext"));
+      expect(await manager.commitFile("Notes/ext/x.md")).toEqual({ kind: "behind-link" });
+    });
+    it("a note that is itself a link — live or dead → link", async () => {
+      fs.symlinkSync(path.join(ext, "x.md"), path.join(dir, "Notes/l.md"));
+      fs.symlinkSync(path.join(dir, "nowhere.md"), path.join(dir, "Notes/dead.md"));
+      expect(await manager.commitFile("Notes/l.md")).toEqual({ kind: "link" });
+      expect(await manager.commitFile("Notes/dead.md")).toEqual({ kind: "link" });
+    });
+    it("a rule beats the link → ignored", async () => {
+      put(".gitignore", "/Notes/ext/\n");
+      fs.symlinkSync(ext, path.join(dir, "Notes/ext"));
+      expect(await manager.commitFile("Notes/ext/x.md")).toEqual({ kind: "ignored" });
+    });
+  });
+
   it("🔑 a commit that produces NO result still closes its notice section", async () => {
     // Field report 2026-10-03: "Committing…" hung on screen after
     // "Sync done" and stayed until the next sync.

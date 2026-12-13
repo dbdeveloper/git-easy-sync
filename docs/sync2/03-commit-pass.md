@@ -207,8 +207,11 @@ finds the repository recorded. What the person reads in each case is in §3.11.
 Commit active file runs the same steps, with these differences:
 
 - **It first asks whether the file is synchronized at all** — before step 1, so
-  under the rules as they were before step 2 restored them. If the file is not, the
-  person reads "File is in git-ignore list" and nothing else happens.
+  under the rules as they were before step 2 restored them. If the file is not,
+  nothing else happens, and the person reads why: "File is in git-ignore list" when a
+  `.gitignore` rule excludes it (asked first, so a rule wins over a link), "File is
+  behind a link - not synced" when a folder above it is a link, "File is a link - not
+  synced" when the file itself is one (chapter 2, §2.3).
 - **Its forbidden-name rename (§3.5) concerns only this file.**
 - **It writes no `.gitkeep` files, and finds no deletion except of this file.**
 

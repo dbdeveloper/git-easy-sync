@@ -4621,6 +4621,13 @@ export default class GitHubSyncPlugin extends Plugin {
       if (outcome.kind === "ignored") {
         this.logger?.warn("commit-file: the file is ignored by .gitignore — not committed", { path });
         new Notice("File is in git-ignore list", 6000);
+      } else if (outcome.kind === "behind-link") {
+        // docs/tasks/LINKS.md Р23 — the owner's words.
+        this.logger?.warn("commit-file: the file is behind a link — not committed", { path });
+        new Notice("File is behind a link - not synced", 6000);
+      } else if (outcome.kind === "link") {
+        this.logger?.warn("commit-file: the file is a link — not committed", { path });
+        new Notice("File is a link - not synced", 6000);
       }
       // No own notice for "no-change" / "committed" (owner, 2026-10-10): the
       // commit pass already says "Nothing to commit" / "Committed 1 file" —

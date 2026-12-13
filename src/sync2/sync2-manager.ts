@@ -672,21 +672,28 @@ export class Sync2Manager {
     path: string,
   ): Promise<
     | { kind: "ignored" }
+    | { kind: "link" }
+    | { kind: "behind-link" }
     | { kind: "no-change" }
     | { kind: "committed"; count: number }
   > {
     this.deps.logger.info("Sync2 commitFile start", { path });
     // Establish this operation's dot-space scope before asking about a
     // path — checkSyncable fails loud without it (DOT-FILES §5), and
-    // this gate runs before runCommitPass gets a chance to do it.
+    // this gate runs before runCommitPass gets a chance to do it. Not
+    // synchronized: say why — a rule, the file being a link, or a link
+    // above it (docs/tasks/LINKS.md Р23).
     const scope = await this.deps.detector.beginScan();
-    let syncable: boolean;
+    let refused: "rules" | "link" | "behind-link" | null = null;
     try {
-      syncable = await this.deps.detector.checkSyncable(path, scope);
+      if (!(await this.deps.detector.checkSyncable(path, scope))) {
+        refused = await this.deps.detector.notSyncableBecause(path, scope);
+      }
     } finally {
       this.deps.detector.endScan(scope);
     }
-    if (!syncable) return { kind: "ignored" };
+    if (refused === "rules") return { kind: "ignored" };
+    if (refused !== null) return { kind: refused };
     const count = await this.runCommitPass(path);
     return count > 0 ? { kind: "committed", count } : { kind: "no-change" };
   }

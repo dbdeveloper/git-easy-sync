@@ -676,6 +676,20 @@ describe("the tracked-conflict reminder is for sending, not for Commit", () => {
     expect((p.sync2Manager as { commitFile: ReturnType<typeof vi.fn> }).commitFile).toHaveBeenCalledTimes(1);
   });
 
+  // docs/tasks/LINKS.md Р23 — the words the owner chose.
+  it.each([
+    ["ignored", "File is in git-ignore list"],
+    ["behind-link", "File is behind a link - not synced"],
+    ["link", "File is a link - not synced"],
+  ])("🔑 Commit current file, not committed (%s) → the Notice says why", async (kind, text) => {
+    const { plugin } = makeGate(fx.vault, fx.store);
+    const p = withEntryPoints(plugin);
+    (p.sync2Manager as { commitFile: ReturnType<typeof vi.fn> }).commitFile.mockResolvedValueOnce({ kind });
+    clearRecordedNotices();
+    await p.commitFile();
+    expect(recordedNotices.map((n) => n.message)).toEqual([text]);
+  });
+
   it("🔑 [Commit] is still stopped by a .gitignore in conflict", async () => {
     writeFile(fx.root, ".gitignore", ".*\n");
     writeFile(fx.root, ".gitignore.conflict-from-Old gitignore files-2026-09-28T10-00-00Z", "proposed\n");

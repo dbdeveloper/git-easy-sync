@@ -1215,6 +1215,17 @@ export default class ChangeDetector {
     return !(await this.behindLink(path, scope));
   }
 
+  // Why checkSyncable said no — for the one-file Commit's message
+  // (docs/tasks/LINKS.md Р23). Asked only after a "no": the rules first (a
+  // path they exclude is "rules" even behind a link), then whether a folder
+  // above the path is a link; otherwise the path itself is one.
+  async notSyncableBecause(path: string, scope: ScanScope): Promise<"rules" | "link" | "behind-link"> {
+    if (!(await this.rulesAllow(path, scope))) return "rules";
+    const slash = path.lastIndexOf("/");
+    if (slash > 0 && (await this.behindLink(path.slice(0, slash), scope))) return "behind-link";
+    return "link";
+  }
+
   // Is this path a link, or behind one? Asked with the operation's own
   // check, so each folder on the way is listed once per operation. No
   // scope — or one that has ended — and a phone have nothing to ask.
