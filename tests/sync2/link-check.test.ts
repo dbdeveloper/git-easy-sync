@@ -298,3 +298,47 @@ describe("in the settings folder a link counts as the vault's own", () => {
     expect(desktopLister(vault)).toBeNull();
   });
 });
+
+// The loop rule is the only thing that ends a walk behind a followed link
+// (the walks have no depth cap). It compares real paths, so it must hold
+// when the vault's own path is not its real path (macOS: /var is a link to
+// /private/var) and when a link spells the vault in another letter case,
+// in another Unicode form, or relatively. Node's fs.promises.realpath
+// (the OS's realpath) returns the stored spelling on macOS — checked
+// 2026-12-14; the synchronous JS realpath does not fold the case.
+describe("the settings folder: the loop rule holds whatever spelling reaches the vault", () => {
+  let base: string;
+  let unresolved: string;
+  let v: import("obsidian").Vault;
+  beforeEach(() => {
+    base = fs.mkdtempSync(path.join(os.tmpdir(), "link-unres-")); // NOT realpath'd
+    unresolved = path.join(base, "VaultЙ");
+    fs.mkdirSync(path.join(unresolved, ".obsidian"), { recursive: true });
+    v = new Vault(unresolved) as unknown as import("obsidian").Vault;
+  });
+  afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+  it("🔑 the vault reached through an unresolved path, another letter case, another Unicode form, or relatively: each stays a link", async () => {
+    const at = (n: string): string => path.join(unresolved, ".obsidian", n);
+    fs.symlinkSync(unresolved, at("plain"));
+    fs.symlinkSync(fs.realpathSync(unresolved), at("real"));
+    fs.symlinkSync("../..", at("relative"));
+    fs.symlinkSync("..", at("relative-self"));
+    if (process.platform === "darwin") {
+      fs.symlinkSync(unresolved.replace("VaultЙ", "vaultй"), at("case"));
+      fs.symlinkSync(unresolved.normalize("NFD"), at("nfd"));
+    }
+    const listing = await listFolder(v, ".obsidian");
+    expect(listing.folders).toEqual([]);
+    expect(listing.files).toEqual([]);
+    expect(listing.links.length).toBe(process.platform === "darwin" ? 6 : 4);
+  });
+
+  it("a relative link to a folder outside the vault is followed like an absolute one", async () => {
+    fs.mkdirSync(path.join(base, "shared"));
+    fs.writeFileSync(path.join(base, "shared/s.css"), "s");
+    fs.symlinkSync("../../shared", path.join(unresolved, ".obsidian/snippets"));
+    expect((await listFolder(v, ".obsidian")).folders).toEqual([".obsidian/snippets"]);
+    expect((await listFolder(v, ".obsidian/snippets")).files).toEqual([".obsidian/snippets/s.css"]);
+  });
+});
