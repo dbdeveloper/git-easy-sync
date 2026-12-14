@@ -1997,6 +1997,16 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await store.get(`${CONFIG_DIR}/.x`)).toBeDefined();
   });
 
+  it("🔑 the settings folder, a link to a file in the vault — as the devices' build recorded it: no change; its target edited: modified", async () => {
+    writeFile(root, ".gitignore", "!/.editorconfig\n!/.obsidian/.x\n");
+    writeFile(root, "Notes/x.txt", "x");
+    linkAt(path.join(root, "Notes/x.txt"), `${CONFIG_DIR}/.x`);
+    await baselineOf(`${CONFIG_DIR}/.x`, "x");
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md", "added Notes/x.txt"]);
+    fs.writeFileSync(path.join(root, "Notes/x.txt"), "edited");
+    expect(await changes()).toContain(`modified ${CONFIG_DIR}/.x`);
+  });
+
   it("🔑 the settings folder, a folder moved outside the vault and linked back — as the devices' build recorded it: no change, no baseline lost; the link removed: its files deleted", async () => {
     writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
     await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");

@@ -203,18 +203,30 @@ describe("in the settings folder a link counts as the vault's own", () => {
     });
   });
 
-  it("🔑 a dead link, a link into the vault, to the vault root or to a folder holding the vault: each stays a link", async () => {
+  it("🔑 a dead link, a link to a folder in the vault, to the vault root or to a folder holding the vault: each stays a link", async () => {
     put("Notes/a.md");
     link(path.join(root, "nowhere"), `${S}/dead`);
+    link(path.join(root, "nowhere.css"), `${S}/dead.css`);
     link(path.join(root, "Notes"), `${S}/notes`);
-    link(path.join(root, "Notes/a.md"), `${S}/a.md`);
     link(root, `${S}/up`);
     link(path.dirname(root), `${S}/above`);
     link(path.join(root, S), `${S}/self`);
     expect(sorted(await listFolder(vault, S))).toEqual({
       files: [],
       folders: [],
-      links: [`${S}/a.md`, `${S}/above`, `${S}/dead`, `${S}/notes`, `${S}/self`, `${S}/up`].sort(),
+      links: [`${S}/above`, `${S}/dead`, `${S}/dead.css`, `${S}/notes`, `${S}/self`, `${S}/up`].sort(),
+    });
+  });
+
+  it("🔑 a live link to a file is followed wherever it leads — into the vault too: a file cannot loop (as on the devices' build)", async () => {
+    put("Notes/a.md");
+    put(`${S}/themes/t.css`);
+    link(path.join(root, "Notes/a.md"), `${S}/a.md`);
+    link(path.join(root, S, "themes/t.css"), `${S}/t.css`);
+    expect(sorted(await listFolder(vault, S))).toEqual({
+      files: [`${S}/a.md`, `${S}/t.css`],
+      folders: [`${S}/themes`],
+      links: [],
     });
   });
 

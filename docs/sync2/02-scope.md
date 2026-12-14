@@ -348,9 +348,10 @@ ask about: Obsidian's listing there keeps only files and folders.
 as the vault's own file or folder: the listing reports it as a file or a folder, the
 walk enters it, and its content travels as ordinary files; on another device it is an
 ordinary file or folder, never a link. Only a link the computer can follow safely: its
-target is there, and its real path neither lies inside nor holds the real path of the
-vault root or of any folder above the link. That leaves out a second name for a folder
-of the vault and every loop, at any depth behind a followed link. Any other link there
+target is there, and — for a link to a folder — its real path neither lies inside nor
+holds the real path of the vault root or of any folder above the link. That leaves out a
+second name for a folder of the vault and every loop, at any depth behind a followed
+link. A link to a file cannot loop and is followed wherever it leads. Any other link there
 stays a link, and what lies behind it is held as above: a dead one keeps its baselines,
 sends and deletes nothing, and the drain writes nothing through it; when its target
 comes back unchanged, there is nothing to send. A followed link whose target is there
