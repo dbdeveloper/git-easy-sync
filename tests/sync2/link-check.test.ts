@@ -172,3 +172,117 @@ describe("createLinkCheck — is a path a link, or behind one?", () => {
     expect([...list.asked].sort()).toEqual(["", "a", "a/b"]);
   });
 });
+
+// The settings folder is the one exception (owner, 2026-12-14): a link in
+// it — to a file or a folder, and the settings folder itself — counts as
+// the vault's own file or folder, as the build on the owner's devices
+// treats it. Its content travels as ordinary files; on another device it
+// is an ordinary file or folder. A link the computer cannot follow safely
+// stays a link: a dead one, one back into the vault (a second name for a
+// vault folder), one that holds the vault (a loop) — and behind a
+// followed link the same rule applies at every level.
+describe("in the settings folder a link counts as the vault's own", () => {
+  const S = ".obsidian";
+
+  it("🔑 a live link to a file or a folder outside the vault is listed as a file or a folder, never as a link", async () => {
+    fs.mkdirSync(path.join(outside, "snips"));
+    fs.writeFileSync(path.join(outside, "snips/s.css"), "s");
+    fs.writeFileSync(path.join(outside, "x.json"), "{}");
+    link(path.join(outside, "snips"), `${S}/snippets`);
+    link(path.join(outside, "x.json"), `${S}/x.json`);
+    put(`${S}/app.json`, "{}");
+    expect(sorted(await listFolder(vault, S))).toEqual({
+      files: [`${S}/app.json`, `${S}/x.json`],
+      folders: [`${S}/snippets`],
+      links: [],
+    });
+    expect(sorted(await listFolder(vault, `${S}/snippets`))).toEqual({
+      files: [`${S}/snippets/s.css`],
+      folders: [],
+      links: [],
+    });
+  });
+
+  it("🔑 a dead link, a link into the vault, to the vault root or to a folder holding the vault: each stays a link", async () => {
+    put("Notes/a.md");
+    link(path.join(root, "nowhere"), `${S}/dead`);
+    link(path.join(root, "Notes"), `${S}/notes`);
+    link(path.join(root, "Notes/a.md"), `${S}/a.md`);
+    link(root, `${S}/up`);
+    link(path.dirname(root), `${S}/above`);
+    link(path.join(root, S), `${S}/self`);
+    expect(sorted(await listFolder(vault, S))).toEqual({
+      files: [],
+      folders: [],
+      links: [`${S}/a.md`, `${S}/above`, `${S}/dead`, `${S}/notes`, `${S}/self`, `${S}/up`].sort(),
+    });
+  });
+
+  it("🔑 behind a followed link the same rule holds: a loop, or a link back into the vault, stays a link", async () => {
+    fs.mkdirSync(path.join(outside, "plug"));
+    fs.writeFileSync(path.join(outside, "plug/main.js"), "m");
+    fs.symlinkSync(path.join(outside, "plug"), path.join(outside, "plug/again"));
+    fs.symlinkSync(outside, path.join(outside, "plug/parent"));
+    fs.symlinkSync(root, path.join(outside, "plug/vault"));
+    fs.mkdirSync(path.join(outside, "other"));
+    fs.symlinkSync(path.join(outside, "other"), path.join(outside, "plug/sibling"));
+    link(path.join(outside, "plug"), `${S}/plugins/foo`);
+    const p = `${S}/plugins/foo`;
+    expect(sorted(await listFolder(vault, p))).toEqual({
+      files: [`${p}/main.js`],
+      // A folder outside the vault that holds none of the folders above it
+      // is followed at any depth.
+      folders: [`${p}/sibling`],
+      links: [`${p}/again`, `${p}/parent`, `${p}/vault`],
+    });
+  });
+
+  it("🔑 the settings folder itself, a link to a folder outside the vault: the root lists it as a folder", async () => {
+    fs.rmSync(path.join(root, S), { recursive: true, force: true });
+    fs.mkdirSync(path.join(outside, "cfg"));
+    fs.writeFileSync(path.join(outside, "cfg/app.json"), "{}");
+    link(path.join(outside, "cfg"), S);
+    link(outside, "ext");
+    expect(sorted(await listFolder(vault, ""))).toEqual({ files: [], folders: [S], links: ["ext"] });
+    expect((await listFolder(vault, S)).files).toEqual([`${S}/app.json`]);
+  });
+
+  it("🔑 outside the settings folder nothing changes: the same link elsewhere, or in a folder whose name only starts the same, stays a link", async () => {
+    link(outside, "Notes/ext");
+    link(outside, ".myconfig/ext");
+    link(outside, `${S}-old/ext`);
+    expect((await listFolder(vault, "Notes")).links).toEqual(["Notes/ext"]);
+    expect((await listFolder(vault, ".myconfig")).links).toEqual([".myconfig/ext"]);
+    expect((await listFolder(vault, `${S}-old`)).links).toEqual([`${S}-old/ext`]);
+  });
+
+  it("🔑 the check agrees: behind a followed link is not behind a link — a path there now or not yet; behind a dead one is", async () => {
+    fs.mkdirSync(path.join(outside, "plug"));
+    fs.writeFileSync(path.join(outside, "plug/main.js"), "m");
+    fs.writeFileSync(path.join(outside, "x.json"), "{}");
+    link(path.join(outside, "plug"), `${S}/plugins/foo`);
+    link(path.join(outside, "x.json"), `${S}/x.json`);
+    link(path.join(root, "nowhere"), `${S}/plugins/dead`);
+    const c = createLinkCheck(desktopLister(vault) as ListFolder);
+    expect(await c.behind(`${S}/plugins/foo`)).toBe(false);
+    expect(await c.behind(`${S}/plugins/foo/main.js`)).toBe(false);
+    expect(await c.behind(`${S}/plugins/foo/new/data.json`)).toBe(false);
+    expect(await c.behind(`${S}/x.json`)).toBe(false);
+    expect(await c.behind(`${S}/plugins/dead`)).toBe(true);
+    expect(await c.behind(`${S}/plugins/dead/main.js`)).toBe(true);
+  });
+
+  it("a followed link is not logged as skipped; a dead one in the settings folder is", async () => {
+    const lines: string[] = [];
+    logSkippedLinksWith((l) => lines.push(l));
+    link(outside, `${S}/ext`);
+    link(path.join(root, "nowhere"), `${S}/dead`);
+    await listFolder(vault, S);
+    expect(lines).toEqual([`${S}/dead`]);
+  });
+
+  it("on a phone the listing is Obsidian's own, as before", async () => {
+    setMockPlatform("mobile");
+    expect(desktopLister(vault)).toBeNull();
+  });
+});

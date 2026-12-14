@@ -201,6 +201,59 @@ describe("AtomicWriteRecovery.sweep", () => {
     }
   });
 
+  // The settings folder (owner, 2026-12-14): a link to a folder outside the
+  // vault counts as the vault's own folder (link-check.ts), so a write cut
+  // short in it is the vault's own and is finished like any other.
+  it("🔑 the settings folder: a followed link is entered, and a write cut short behind it is cleaned", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "sweep-out-")));
+    try {
+      fs.writeFileSync(path.join(outside, "main.js"), "m");
+      fs.writeFileSync(path.join(outside, "main.ges-tmp.js"), "half");
+      fs.mkdirSync(path.join(f.root, ".obsidian/plugins"), { recursive: true });
+      fs.symlinkSync(outside, path.join(f.root, ".obsidian/plugins/foo"));
+      const recovery = new AtomicWriteRecovery(f.vault as unknown as import("obsidian").Vault, f.store);
+      const result = await recovery.sweep();
+      expect(result.cleaned).toBe(1);
+      expect(fs.existsSync(path.join(outside, "main.ges-tmp.js"))).toBe(false);
+      expect(fs.readFileSync(path.join(outside, "main.js"), "utf8")).toBe("m");
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("🔑 the settings folder: a write behind a followed link lands in the folder it leads to; the link stays", async () => {
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "write-out-")));
+    try {
+      fs.writeFileSync(path.join(outside, "main.js"), "v1");
+      fs.mkdirSync(path.join(f.root, ".obsidian/plugins"), { recursive: true });
+      fs.symlinkSync(outside, path.join(f.root, ".obsidian/plugins/foo"));
+      await atomicWriteFile(f.vault as unknown as import("obsidian").Vault, ".obsidian/plugins/foo/main.js", bytesOf("v2"));
+      await atomicWriteFile(f.vault as unknown as import("obsidian").Vault, ".obsidian/plugins/foo/new.js", bytesOf("n"));
+      expect(fs.readFileSync(path.join(outside, "main.js"), "utf8")).toBe("v2");
+      expect(fs.readFileSync(path.join(outside, "new.js"), "utf8")).toBe("n");
+      expect(fs.lstatSync(path.join(f.root, ".obsidian/plugins/foo")).isSymbolicLink()).toBe(true);
+      expect(fs.readdirSync(outside).sort()).toEqual(["main.js", "new.js"]);
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("the settings folder: a write to a path that is itself a link to a file puts a plain file there; the file it led to is untouched (as on the devices' build)", async () => {
+    // Writing into the file the link leads to is a later step (LINKS §7);
+    // until then the write does what the build on the owner's devices does.
+    const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "write-out-")));
+    try {
+      fs.writeFileSync(path.join(outside, "x.json"), "old");
+      fs.symlinkSync(path.join(outside, "x.json"), path.join(f.root, ".obsidian/x.json"));
+      await atomicWriteFile(f.vault as unknown as import("obsidian").Vault, ".obsidian/x.json", bytesOf("new"));
+      expect(fs.lstatSync(path.join(f.root, ".obsidian/x.json")).isSymbolicLink()).toBe(false);
+      expect(readText(f.root, ".obsidian/x.json")).toBe("new");
+      expect(fs.readFileSync(path.join(outside, "x.json"), "utf8")).toBe("old");
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("only .ges-bak (no original): restored to canonical path", async () => {
     // Crash between step 2 (rename → bak) and step 3 (rename tmp →
     // file): backup is the only intact copy.

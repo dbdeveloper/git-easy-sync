@@ -714,10 +714,11 @@ export default class ChangeDetector {
       // describes what GitHub has, and GitHub keeps the note until the link
       // itself is sent. An unchanged one is not asked; it keeps its baseline
       // the same way. The drain — which asks checkSyncable — leaves both
-      // alone. No file of the settings folder (where a link stays this
-      // device's own, LINKS Р15) gets here behind a link: Obsidian's index
-      // lists no dot-path, and the folder walk never lists a link nor
-      // enters one — Pass 2 meets such a baseline.
+      // alone. No file of the settings folder gets here behind a link:
+      // Obsidian's index lists no dot-path, and the folder walk enters only
+      // the links there the computer follows (link-check.ts) — what lies
+      // behind those is the vault's own, not behind a link — so Pass 2
+      // meets the baseline behind any other link.
       if ((tooLarge || item !== null) && (await this.behindLink(file.path, scope))) {
         seenSyncable.add(file.path);
         continue;
@@ -776,11 +777,11 @@ export default class ChangeDetector {
         // otherwise emit deleted. A path the rules exclude is dropped even
         // behind a link. Behind a link (a dead one too — Obsidian's index
         // leaves it out) the path is HELD, as in Pass 1: no deletion, the
-        // baseline kept — except in the settings folder (LINKS Р15), where
-        // it is dropped as before.
+        // baseline kept. In the settings folder only a link the computer
+        // does not follow gets here (a dead one, one back into the vault —
+        // link-check.ts); it is held the same way.
         if (!(await this.checkSyncable(path, scope))) {
-          const inSettings = path.startsWith(`${this.configDir}/`);
-          if (inSettings || !(await this.rulesAllow(path, scope))) removals.push(path);
+          if (!(await this.rulesAllow(path, scope))) removals.push(path);
           continue;
         }
         const gone = await this.changeForGone(path, snap);

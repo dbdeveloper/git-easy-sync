@@ -2193,6 +2193,25 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(committed()).toEqual(["Проєкти ［2024］/a.md"]);
     });
 
+    it("🔑 … in the settings folder, a followed link with a forbidden name: its synced files move, the link stays (removed only as a link)", async () => {
+      // In the settings folder a link to a folder outside the vault counts
+      // as the vault's own folder (link-check.ts), so its files move like
+      // any others — but the emptied "folder" is a link (LINKS Б5).
+      wireFullScan();
+      const ext = fs.realpathSync(fs.mkdtempSync(path.join(tmpdir(), "mgr-ext-")));
+      try {
+        fs.writeFileSync(path.join(ext, "a.css"), "a");
+        fs.mkdirSync(path.join(dir, CONFIG_DIR), { recursive: true });
+        fs.symlinkSync(ext, path.join(dir, CONFIG_DIR, "snippets [old]"));
+        await manager.commitOnly();
+        expect(fs.readFileSync(path.join(dir, CONFIG_DIR, "snippets ［old］/a.css"), "utf8")).toBe("a");
+        expect(fs.lstatSync(path.join(dir, CONFIG_DIR, "snippets [old]")).isSymbolicLink()).toBe(true);
+        expect(fs.statSync(ext).isDirectory()).toBe(true);
+      } finally {
+        fs.rmSync(ext, { recursive: true, force: true });
+      }
+    });
+
     it("🔑 … a file .gitignore keeps out of sync stays where it is, and so does its folder", async () => {
       wireFullScan();
       put(".gitignore", "secret.md\n");

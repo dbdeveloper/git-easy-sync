@@ -38,7 +38,7 @@ import {
 } from "./plugin-update-bootloader";
 import { refuseIfRetired } from "./live-drains";
 import { removeIfPresent } from "./cross-platform";
-import { listFolder as listOwnFolder } from "./link-check";
+import { isLinkOnDisk, listFolder as listOwnFolder } from "./link-check";
 
 export interface VaultFileReaderDeps {
   vault: Vault;
@@ -251,6 +251,9 @@ export function makeVaultFileReader(
     async removeFolderIfEmpty(folder) {
       refuseIfRetired();
       const normalized = normalizePath(folder);
+      // A followed link in the settings folder is listed as a folder
+      // (link-check.ts); it stays, and so does its folder (LINKS Б5).
+      if (await isLinkOnDisk(deps.vault, normalized)) return false;
       const { files, folders, links } = await listOwnFolder(deps.vault, normalized);
       if (files.length + folders.length + links.length > 0) return false;
       await deps.vault.adapter.rmdir(normalized, true);

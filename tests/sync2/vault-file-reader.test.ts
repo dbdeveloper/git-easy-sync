@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import * as path from "path";
-import { lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { Vault, setMockPlatform } from "../../mock-obsidian";
 import { makeVaultFileReader } from "../../src/sync2/vault-file-reader";
@@ -219,6 +219,26 @@ describe.each([{ platform: "desktop" as const }, { platform: "mobile" as const }
         expect(lstatSync(path.join(dir, "a/dead")).isSymbolicLink()).toBe(true);
         expect(await r.removeFolderIfEmpty!("b")).toBe(false);
         expect(readFileSync(path.join(outside, "keep.md"), "utf8")).toBe("k");
+      } finally {
+        rmSync(outside, { recursive: true, force: true });
+      }
+    });
+
+    it.runIf(platform === "desktop")("🔑 the settings folder: a followed link whose last file went is never removed — the link and its folder stay", async () => {
+      // In the settings folder a link to a folder outside the vault counts
+      // as the vault's own folder (link-check.ts), so the drain deletes the
+      // files in it and the sweep looks at it like any emptied folder. A
+      // link is removed only as a link, never by a folder removal (LINKS Б5).
+      const outside = mkdtempSync(path.join(tmpdir(), "vfr-out-"));
+      try {
+        mkdirSync(path.join(dir, ".obsidian/plugins"), { recursive: true });
+        symlinkSync(outside, path.join(dir, ".obsidian/plugins/foo"));
+        const r = reader();
+        expect(await r.listFolder!(".obsidian/plugins")).toEqual(["foo"]);
+        expect(await r.listFolder!(".obsidian/plugins/foo")).toEqual([]);
+        expect(await r.removeFolderIfEmpty!(".obsidian/plugins/foo")).toBe(false);
+        expect(lstatSync(path.join(dir, ".obsidian/plugins/foo")).isSymbolicLink()).toBe(true);
+        expect(lstatSync(outside).isDirectory()).toBe(true);
       } finally {
         rmSync(outside, { recursive: true, force: true });
       }

@@ -621,7 +621,10 @@ describe("the restore pass over a DYNAMIC file set (DOT-FILES §3.1.2)", () => {
     fs.rmSync(off.root, { recursive: true, force: true });
   });
 
-  it("🔑 a plugin folder that is a link is never written through", async () => {
+  it("🔑 a plugin folder that is a link to a folder outside the vault is the vault's own: its .gitignore is kept in shape like any other", async () => {
+    // Owner, 2026-12-14: in the settings folder a link counts as the
+    // vault's own folder (link-check.ts). The Commit walks it, so its
+    // silencer must be there too, or its files would travel.
     const off = fixture(false);
     const outside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "inv-out-")));
     try {
@@ -629,9 +632,23 @@ describe("the restore pass over a DYNAMIC file set (DOT-FILES §3.1.2)", () => {
       fs.mkdirSync(path.join(off.root, CONFIG_DIR, "plugins"), { recursive: true });
       fs.symlinkSync(outside, path.join(off.root, CONFIG_DIR, "plugins", "linked"));
       await off.inv.enforce();
-      expect(fs.readFileSync(path.join(outside, ".gitignore"), "utf8")).toBe("*.map\n");
+      expect(fs.readFileSync(path.join(outside, ".gitignore"), "utf8")).toContain(foreignSilencerComment(null));
     } finally {
       fs.rmSync(outside, { recursive: true, force: true });
+      fs.rmSync(off.root, { recursive: true, force: true });
+    }
+  });
+
+  it("🔑 a plugin folder that is a link back into the vault is never written through", async () => {
+    const off = fixture(false);
+    try {
+      fs.mkdirSync(path.join(off.root, "Elsewhere"), { recursive: true });
+      fs.writeFileSync(path.join(off.root, "Elsewhere", ".gitignore"), "*.map\n");
+      fs.mkdirSync(path.join(off.root, CONFIG_DIR, "plugins"), { recursive: true });
+      fs.symlinkSync(path.join(off.root, "Elsewhere"), path.join(off.root, CONFIG_DIR, "plugins", "linked"));
+      await off.inv.enforce();
+      expect(fs.readFileSync(path.join(off.root, "Elsewhere", ".gitignore"), "utf8")).toBe("*.map\n");
+    } finally {
       fs.rmSync(off.root, { recursive: true, force: true });
     }
   });

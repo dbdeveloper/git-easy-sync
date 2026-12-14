@@ -71,7 +71,7 @@ import type { TrashHooks } from "./trash-hooks";
 import { normalizePath } from "obsidian";
 import { clearProgress, progressFilePath, replayProgress } from "./vault-step-progress";
 import { enterDrain, isRetiredCopy, leaveDrain, refuseIfRetired } from "./live-drains";
-import { listFolder } from "./link-check";
+import { isLinkOnDisk, listFolder } from "./link-check";
 
 // ── DrainStatus (unchanged shape — the Settings tab renders it) ─────
 
@@ -1844,6 +1844,9 @@ export class Sync2Manager {
     let folder = oldPath.slice(0, Math.max(0, oldPath.lastIndexOf("/")));
     while (folder !== "" && needsSanitization(folder)) {
       if (!(await adapter.exists(folder))) break;
+      // A followed link in the settings folder is listed as a folder
+      // (link-check.ts); it stays (LINKS Б5).
+      if (await isLinkOnDisk(this.deps.vault, folder)) break;
       // The walks' own listing (link-check.ts): a link left here keeps
       // the folder, and a dead one does not fail the look.
       const { files, folders, links } = await listFolder(this.deps.vault, folder);

@@ -439,8 +439,8 @@ given with the step.
    staged copies carry no marker and the sweep drops a staged copy without one.
 9. **The sweep of interrupted writes** walks the whole vault, dot folders included,
    and resolves every staged copy, backup and marker the crash-safe write left
-   (§6.3). On a computer it never goes through a link, and a dead one hides nothing
-   (chapter 2 §2.3). Plugins whose files it finished are reloaded.
+   (§6.3). On a computer it goes through no link but one the settings folder follows,
+   and a dead one hides nothing (chapter 2 §2.3). Plugins whose files it finished are reloaded.
 10. **A conflict-copy replacement that was cut off is finished or undone** (§5.5) —
     after the sweep, so that the copies it checks are whole.
 11. **The records are checked for "Plugin data damaged"** (§6.8). If they are, a

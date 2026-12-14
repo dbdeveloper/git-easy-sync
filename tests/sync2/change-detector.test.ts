@@ -1743,6 +1743,27 @@ describe("a link to a folder, on the computer", () => {
     expect(await paths()).toEqual([".gitignore", ".myconfig/й/b.md", "Notes/a.md"]);
   });
 
+  it("🔑 the settings folder: a link to the vault root, to the settings folder itself, and a loop behind a followed link — each file listed once, the walk finishes", async () => {
+    await make();
+    writeFile(root, `${CONFIG_DIR}/app.json`, "{}");
+    writeFile(root, "Notes/a.md", "a");
+    const ext = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ges-ext-")));
+    outside.push(ext);
+    fs.writeFileSync(path.join(ext, "s.css"), "s");
+    fs.symlinkSync(ext, path.join(ext, "loop"), "dir");
+    fs.symlinkSync(root, path.join(ext, "vault"), "dir");
+    link(ext, `${CONFIG_DIR}/snippets`);
+    link(root, `${CONFIG_DIR}/up`);
+    link(path.join(root, CONFIG_DIR), `${CONFIG_DIR}/self`);
+    expect(await paths()).toEqual([
+      ".gitignore",
+      `${CONFIG_DIR}/app.json`,
+      `${CONFIG_DIR}/snippets/s.css`,
+      "Notes/a.md",
+    ]);
+    expect(incomplete).toEqual([]);
+  });
+
   it("🔑 a link whose target is gone: the walk finishes, the link is passed by, nothing is read as deleted", async () => {
     // Obsidian's own list stats every entry with no try, so one dead link
     // fails the listing of its folder (mock-obsidian-platform pins it);
@@ -1961,30 +1982,91 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await store.get("Notes/dead/y.md")).toBeUndefined();
   });
 
-  it("🔑 the settings folder, a file replaced by a link to a file: its baseline dropped, never held", async () => {
-    // The folder walk lists the link as a link — never the file it leads to
-    // — so the baseline meets the deletion pass, which drops it there.
+  // The settings folder (owner, 2026-12-14): a link there counts as the
+  // vault's own file or folder (link-check.ts), as on the owner's devices.
+  // Its content travels as ordinary files; a dead one is HELD.
+
+  it("🔑 the settings folder, a file replaced by a link to a file outside the vault: the link's content travels as the file's", async () => {
     writeFile(root, ".gitignore", "!/.editorconfig\n!/.obsidian/.x\n");
     writeFile(root, `${CONFIG_DIR}/.x`, "x");
-    expect(await syncable(`${CONFIG_DIR}/.x`)).toBe(true); // the rules let it travel
     await baselineOf(`${CONFIG_DIR}/.x`, "x", { mtime: 1, size: 1 });
     fs.rmSync(path.join(root, CONFIG_DIR, ".x"));
     linkAt(path.join(outsideFolder({ "x": "other" }), "x"), `${CONFIG_DIR}/.x`);
-    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
-    expect(await store.get(`${CONFIG_DIR}/.x`)).toBeUndefined();
+    expect(await syncable(`${CONFIG_DIR}/.x`)).toBe(true);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md", `modified ${CONFIG_DIR}/.x`]);
+    expect(await store.get(`${CONFIG_DIR}/.x`)).toBeDefined();
   });
 
-  it("🔑 the settings folder stays as it was (LINKS Р15): a baseline behind a link there is dropped silently, never held", async () => {
+  it("🔑 the settings folder, a folder moved outside the vault and linked back — as the devices' build recorded it: no change, no baseline lost; the link removed: its files deleted", async () => {
     writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
-    expect(await syncable(`${CONFIG_DIR}/snippets/s.css`)).toBe(true); // the rules let it travel
+    await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");
+    const away = path.join(outsideFolder(), "snippets");
+    fs.renameSync(path.join(root, CONFIG_DIR, "snippets"), away); // a move keeps the stat
+    linkAt(away, `${CONFIG_DIR}/snippets`);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+    // Removing the link removes the folder, as far as the vault can tell.
+    fs.unlinkSync(path.join(root, CONFIG_DIR, "snippets"));
+    expect(await changes()).toEqual([
+      "added .gitignore",
+      "added Notes/a.md",
+      `deleted ${CONFIG_DIR}/snippets/s.css`,
+    ]);
+  });
+
+  it("🔑 the settings folder, a link to a folder outside the vault never synced: its files go as ordinary new files", async () => {
+    linkAt(outsideFolder({ "s.css": "s", "sub/t.css": "t" }), `${CONFIG_DIR}/snippets`);
+    expect(await changes()).toEqual([
+      "added .gitignore",
+      `added ${CONFIG_DIR}/snippets/s.css`,
+      `added ${CONFIG_DIR}/snippets/sub/t.css`,
+      "added Notes/a.md",
+    ]);
+  });
+
+  it("🔑 the settings folder, a dead link: held — no deletion, the baseline kept, the drain's question says no; the target back unchanged: no change", async () => {
+    writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
     await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");
     const away = path.join(outsideFolder(), "snippets");
     fs.renameSync(path.join(root, CONFIG_DIR, "snippets"), away);
     linkAt(away, `${CONFIG_DIR}/snippets`);
+    const gone = `${away}-unplugged`;
+    fs.renameSync(away, gone); // the target is gone: the link is dead
     expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
-    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeUndefined();
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+    expect(await syncable(`${CONFIG_DIR}/snippets/s.css`)).toBe(false);
+    expect(await syncable(`${CONFIG_DIR}/snippets/new.css`)).toBe(false);
+    fs.renameSync(gone, away);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await syncable(`${CONFIG_DIR}/snippets/new.css`)).toBe(true);
+  });
+
+  it("🔑 the settings folder, a link whose target is there but empty: every file under it is deleted (owner: the folder is the vault's own)", async () => {
+    writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
+    await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");
+    const away = path.join(outsideFolder(), "snippets");
+    fs.renameSync(path.join(root, CONFIG_DIR, "snippets"), away);
+    linkAt(away, `${CONFIG_DIR}/snippets`);
+    fs.rmSync(path.join(away, "s.css"));
+    expect(await changes()).toEqual([
+      "added .gitignore",
+      "added Notes/a.md",
+      `deleted ${CONFIG_DIR}/snippets/s.css`,
+    ]);
+  });
+
+  it("🔑 the settings folder, a dead link removed by hand: its held baselines become deletions", async () => {
+    writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
+    await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");
+    fs.rmSync(path.join(root, CONFIG_DIR, "snippets"), { recursive: true });
+    linkAt(path.join(root, "nowhere"), `${CONFIG_DIR}/snippets`);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
     fs.unlinkSync(path.join(root, CONFIG_DIR, "snippets"));
-    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]); // no deletion
+    expect(await changes()).toEqual([
+      "added .gitignore",
+      "added Notes/a.md",
+      `deleted ${CONFIG_DIR}/snippets/s.css`,
+    ]);
   });
 
   it("🔑 the cost: an unchanged note is not asked about; a changed one lists only the folders on its way", async () => {

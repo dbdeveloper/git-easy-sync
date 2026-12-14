@@ -1,6 +1,6 @@
 // Links on the computer (chapter 2 §2.3).
 //
-// The plugin never goes through a link: to a file or to a folder, whether
+// The plugin does not go through a link: to a file or to a folder, whether
 // its target is there or gone. Obsidian's desktop listing stats each entry,
 // and a stat follows the link — a link to a folder is listed as a folder (a
 // loop, a second name for a folder of the vault, or a folder elsewhere on
@@ -10,9 +10,18 @@
 // link, never entered, and a dead one breaks nothing. The phone's listing
 // keeps only files and folders already, so a phone needs nothing here.
 //
+// The settings folder is the one exception (owner, 2026-12-14): there a
+// link — and the settings folder itself — counts as the vault's own file
+// or folder, and its content travels as ordinary files. Only a link the
+// computer can follow safely: its target is there, and it neither lies
+// inside nor holds the real path of the vault root or of any folder above
+// the link (a second name for a vault folder, or a loop). Any other link
+// there stays a link. The listing decides, so every walk and every "behind
+// a link?" question gives the same answer.
+//
 // A path at or behind a link is not synchronized on this device: nothing
 // is sent, nothing is deleted on GitHub, and the drain writes nothing
-// through it. Each link is logged once per run of the plugin.
+// through it. Each such link is logged once per run of the plugin.
 
 import { Platform, normalizePath, type Vault } from "obsidian";
 
@@ -49,19 +58,91 @@ export function desktopLister(vault: Vault): ListFolder | null {
   } catch {
     return null;
   }
+  const abs = (rel: string): string => (rel === "" ? base : `${base}/${rel}`);
+  const settings = vault.configDir;
+  // The OS's real path of a vault path, "/" separators; null when it
+  // cannot be resolved (a dead link on the way). Asked once per path for
+  // the life of this lister.
+  const real = new Map<string, Promise<string | null>>();
+  const realOf = (rel: string): Promise<string | null> => {
+    let answer = real.get(rel);
+    if (answer === undefined) {
+      answer = fsp.realpath(abs(rel)).then(
+        (r) => r.replace(/\\/g, "/"),
+        () => null,
+      );
+      real.set(rel, answer);
+    }
+    return answer;
+  };
+  // A link in the settings folder that the computer follows: "folder" or
+  // "file"; null to keep it a link.
+  const followed = async (p: string): Promise<"folder" | "file" | null> => {
+    if (p !== settings && !p.startsWith(`${settings}/`)) return null;
+    const target = await realOf(p);
+    if (target === null) return null;
+    for (const above of foldersAbove(p)) {
+      const at = await realOf(above);
+      if (at === null || overlaps(target, at)) return null;
+    }
+    try {
+      const st = await fsp.stat(abs(p));
+      return st.isDirectory() ? "folder" : st.isFile() ? "file" : null;
+    } catch {
+      return null;
+    }
+  };
   return async (folder) => {
     const rel = folder === "/" ? "" : folder;
     const out: FolderListing = { files: [], folders: [], links: [] };
-    for (const entry of await fsp.readdir(rel === "" ? base : `${base}/${rel}`, { withFileTypes: true })) {
+    for (const entry of await fsp.readdir(abs(rel), { withFileTypes: true })) {
       const p = normalizePath(rel === "" ? entry.name : `${rel}/${entry.name}`);
       if (entry.isSymbolicLink()) {
-        out.links.push(p);
-        noteSkippedLink(p);
+        const kind = await followed(p);
+        if (kind === "folder") out.folders.push(p);
+        else if (kind === "file") out.files.push(p);
+        else {
+          out.links.push(p);
+          noteSkippedLink(p);
+        }
       } else if (entry.isDirectory()) out.folders.push(p);
       else if (entry.isFile()) out.files.push(p);
     }
     return out;
   };
+}
+
+// Is this vault path itself a link on disk? A link is removed only as a
+// link, never by a folder removal (docs/tasks/LINKS.md Б5), and a followed
+// link in the settings folder is listed as a folder — so a function that
+// removes an emptied folder asks this first. false on a phone (no links)
+// and wherever there is no folder on disk to ask.
+export async function isLinkOnDisk(vault: Vault, p: string): Promise<boolean> {
+  if (!Platform.isDesktopApp) return false;
+  const base = (vault.adapter as unknown as { basePath?: unknown }).basePath;
+  if (typeof base !== "string" || base === "") return false;
+  try {
+    const fsp: typeof import("fs").promises = require("fs").promises;
+    return (await fsp.lstat(p === "" ? base : `${base}/${p}`)).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+// "", "a", "a/b" for "a/b/c": the vault root and every folder above.
+function foldersAbove(p: string): string[] {
+  const parts = p.split("/");
+  const out = [""];
+  for (let i = 1; i < parts.length; i++) out.push(parts.slice(0, i).join("/"));
+  return out;
+}
+
+// Equal, or one inside the other — at a "/" boundary, so `/a/vault2` is
+// not inside `/a/vault`.
+function overlaps(a: string, b: string): boolean {
+  if (a === b) return true;
+  const inside = (x: string, y: string): boolean => x.startsWith(y.endsWith("/") ? y : `${y}/`);
+  return inside(a, b) || inside(b, a);
 }
 
 // The log line for a skipped link, once per link per run of the plugin.

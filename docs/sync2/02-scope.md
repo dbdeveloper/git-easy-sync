@@ -309,8 +309,9 @@ not in it, so the Commit looks for them itself:
   levels below the folder. What lies deeper is not listed, so the listing then counts
   as unfinished (below): no file down there is recorded as deleted.
 
-**Links, on a computer.** The plugin never goes through a link — to a file or to a
-folder, whether its target is there or gone. Obsidian's own listing on a computer walks
+**Links, on a computer.** The plugin does not go through a link — to a file or to a
+folder, whether its target is there or gone — except in the settings folder (below).
+Obsidian's own listing on a computer walks
 a link to a folder like a folder of its own, and fails for the whole folder when a
 link's target is gone, so the listing of an opted-in folder is the plugin's own: one
 question to the disk per folder, whose answer also says what each entry is. A link is
@@ -327,11 +328,9 @@ deleted or received for it, and its baseline is kept, whether the note changed b
 the link or not — a baseline says what GitHub has, and GitHub keeps the note. A note
 whose baseline now lies behind a dead link — a removed drive, say — is held the same
 way, never read as deleted. When the link goes and nothing is put back, every held note
-is recorded as deleted; put back with the same bytes, nothing is. Two exceptions: a path
+is recorded as deleted; put back with the same bytes, nothing is. One exception: a path
 a `.gitignore` rule excludes leaves the set as any excluded path does, its baseline
-dropped without a word (§2.9); and in the settings folder, a link stays this device's
-own — a baseline behind it is dropped without a word, so removing the link later
-deletes nothing. For a path
+dropped without a word (§2.9). For a path
 GitHub reports, a deletion the Commit would record, and a change waiting in the queue,
 the question is the same: asked of the disk folder by folder, each folder listed once
 per Commit or drain. Every other listing of the vault the plugin makes is the same
@@ -340,10 +339,26 @@ interrupted write (chapter 6) — which removes files, and so would remove them 
 link leads — the search for conflict copies (the copies Obsidian's index shows behind a
 link are left out of the clean-up and the conflict panel, so neither removes nor writes
 through one), and the list of plugin folders whose
-`.gitignore` the plugin keeps in shape (a plugin folder that is a link gets nothing
-written through it). Each link the plugin passes by is named in the log once while the
-plugin runs: `skipped a link: <path>`. A phone has no links to ask about: Obsidian's
-listing there keeps only files and folders.
+`.gitignore` the plugin keeps in shape (a plugin folder that is a link the computer does
+not follow gets nothing written through it). Each link the plugin passes by is named in
+the log once while the plugin runs: `skipped a link: <path>`. A phone has no links to
+ask about: Obsidian's listing there keeps only files and folders.
+
+**Links in the settings folder.** There a link — and the settings folder itself — counts
+as the vault's own file or folder: the listing reports it as a file or a folder, the
+walk enters it, and its content travels as ordinary files; on another device it is an
+ordinary file or folder, never a link. Only a link the computer can follow safely: its
+target is there, and its real path neither lies inside nor holds the real path of the
+vault root or of any folder above the link. That leaves out a second name for a folder
+of the vault and every loop, at any depth behind a followed link. Any other link there
+stays a link, and what lies behind it is held as above: a dead one keeps its baselines,
+sends and deletes nothing, and the drain writes nothing through it; when its target
+comes back unchanged, there is nothing to send. A followed link whose target is there
+but empty reads as an emptied folder: its files are deleted on every device, and so is
+everything under a link the person removes. A write behind a followed link lands where
+the link leads; a write to a path that is itself a link to a file puts a plain file
+there and leaves the file it led to as it was. A link is never removed as a folder: the
+removal of emptied folders passes a followed link by.
 
 If a listing fails part-way, the Commit knows exactly which folder's listing did not
 finish, logs "dot-space walk did not complete" (the code's word for dot-paths is
@@ -1116,9 +1131,9 @@ simply ignored, the files they kept private would start to travel. So, once, the
    judged as git would, by every `.gitignore` on the way. A `.gitignore` inside an
    excluded folder is one git never reads, so it is not collected: moving its rules to
    the root would switch on rules that never applied. On a computer the walk lists
-   folders as the Commit's listing does (§2.3): a link is never entered, so a
-   `.gitignore` is not collected twice, and a link — a loop, or one whose target is
-   gone — cannot keep the walk from finishing; so it has no depth limit, and goes to the
+   folders as the Commit's listing does (§2.3): a link is entered only where the
+   settings folder follows it, so a `.gitignore` is not collected twice, and a link — a
+   loop, or one whose target is gone — cannot keep the walk from finishing; so it has no depth limit, and goes to the
    bottom of the tree. If the walk cannot finish — a folder cannot be listed — the
    collection is not marked as done, because a `.gitignore` it missed must not be forgotten for good. It
    then runs again with every run that reaches the gate, and the run goes on once the
@@ -1509,7 +1524,8 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   (`gitignore-migration.test.ts`), a conflict copy (`synthetic-conflicts.test.ts`,
   `conflict-siblings.test.ts`), another plugin's `.gitignore`
   (`gitignore-invariants.test.ts`, which also pins that a plugin folder that is a link
-  is never written through). A folder holding a link, dead or alive, is never removed as
+  back into the vault is never written through, and one to a folder outside the vault
+  is kept in shape like any other). A folder holding a link, dead or alive, is never removed as
   empty: the drain's removal (`vault-file-reader.test.ts`) and the Commit's after a
   forbidden-name move (`sync2-manager.test.ts`). `change-detector.test.ts` "an ordinary
   note and a link, on the computer": a note behind a link to an outside folder, a note
@@ -1519,13 +1535,26 @@ be taken back in (`!/.myconfig/foo.md` alone does nothing — un-hide the folder
   a link or by a dead one, an unchanged note) — never a change or a deletion, its
   baseline held; the link removed with nothing put back — a deletion for every held
   note; the folder put back with the same bytes — nothing; a rule beats the link,
-  live or dead — the baseline dropped; the settings folder — dropped, and no deletion
-  once the link goes; and the cost: an unchanged note lists no folder, a changed one
+  live or dead — the baseline dropped; and the cost: an unchanged note lists no folder, a changed one
   only the folders on its way. A conflict copy behind a link to an outside folder is
   neither removed by the clean-up (`synthetic-conflicts.test.ts`) nor listed in the
   panel (`diff2/synthetic-detector.test.ts`). `sync2-manager.test.ts` GITKEEP: no `.gitkeep` is written
   through a folder link, and a recorded one behind a live or dead link is held;
   `gitkeep-plan.test.ts`: held, unless a rule excludes it.
+  The settings folder: `link-check.test.ts` "in the settings folder a link counts as the
+  vault's own" — a live link to a file or folder outside the vault listed as a file or
+  folder, the settings folder itself a link, a dead link, a link into the vault, to the
+  root, to a folder holding the vault, a loop behind a followed link — each a link; the
+  same link elsewhere stays a link; the question agrees. `change-detector.test.ts`: a
+  file replaced by a link to a file — its content travels; a folder moved out and
+  linked back — no change, and removing the link deletes its files; a link never
+  synced — its files sent; a dead link held, its target back — nothing; a target there
+  but empty — its files deleted; a dead link removed — deletions; the root, the folder
+  itself and a loop — each file once, the walk finishes. A followed link is entered by
+  the sweep of interrupted writes, a write behind it lands where it leads, a write to a
+  link to a file puts a plain file there (`atomic-write.test.ts`), and an emptied
+  followed link is never removed as a folder (`vault-file-reader.test.ts`,
+  `sync2-manager.test.ts`).
   The test vault's index follows a link as Obsidian's does
   (`mock-obsidian-platform.test.ts`).
   "a rule a person adds: what it opens, the Commit finds" runs the plugin's own
