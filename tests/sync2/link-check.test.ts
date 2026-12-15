@@ -218,15 +218,32 @@ describe("in the settings folder a link counts as the vault's own", () => {
     });
   });
 
-  it("🔑 a live link to a file is followed wherever it leads — into the vault too: a file cannot loop (as on the devices' build)", async () => {
+  it("🔑 a live link to a file in the vault — a note, a settings file — stays a link: the file has a place of its own, and the link would carry it past .gitignore", async () => {
     put("Notes/a.md");
     put(`${S}/themes/t.css`);
     link(path.join(root, "Notes/a.md"), `${S}/a.md`);
     link(path.join(root, S, "themes/t.css"), `${S}/t.css`);
     expect(sorted(await listFolder(vault, S))).toEqual({
-      files: [`${S}/a.md`, `${S}/t.css`],
+      files: [],
       folders: [`${S}/themes`],
-      links: [],
+      links: [`${S}/a.md`, `${S}/t.css`],
+    });
+  });
+
+  it("🔑 behind a followed link, a link to a file back in the vault, or to a file of the followed folder itself (a second name), stays a link; one to a file elsewhere is followed", async () => {
+    put("Private/diary.md", "secret");
+    fs.mkdirSync(path.join(outside, "snips"));
+    fs.writeFileSync(path.join(outside, "snips/s.css"), "s");
+    fs.writeFileSync(path.join(outside, "elsewhere.css"), "e");
+    fs.symlinkSync(path.join(root, "Private/diary.md"), path.join(outside, "snips/diary.css"));
+    fs.symlinkSync(path.join(outside, "snips/s.css"), path.join(outside, "snips/again.css"));
+    fs.symlinkSync(path.join(outside, "elsewhere.css"), path.join(outside, "snips/other.css"));
+    link(path.join(outside, "snips"), `${S}/snippets`);
+    const p = `${S}/snippets`;
+    expect(sorted(await listFolder(vault, p))).toEqual({
+      files: [`${p}/other.css`, `${p}/s.css`],
+      folders: [],
+      links: [`${p}/again.css`, `${p}/diary.css`],
     });
   });
 

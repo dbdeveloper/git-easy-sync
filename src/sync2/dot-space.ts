@@ -312,10 +312,11 @@ export async function walkDotDir(
   enterFolder: (folder: string, isTarget: boolean) => Promise<boolean>,
 ): Promise<{ files: WalkedFile[]; completed: boolean }> {
   const out: WalkedFile[] = [];
-  // No loop can form: the walk never enters a link (link-check.ts), so
-  // every folder it meets is a real folder of the vault, met once, and
-  // the walk ends with the tree. The visited set is only a guard against
-  // a listing that repeats a folder.
+  // No loop can form: the walk enters no link but a followed one in the
+  // settings folder, and the listing follows only a link whose target
+  // neither lies inside nor holds a folder above it (link-check.ts), so
+  // every folder is met once and the walk ends with the tree. The visited
+  // set is only a guard against a listing that repeats a folder.
   const visited = new Set<string>();
   const stack: string[] = [prefix];
   try {

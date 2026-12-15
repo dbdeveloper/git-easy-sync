@@ -1997,14 +1997,29 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await store.get(`${CONFIG_DIR}/.x`)).toBeDefined();
   });
 
-  it("🔑 the settings folder, a link to a file in the vault — as the devices' build recorded it: no change; its target edited: modified", async () => {
+  it("🔑 the settings folder, a link to a file .gitignore keeps out — directly, or behind a followed link: its content is never sent under the link's name", async () => {
+    writeFile(root, ".gitignore", "!/.editorconfig\n!/.obsidian/.x\nPrivate/\n");
+    writeFile(root, "Private/diary.md", "secret");
+    linkAt(path.join(root, "Private/diary.md"), `${CONFIG_DIR}/.x`);
+    const ext = outsideFolder({ "s.css": "s" });
+    fs.symlinkSync(path.join(root, "Private/diary.md"), path.join(ext, "diary.css"));
+    linkAt(ext, `${CONFIG_DIR}/snippets`);
+    expect(await changes()).toEqual([
+      "added .gitignore",
+      `added ${CONFIG_DIR}/snippets/s.css`,
+      "added Notes/a.md",
+    ]);
+  });
+
+  it("🔑 the settings folder, a link to a file in the vault — as the devices' build recorded it: held — nothing sent, nothing deleted, before or after its target is edited", async () => {
     writeFile(root, ".gitignore", "!/.editorconfig\n!/.obsidian/.x\n");
     writeFile(root, "Notes/x.txt", "x");
     linkAt(path.join(root, "Notes/x.txt"), `${CONFIG_DIR}/.x`);
     await baselineOf(`${CONFIG_DIR}/.x`, "x");
     expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md", "added Notes/x.txt"]);
     fs.writeFileSync(path.join(root, "Notes/x.txt"), "edited");
-    expect(await changes()).toContain(`modified ${CONFIG_DIR}/.x`);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md", "added Notes/x.txt"]);
+    expect(await store.get(`${CONFIG_DIR}/.x`)).toBeDefined();
   });
 
   it("🔑 the settings folder, a folder moved outside the vault and linked back — as the devices' build recorded it: no change, no baseline lost; the link removed: its files deleted", async () => {

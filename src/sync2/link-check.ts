@@ -13,12 +13,14 @@
 // The settings folder is the one exception (owner, 2026-12-14): there a
 // link — and the settings folder itself — counts as the vault's own file
 // or folder, and its content travels as ordinary files. Only a link the
-// computer can follow safely: its target is there, and — for a link to a
-// folder — its real path neither lies inside nor holds the real path of
-// the vault root or of any folder above the link (a second name for a
-// vault folder, or a loop). A link to a file cannot loop and is followed
-// wherever it leads. Any other link there stays a link. The listing decides, so every walk and every "behind
-// a link?" question gives the same answer.
+// computer can follow safely: its target is there, and its real path
+// neither lies inside nor holds the real path of the vault root or of any
+// folder above the link. That leaves out a second name for a file or
+// folder of the vault — which would also carry a file .gitignore keeps
+// out past its rules, under the link's name — a second name inside a
+// followed folder, and every loop. Any other link there stays a link. The
+// listing decides, so every walk and every "behind a link?" question gives
+// the same answer.
 //
 // A path at or behind a link is not synchronized on this device: nothing
 // is sent, nothing is deleted on GitHub, and the drain writes nothing
@@ -82,21 +84,16 @@ export function desktopLister(vault: Vault): ListFolder | null {
     if (p !== settings && !p.startsWith(`${settings}/`)) return null;
     const target = await realOf(p);
     if (target === null) return null;
-    let st: import("fs").Stats;
-    try {
-      st = await fsp.stat(abs(p));
-    } catch {
-      return null;
-    }
-    // A file cannot loop: a link to one is followed wherever it leads, as
-    // on the devices' build.
-    if (st.isFile()) return "file";
-    if (!st.isDirectory()) return null;
     for (const above of foldersAbove(p)) {
       const at = await realOf(above);
       if (at === null || overlaps(target, at)) return null;
     }
-    return "folder";
+    try {
+      const st = await fsp.stat(abs(p));
+      return st.isDirectory() ? "folder" : st.isFile() ? "file" : null;
+    } catch {
+      return null;
+    }
   };
   return async (folder) => {
     const rel = folder === "/" ? "" : folder;
