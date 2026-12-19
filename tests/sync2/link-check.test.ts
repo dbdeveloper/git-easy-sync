@@ -172,42 +172,64 @@ describe("createLinkCheck — is a path a link, or behind one?", () => {
     expect([...list.asked].sort()).toEqual(["", "a", "a/b"]);
   });
 
-  it("🔑 isFile: the path is a file in its folder's listing — not a folder, not a link (alive or dead), not missing, not in a folder that is gone", async () => {
+  it("🔑 missing: no file at the path by listings that worked — no such file, a folder on the way not there, a file standing on the way, a folder at the path", async () => {
     put("Notes/a.md");
-    fs.writeFileSync(path.join(outside, "x.md"), "x");
-    link(path.join(outside, "x.md"), "Notes/x.md");
-    link(path.join(root, "nowhere"), "Notes/dead.md");
+    put("Notes/sub/b.md");
     const c = createLinkCheck(counting());
-    expect(await c.isFile("Notes/a.md")).toBe(true);
-    for (const p of ["Notes", "Notes/x.md", "Notes/dead.md", "Notes/none.md", "gone/a.md"]) {
-      expect(await c.isFile(p)).toBe(false);
+    expect(await c.missing("Notes/a.md")).toBe(false);
+    for (const p of ["Notes/none.md", "gone/a.md", "Notes/gone/deeper/a.md", "Notes/a.md/x.md", "Notes/sub"]) {
+      expect(await c.missing(p)).toBe(true);
     }
   });
 
-  it("🔑 isFile in the settings folder: a followed link to a file is a file; a dead one is not", async () => {
-    fs.writeFileSync(path.join(outside, "x.json"), "{}");
-    link(path.join(outside, "x.json"), ".obsidian/x.json");
-    link(path.join(root, "nowhere"), ".obsidian/dead.json");
+  it("🔑 missing: a link at the path or on the way — alive or dead — proves nothing", async () => {
+    fs.writeFileSync(path.join(outside, "x.md"), "x");
+    link(path.join(outside, "x.md"), "Notes/x.md");
+    link(path.join(root, "nowhere"), "Notes/dead.md");
+    link(outside, "Notes/ext");
     const c = createLinkCheck(counting());
-    expect(await c.isFile(".obsidian/x.json")).toBe(true);
-    expect(await c.isFile(".obsidian/dead.json")).toBe(false);
+    for (const p of ["Notes/x.md", "Notes/dead.md", "Notes/ext/x.md", "Notes/ext/none.md"]) {
+      expect(await c.missing(p)).toBe(false);
+    }
   });
 
-  it("isFile and behind share the listings: each folder is listed once per check", async () => {
+  it("🔑 missing in the settings folder: a followed link to a file is there; behind a followed folder a file not there is missing", async () => {
+    fs.writeFileSync(path.join(outside, "x.json"), "{}");
+    link(path.join(outside, "x.json"), ".obsidian/x.json");
+    link(outside, ".obsidian/snippets");
+    const c = createLinkCheck(counting());
+    expect(await c.missing(".obsidian/x.json")).toBe(false);
+    expect(await c.missing(".obsidian/snippets/x.json")).toBe(false);
+    expect(await c.missing(".obsidian/snippets/none.css")).toBe(true);
+  });
+
+  it("🔑 missing: a folder its parent lists as a folder that then cannot be listed (a drive that came and went) proves nothing; behind() still reads it as nothing to go through", async () => {
+    const flapping: ListFolder = async (folder) => {
+      if (folder === "") return { files: [], folders: ["a"], links: [] };
+      if (folder === "a") return { files: [], folders: ["a/b"], links: [] };
+      throw Object.assign(new Error("ENOENT: no such file or directory"), { code: "ENOENT" });
+    };
+    const c = createLinkCheck(flapping);
+    expect(await c.missing("a/b/c.md")).toBe(false);
+    expect(await c.behind("a/b/c.md")).toBe(false);
+  });
+
+  it("missing and behind share the listings: each folder is listed once per check", async () => {
     put("a/b/c.md");
     const list = counting();
     const c = createLinkCheck(list);
     await c.behind("a/b/c.md");
-    await c.isFile("a/b/c.md");
-    await c.isFile("a/b/e.md");
+    await c.missing("a/b/c.md");
+    await c.missing("a/b/e.md");
+    await c.missing("a/gone/e.md");
     expect([...list.asked].sort()).toEqual(["", "a", "a/b"]);
   });
 
-  it("isFile: a folder that cannot be listed for any other reason is a failed check: it throws", async () => {
+  it("missing: a folder that cannot be listed for any other reason is a failed check: it throws", async () => {
     const failing: ListFolder = async () => {
       throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
     };
-    await expect(createLinkCheck(failing).isFile("Notes/a.md")).rejects.toMatchObject({ code: "EACCES" });
+    await expect(createLinkCheck(failing).missing("Notes/a.md")).rejects.toMatchObject({ code: "EACCES" });
   });
 });
 

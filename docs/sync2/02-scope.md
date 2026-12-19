@@ -356,8 +356,8 @@ depth behind a followed link. Any other link there
 stays a link, and what lies behind it is held as above: a dead one keeps its baselines,
 sends and deletes nothing, and the drain writes nothing through it; when its target
 comes back unchanged, there is nothing to send. A target that goes away or comes back
-while a Commit runs changes nothing either: the Commit decides what is deleted from the
-disk as it is after its walk (chapter 3, "Deletions"). A followed link whose target is there
+while a Commit runs changes nothing either: the Commit records a deletion only when the
+disk, listed after its walk, proves the file missing (chapter 3, "Deletions"). A followed link whose target is there
 but empty reads as an emptied folder: its files are deleted on every device, and so is
 everything under a link the person removes. A write behind a followed link lands where
 the link leads; a write to a path that is itself a link to a file puts a plain file

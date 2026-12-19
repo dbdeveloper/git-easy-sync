@@ -751,15 +751,17 @@ export default class ChangeDetector {
     // Pass 2 reads "the walk did not see it" as "deleted", so it asks
     // about links with listings of its own, taken after the walk
     // (link-check.ts): a link's target that went away or came back during
-    // this Commit — a disk unplugged or plugged back — is seen as it is
+    // this Commit — a drive unplugged or plugged back — is seen as it is
     // now, not as an earlier step of the Commit listed it. Behind a link
-    // now: held. A file there now after all (the walk missed it): nothing
-    // concluded, the next Commit looks again. A folder is listed only when
-    // a path in it is asked about, so a Commit with nothing gone lists
-    // nothing more.
+    // now: held. Otherwise a deletion only when those listings show the
+    // file missing; a file there after all (the walk missed it), or
+    // listings that contradict each other (a drive that came and went),
+    // conclude nothing — the next Commit looks again. A folder is listed
+    // only when a path in it is asked about, so a Commit with nothing gone
+    // lists nothing more.
     const late: ScanScope = { ...scope, links: this.newLinkCheck() };
-    const thereNow = async (path: string): Promise<boolean> =>
-      late.links !== null && (await late.links.isFile(path));
+    const provenMissing = async (path: string): Promise<boolean> =>
+      late.links === null || (await late.links.missing(path));
     await this.baselines.forEachBucket(async (files) => {
       for (const [path, snap] of files) {
         // GITKEEP I9: an ordinary-folder `.gitkeep` is never seen by Pass
@@ -796,7 +798,7 @@ export default class ChangeDetector {
           if (!(await this.rulesAllow(path, late))) removals.push(path);
           continue;
         }
-        if (await thereNow(path)) continue;
+        if (!(await provenMissing(path))) continue;
         const gone = await this.changeForGone(path, snap);
         if (gone !== null) deletions.push(gone);
       }
@@ -814,7 +816,7 @@ export default class ChangeDetector {
       if (underWalkTarget(path, incompleteTargets)) continue;
       if ((await this.baselines.get(path)) !== undefined) continue; // the walk above
       if (!(await this.checkSyncable(path, late))) continue;
-      if (await thereNow(path)) continue;
+      if (!(await provenMissing(path))) continue;
       const gone = await this.changeForGone(path, undefined);
       if (gone !== null) deletions.push(gone);
     }

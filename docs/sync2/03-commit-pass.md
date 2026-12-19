@@ -410,8 +410,10 @@ Every baseline whose path was not seen as synchronized is looked at, except a
 - **the file is gone, and its path is now excluded** → forgotten, silently;
 - **the file is gone because a link now stands where it was, or above it** — a dead one
   included → *held*: no deletion, the baseline kept (chapter 2, §2.3);
-- **on a computer, the file is there after all** — the walk missed it, because a link's
-  target came back while the Commit ran → nothing is concluded; the next Commit looks
+- **on a computer, the file is not proven missing** — it is there after all (a link's
+  target came back while the Commit ran, or Obsidian's index has not listed it yet), or
+  the listings contradict each other (a folder listed as a folder that then cannot be
+  listed: a drive that came and went) → nothing is concluded; the next Commit looks
   again;
 - **the file is gone** → its **deletion is recorded**, unless its last recorded state
   already is a deletion: the queue's newest entry for it is a deletion, or, with
@@ -419,9 +421,11 @@ Every baseline whose path was not seen as synchronized is looked at, except a
 
 On a computer the last three questions are answered from listings taken after the
 walk, never from what an earlier step of the same Commit listed: a link's target can go
-away or come back at any moment — a drive unplugged or plugged back in — and a file the
-walk did not see is taken for deleted only when the disk, looked at after the walk, has
-no link on its way and no file at its path.
+away or come back at any moment — a drive unplugged or plugged back in. A file the walk
+did not see is taken for deleted only when those listings prove it missing: down from
+the vault root, each folder on its way listed as a folder by the one above it until one
+is not there, or no file at its path in its folder — and no link on the way. A phone has
+no links, and there the walk's answer stands.
 
 The last exception matters because a baseline stays until a drain has sent the
 deletion. Without it, every Commit made before the next drain — offline, or with

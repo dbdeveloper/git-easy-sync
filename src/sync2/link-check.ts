@@ -167,9 +167,13 @@ function noteSkippedLink(link: string): void {
 export interface LinkCheck {
   // Is this path a link, or is a folder above it one?
   behind(path: string): Promise<boolean>;
-  // Is this path a file in its folder's listing: there, and no link the
-  // listing keeps a link?
-  isFile(path: string): Promise<boolean>;
+  // Is there no file at this path, by listings that worked? Down from the
+  // vault root, each folder on the way listed as a folder by the one above
+  // it, until one is not there, or at the end the path is no file in its
+  // folder. A link on the way proves nothing, and neither does a folder
+  // listed as a folder that then cannot be listed itself (a drive that
+  // came and went): both answer false.
+  missing(path: string): Promise<boolean>;
 }
 
 // One check per operation (a Commit, a drain, one listing of conflict
@@ -181,12 +185,17 @@ export interface LinkCheck {
 // that must see the disk as it is after some step (the Commit's Pass 2,
 // after the walk) takes a new check.
 export function createLinkCheck(list: ListFolder): LinkCheck {
-  const listed = new Map<string, Promise<{ files: Set<string>; links: Set<string> } | null>>();
-  const listingOf = (folder: string): Promise<{ files: Set<string>; links: Set<string> } | null> => {
+  type Listed = { files: Set<string>; folders: Set<string>; links: Set<string> };
+  const listed = new Map<string, Promise<Listed | null>>();
+  const listingOf = (folder: string): Promise<Listed | null> => {
     let answer = listed.get(folder);
     if (answer === undefined) {
       answer = list(folder).then(
-        (listing) => ({ files: new Set(listing.files), links: new Set(listing.links) }),
+        (listing) => ({
+          files: new Set(listing.files),
+          folders: new Set(listing.folders),
+          links: new Set(listing.links),
+        }),
         (err: unknown) => {
           if (isGone(err)) return null;
           throw err;
@@ -208,10 +217,19 @@ export function createLinkCheck(list: ListFolder): LinkCheck {
       }
       return false;
     },
-    isFile: async (path) => {
-      const slash = path.lastIndexOf("/");
-      const listing = await listingOf(slash < 0 ? "" : path.slice(0, slash));
-      return listing !== null && listing.files.has(path);
+    missing: async (path) => {
+      const names = path.split("/");
+      let folder = "";
+      for (let i = 0; i < names.length; i++) {
+        const listing = await listingOf(folder);
+        if (listing === null) return false;
+        const here = folder === "" ? names[i] : `${folder}/${names[i]}`;
+        if (listing.links.has(here)) return false;
+        if (i === names.length - 1) return !listing.files.has(here);
+        if (!listing.folders.has(here)) return true;
+        folder = here;
+      }
+      return false;
     },
   };
 }

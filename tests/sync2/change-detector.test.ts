@@ -2132,7 +2132,9 @@ describe("an ordinary note and a link, on the computer", () => {
   // Commit, and what the operation listed earlier is then out of date.
   // Pass 2 reads "the walk did not see it" as "deleted", so it asks its own
   // questions with listings taken after the walk: behind a link now (dead
-  // or not followed) → held; there now after all → nothing concluded.
+  // or not followed) → held; a deletion only when those listings prove the
+  // file missing — there after all, or listings that contradict each other
+  // (a drive that came and went) → nothing concluded.
   // Found 2026-12-19 (the forbidden-name rename listed the settings folder
   // while the target was there; the walk after it found the link dead;
   // Pass 2 believed the old listing and reported the file DELETED).
@@ -2244,6 +2246,71 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
     vi.restoreAllMocks();
     expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+  });
+
+  it("🔑 the settings folder, a drive that comes and goes: dead at the walk, back when Pass 2 lists the settings folder, gone again before it lists the link: no deletion, the baseline kept", async () => {
+    const { away, gone } = await unpluggedMidCommit();
+    fs.renameSync(away, gone); // dead before the Commit
+    const link = path.join(root, CONFIG_DIR, "snippets");
+    const realRealpath = fs.promises.realpath;
+    const realStat = fs.promises.stat;
+    let pluggedBy: string | null = null;
+    let unpluggedAgain = false;
+    vi.spyOn(fs.promises, "realpath").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+      const caller = new Error().stack ?? "";
+      try {
+        return await (realRealpath as (p: fs.PathLike, o?: unknown) => Promise<string>).call(fs.promises, p, opts);
+      } finally {
+        if (pluggedBy === null && String(p) === link && caller.includes("walkDotDir")) {
+          pluggedBy = caller;
+          fs.renameSync(gone, away);
+        }
+      }
+    }) as never);
+    // Pass 2's listing of the settings folder finds the link live (a
+    // folder); the drive goes right after that answer.
+    vi.spyOn(fs.promises, "stat").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+      const st = await (realStat as (p: fs.PathLike, o?: unknown) => Promise<fs.Stats>).call(fs.promises, p, opts);
+      if (pluggedBy !== null && !unpluggedAgain && String(p) === link) {
+        unpluggedAgain = true;
+        fs.renameSync(away, gone);
+      }
+      return st;
+    }) as never);
+    const found = (await detector.findChanges()).map((c) => `${c.kind} ${c.path}`).sort();
+    expect(pluggedBy).not.toBeNull();
+    expect(unpluggedAgain).toBe(true);
+    expect(found).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+  });
+
+  it("🔑 a forbidden name with a baseline, renamed by the Commit: the old name's deletion goes in the same Commit as the new name (Pass 2 lists after the rename, not before)", async () => {
+    writeFile(root, `${CONFIG_DIR}/a?.json`, "{}");
+    await baselineOf(`${CONFIG_DIR}/a?.json`, "{}");
+    const found = await detector.findChanges({
+      renameForbidden: async (p) => {
+        fs.renameSync(path.join(root, p), path.join(root, p.replace("?", "_")));
+        return true;
+      },
+    });
+    expect(found.map((c) => `${c.kind} ${c.path}`).sort()).toEqual([
+      "added .gitignore",
+      `added ${CONFIG_DIR}/a_.json`,
+      "added Notes/a.md",
+      `deleted ${CONFIG_DIR}/a?.json`,
+    ]);
+  });
+
+  it("🔑 a note on disk that Obsidian's index does not list (yet): not taken for deleted — nothing concluded, the baseline kept (on a computer)", async () => {
+    writeFile(root, "Notes/b.md", "b");
+    await baselineOf("Notes/b.md", "b");
+    const all = vault.getFiles.bind(vault);
+    vi.spyOn(vault, "getFiles").mockImplementation(() => all().filter((f: { path: string }) => f.path !== "Notes/b.md"));
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get("Notes/b.md")).toBeDefined();
+    vi.restoreAllMocks();
+    fs.rmSync(path.join(root, "Notes/b.md"));
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md", "deleted Notes/b.md"]);
   });
 
   it("🔑 the cost: an unchanged note is not asked about; a changed one lists only the folders on its way", async () => {
