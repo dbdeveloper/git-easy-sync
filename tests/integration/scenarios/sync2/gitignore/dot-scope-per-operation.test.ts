@@ -62,18 +62,23 @@ describe.skipIf(!integrationEnabled())("sync2 — the dot-path set belongs to ea
     await sync2AllAndAssertNoErrors(b);
 
     // A's Commit: held at its first "is this path synced?" — after its
-    // listing, before its baseline pass.
-    const detector = a.detector;
-    const check = detector.checkSyncable.bind(detector);
+    // listing, before its baseline pass. That question is the rules one,
+    // which Pass 1 asks of every listed file (checkSyncable adds the link
+    // question, which Pass 1 asks only of the files it acts on — so a hold
+    // there would never come here, and the test would wait forever).
+    const detector = a.detector as unknown as {
+      rulesAllow(p: string, scope: unknown): Promise<boolean>;
+    };
+    const askRules = detector.rulesAllow.bind(detector);
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     let held = false;
-    detector.checkSyncable = async (p, scope) => {
+    detector.rulesAllow = async (p, scope) => {
       if (!held) {
         held = true;
         await gate;
       }
-      return check(p, scope);
+      return askRules(p, scope);
     };
     const commit = a.manager.commitOnly();
     while (!held) await new Promise((r) => setTimeout(r, 10));
