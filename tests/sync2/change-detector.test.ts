@@ -2094,6 +2094,66 @@ describe("an ordinary note and a link, on the computer", () => {
     ]);
   });
 
+  // LINKS-TESTS item 29: the disk behind a followed link unplugged in the
+  // middle of a Commit. The walk saw a folder and finds nothing to enter;
+  // whatever the Commit asks next must see the dead link and hold the path.
+  const unpluggedMidCommit = async (): Promise<{ away: string; gone: string }> => {
+    writeFile(root, `${CONFIG_DIR}/snippets/s.css`, "s");
+    await baselineOf(`${CONFIG_DIR}/snippets/s.css`, "s");
+    const away = path.join(outsideFolder(), "snippets");
+    fs.renameSync(path.join(root, CONFIG_DIR, "snippets"), away); // a move keeps the stat
+    linkAt(away, `${CONFIG_DIR}/snippets`);
+    return { away, gone: `${away}-unplugged` };
+  };
+
+  it("🔑 the settings folder, a followed link's target unplugged right after the walk listed it: no deletion, the baseline kept; plugged back: no change", async () => {
+    const { away, gone } = await unpluggedMidCommit();
+    const link = path.join(root, CONFIG_DIR, "snippets");
+    const realStat = fs.promises.stat;
+    let unpluggedBy: string | null = null;
+    vi.spyOn(fs.promises, "stat").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+      const caller = new Error().stack ?? ""; // taken before any await
+      const st = await (realStat as (p: fs.PathLike, o?: unknown) => Promise<fs.Stats>).call(fs.promises, p, opts);
+      if (unpluggedBy === null && String(p) === link) {
+        unpluggedBy = caller;
+        fs.renameSync(away, gone);
+      }
+      return st;
+    }) as never);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(unpluggedBy).toContain("walkDotDir"); // the walk's own listing classified it
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+    vi.restoreAllMocks();
+    fs.renameSync(gone, away);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+  });
+
+  // ⚠️ DEFECT (found 2026-12-19, owner to decide the fix): renaming a
+  // forbidden name asks checkSyncable of a path in the settings folder, so
+  // the operation's link check lists that folder while the target is still
+  // there and keeps the answer "a folder". The walk after the rename finds
+  // the link dead and does not enter it; Pass 2 then asks about the file
+  // behind it, the remembered listing says "not a link", the link's own
+  // folder cannot be listed (gone → "nothing in it to go through"), and the
+  // file is reported DELETED — GitHub and every device would lose it.
+  it.fails("🔑 the settings folder, a followed link's target unplugged after the Commit renamed a forbidden name (the folder listed again): no deletion, the baseline kept", async () => {
+    const { away, gone } = await unpluggedMidCommit();
+    writeFile(root, `${CONFIG_DIR}/a?.json`, "{}");
+    const found = await detector.findChanges({
+      renameForbidden: async (p) => {
+        fs.renameSync(path.join(root, p), path.join(root, p.replace("?", "_")));
+        fs.renameSync(away, gone); // unplugged between the two listings
+        return true;
+      },
+    });
+    expect(found.map((c) => `${c.kind} ${c.path}`).sort()).toEqual([
+      "added .gitignore",
+      `added ${CONFIG_DIR}/a_.json`,
+      "added Notes/a.md",
+    ]);
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+  });
+
   it("🔑 the cost: an unchanged note is not asked about; a changed one lists only the folders on its way", async () => {
     writeFile(root, "Notes/A/x.md", "x");
     writeFile(root, "Notes/B/y.md", "y");
