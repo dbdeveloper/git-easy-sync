@@ -422,6 +422,28 @@ export async function listRemoteFiles(
 }
 
 /**
+ * Every blob entry of a branch's tree WITH its git mode — "100644" for a
+ * file, "120000" for a link. listRemoteFiles drops the mode, and a link is
+ * a blob too.
+ */
+export async function listRemoteEntries(
+  branch: string,
+  env: RepoEnv = requireEnv(),
+): Promise<Array<{ path: string; mode: string }>> {
+  const { token, owner, repo } = env;
+  const res = await ghFetch(
+    `${GH}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(branch)}?recursive=1`,
+    { token },
+  );
+  if (res.status === 404 || res.status === 409) return [];
+  if (res.status !== 200) {
+    throw new Error(`listRemoteEntries → ${res.status}: ${res.text}`);
+  }
+  const tree = res.json.tree as Array<{ path: string; type: string; mode: string }>;
+  return tree.filter((t) => t.type === "blob").map((t) => ({ path: t.path, mode: t.mode }));
+}
+
+/**
  * Read a remote file's content as UTF-8 string (decoded from base64).
  * Throws if the file isn't there.
  */
