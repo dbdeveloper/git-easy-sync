@@ -2128,15 +2128,15 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
   });
 
-  // ⚠️ DEFECT (found 2026-12-19, owner to decide the fix): renaming a
-  // forbidden name asks checkSyncable of a path in the settings folder, so
-  // the operation's link check lists that folder while the target is still
-  // there and keeps the answer "a folder". The walk after the rename finds
-  // the link dead and does not enter it; Pass 2 then asks about the file
-  // behind it, the remembered listing says "not a link", the link's own
-  // folder cannot be listed (gone → "nothing in it to go through"), and the
-  // file is reported DELETED — GitHub and every device would lose it.
-  it.fails("🔑 the settings folder, a followed link's target unplugged after the Commit renamed a forbidden name (the folder listed again): no deletion, the baseline kept", async () => {
+  // A link's target can go away — or come back — at any moment of a
+  // Commit, and what the operation listed earlier is then out of date.
+  // Pass 2 reads "the walk did not see it" as "deleted", so it asks its own
+  // questions with listings taken after the walk: behind a link now (dead
+  // or not followed) → held; there now after all → nothing concluded.
+  // Found 2026-12-19 (the forbidden-name rename listed the settings folder
+  // while the target was there; the walk after it found the link dead;
+  // Pass 2 believed the old listing and reported the file DELETED).
+  it("🔑 the settings folder, a followed link's target unplugged after the Commit renamed a forbidden name (the folder listed again): no deletion, the baseline kept", async () => {
     const { away, gone } = await unpluggedMidCommit();
     writeFile(root, `${CONFIG_DIR}/a?.json`, "{}");
     const found = await detector.findChanges({
@@ -2152,6 +2152,98 @@ describe("an ordinary note and a link, on the computer", () => {
       "added Notes/a.md",
     ]);
     expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+  });
+
+  it("🔑 the settings folder, a followed link to a FILE, its target unplugged after the Commit renamed a forbidden name: no deletion, the baseline kept", async () => {
+    const away = path.join(outsideFolder({ "x.json": "{}" }), "x.json");
+    linkAt(away, `${CONFIG_DIR}/x.json`);
+    await baselineOf(`${CONFIG_DIR}/x.json`, "{}");
+    writeFile(root, `${CONFIG_DIR}/a?.json`, "{}");
+    const found = await detector.findChanges({
+      renameForbidden: async (p) => {
+        fs.renameSync(path.join(root, p), path.join(root, p.replace("?", "_")));
+        fs.renameSync(away, `${away}-unplugged`);
+        return true;
+      },
+    });
+    expect(found.map((c) => `${c.kind} ${c.path}`).sort()).toEqual([
+      "added .gitignore",
+      `added ${CONFIG_DIR}/a_.json`,
+      "added Notes/a.md",
+    ]);
+    expect(await store.get(`${CONFIG_DIR}/x.json`)).toBeDefined();
+  });
+
+  it("🔑 the settings folder, a forbidden name renamed inside a followed folder (that folder listed too), then its target unplugged: no deletion at any depth", async () => {
+    const { away, gone } = await unpluggedMidCommit();
+    writeFile(root, `${CONFIG_DIR}/snippets/sub/t.css`, "t");
+    await baselineOf(`${CONFIG_DIR}/snippets/sub/t.css`, "t");
+    writeFile(root, `${CONFIG_DIR}/snippets/b?.css`, "b");
+    const found = await detector.findChanges({
+      renameForbidden: async (p) => {
+        fs.renameSync(path.join(root, p), path.join(root, p.replace("?", "_")));
+        fs.renameSync(away, gone);
+        return true;
+      },
+    });
+    expect(found.map((c) => `${c.kind} ${c.path}`).sort()).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+    expect(await store.get(`${CONFIG_DIR}/snippets/sub/t.css`)).toBeDefined();
+  });
+
+  it("🔑 the settings folder itself a followed link, unplugged right after the root was listed for the walk: no deletion, the baseline kept; plugged back: no change", async () => {
+    writeFile(root, `${CONFIG_DIR}/app.json`, "{}");
+    await baselineOf(`${CONFIG_DIR}/app.json`, "{}");
+    const away = path.join(outsideFolder(), "cfg");
+    fs.renameSync(path.join(root, CONFIG_DIR), away);
+    linkAt(away, CONFIG_DIR);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]); // live: nothing to send
+    const link = path.join(root, CONFIG_DIR);
+    const realStat = fs.promises.stat;
+    let unpluggedBy: string | null = null;
+    vi.spyOn(fs.promises, "stat").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+      const caller = new Error().stack ?? "";
+      const st = await (realStat as (p: fs.PathLike, o?: unknown) => Promise<fs.Stats>).call(fs.promises, p, opts);
+      if (unpluggedBy === null && String(p) === link && caller.includes("mayEnterFolder")) {
+        unpluggedBy = caller;
+        fs.renameSync(away, `${away}-unplugged`);
+      }
+      return st;
+    }) as never);
+    const found = (await detector.findChanges()).map((c) => `${c.kind} ${c.path}`).sort();
+    expect(unpluggedBy).not.toBeNull();
+    expect(found).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/app.json`)).toBeDefined();
+    vi.restoreAllMocks();
+    fs.renameSync(`${away}-unplugged`, away);
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
+  });
+
+  it("🔑 the settings folder, a dead link's target plugged back right after the walk listed it dead: no deletion, the baseline kept; the next Commit: no change", async () => {
+    const { away, gone } = await unpluggedMidCommit();
+    fs.renameSync(away, gone); // dead before the Commit
+    const link = path.join(root, CONFIG_DIR, "snippets");
+    const realRealpath = fs.promises.realpath;
+    let pluggedBy: string | null = null;
+    // The walk's listing asks the link's real path, finds it dead and
+    // keeps it a link; the disk goes back in right after that answer.
+    vi.spyOn(fs.promises, "realpath").mockImplementation((async (p: fs.PathLike, opts?: unknown) => {
+      const caller = new Error().stack ?? "";
+      try {
+        return await (realRealpath as (p: fs.PathLike, o?: unknown) => Promise<string>).call(fs.promises, p, opts);
+      } finally {
+        if (pluggedBy === null && String(p) === link && caller.includes("walkDotDir")) {
+          pluggedBy = caller;
+          fs.renameSync(gone, away);
+        }
+      }
+    }) as never);
+    const found = (await detector.findChanges()).map((c) => `${c.kind} ${c.path}`).sort();
+    expect(pluggedBy).not.toBeNull();
+    expect(found).toEqual(["added .gitignore", "added Notes/a.md"]);
+    expect(await store.get(`${CONFIG_DIR}/snippets/s.css`)).toBeDefined();
+    vi.restoreAllMocks();
+    expect(await changes()).toEqual(["added .gitignore", "added Notes/a.md"]);
   });
 
   it("🔑 the cost: an unchanged note is not asked about; a changed one lists only the folders on its way", async () => {
@@ -2171,9 +2263,22 @@ describe("an ordinary note and a link, on the computer", () => {
     const ordinary = (): string[] => [...new Set(listed.filter((p) => p !== "" && !p.startsWith(".")))].sort();
     expect(await changes()).toEqual([]);
     expect(ordinary()).toEqual([]);
+    // Nothing gone: Pass 2's own listings (taken after the walk) are never
+    // made, so no folder is listed twice.
+    expect(listed.length).toBe(new Set(listed).size);
     writeFile(root, "Notes/A/x.md", "x2");
     expect(await changes()).toEqual(["modified Notes/A/x.md"]);
     expect(ordinary()).toEqual(["Notes", "Notes/A"]);
+    // A deleted note: each folder on its way is listed once more, after
+    // the walk — and only once, however many files were in it.
+    writeFile(root, "Notes/A/x.md", "x");
+    await baselineOf("Notes/A/x.md", "x");
+    writeFile(root, "Notes/B/z.md", "z");
+    await baselineOf("Notes/B/z.md", "z");
+    fs.rmSync(path.join(root, "Notes/B"), { recursive: true });
+    listed.splice(0);
+    expect(await changes()).toEqual(["deleted Notes/B/y.md", "deleted Notes/B/z.md"]);
+    expect(listed.filter((p) => p !== "" && !p.startsWith(".")).sort()).toEqual(["Notes", "Notes/B"]);
   });
 });
 

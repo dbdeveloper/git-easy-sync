@@ -171,6 +171,44 @@ describe("createLinkCheck — is a path a link, or behind one?", () => {
     await c.behind("a/d.md");
     expect([...list.asked].sort()).toEqual(["", "a", "a/b"]);
   });
+
+  it("🔑 isFile: the path is a file in its folder's listing — not a folder, not a link (alive or dead), not missing, not in a folder that is gone", async () => {
+    put("Notes/a.md");
+    fs.writeFileSync(path.join(outside, "x.md"), "x");
+    link(path.join(outside, "x.md"), "Notes/x.md");
+    link(path.join(root, "nowhere"), "Notes/dead.md");
+    const c = createLinkCheck(counting());
+    expect(await c.isFile("Notes/a.md")).toBe(true);
+    for (const p of ["Notes", "Notes/x.md", "Notes/dead.md", "Notes/none.md", "gone/a.md"]) {
+      expect(await c.isFile(p)).toBe(false);
+    }
+  });
+
+  it("🔑 isFile in the settings folder: a followed link to a file is a file; a dead one is not", async () => {
+    fs.writeFileSync(path.join(outside, "x.json"), "{}");
+    link(path.join(outside, "x.json"), ".obsidian/x.json");
+    link(path.join(root, "nowhere"), ".obsidian/dead.json");
+    const c = createLinkCheck(counting());
+    expect(await c.isFile(".obsidian/x.json")).toBe(true);
+    expect(await c.isFile(".obsidian/dead.json")).toBe(false);
+  });
+
+  it("isFile and behind share the listings: each folder is listed once per check", async () => {
+    put("a/b/c.md");
+    const list = counting();
+    const c = createLinkCheck(list);
+    await c.behind("a/b/c.md");
+    await c.isFile("a/b/c.md");
+    await c.isFile("a/b/e.md");
+    expect([...list.asked].sort()).toEqual(["", "a", "a/b"]);
+  });
+
+  it("isFile: a folder that cannot be listed for any other reason is a failed check: it throws", async () => {
+    const failing: ListFolder = async () => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    await expect(createLinkCheck(failing).isFile("Notes/a.md")).rejects.toMatchObject({ code: "EACCES" });
+  });
 });
 
 // The settings folder is the one exception (owner, 2026-12-14): a link in

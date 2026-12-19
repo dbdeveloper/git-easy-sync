@@ -167,26 +167,32 @@ function noteSkippedLink(link: string): void {
 export interface LinkCheck {
   // Is this path a link, or is a folder above it one?
   behind(path: string): Promise<boolean>;
+  // Is this path a file in its folder's listing: there, and no link the
+  // listing keeps a link?
+  isFile(path: string): Promise<boolean>;
 }
 
 // One check per operation (a Commit, a drain, one listing of conflict
 // copies): each folder on the way is listed once, and every question in
 // the operation gets the same answer. A folder that is gone has nothing in
 // it to go through; any other failure to list one is a failed check and
-// throws.
+// throws. The answers are those of the moment each folder was listed: a
+// link's target can go or come back later in the operation, so a question
+// that must see the disk as it is after some step (the Commit's Pass 2,
+// after the walk) takes a new check.
 export function createLinkCheck(list: ListFolder): LinkCheck {
-  const linksIn = new Map<string, Promise<Set<string> | null>>();
-  const linksOf = (folder: string): Promise<Set<string> | null> => {
-    let answer = linksIn.get(folder);
+  const listed = new Map<string, Promise<{ files: Set<string>; links: Set<string> } | null>>();
+  const listingOf = (folder: string): Promise<{ files: Set<string>; links: Set<string> } | null> => {
+    let answer = listed.get(folder);
     if (answer === undefined) {
       answer = list(folder).then(
-        (listing) => new Set(listing.links),
+        (listing) => ({ files: new Set(listing.files), links: new Set(listing.links) }),
         (err: unknown) => {
           if (isGone(err)) return null;
           throw err;
         },
       );
-      linksIn.set(folder, answer);
+      listed.set(folder, answer);
     }
     return answer;
   };
@@ -195,12 +201,17 @@ export function createLinkCheck(list: ListFolder): LinkCheck {
       let folder = "";
       for (const name of path.split("/")) {
         const here = folder === "" ? name : `${folder}/${name}`;
-        const links = await linksOf(folder);
-        if (links === null) return false;
-        if (links.has(here)) return true;
+        const listing = await listingOf(folder);
+        if (listing === null) return false;
+        if (listing.links.has(here)) return true;
         folder = here;
       }
       return false;
+    },
+    isFile: async (path) => {
+      const slash = path.lastIndexOf("/");
+      const listing = await listingOf(slash < 0 ? "" : path.slice(0, slash));
+      return listing !== null && listing.files.has(path);
     },
   };
 }
