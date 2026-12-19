@@ -10,6 +10,7 @@ import ConflictStoreV2 from "../../src/sync2/conflict-store-v2";
 import SiblingTx from "../../src/sync2/sibling-tx";
 import HotMetadataStore from "../../src/sync2/hot-metadata";
 import FileBaselinesStore from "../../src/sync2/file-baselines";
+import DeletedStore from "../../src/diff2/deleted-store";
 import ChangeDetector from "../../src/sync2/change-detector";
 import GI from "../../src/gi";
 import { drainOnce, DrainDeps, DrainResult } from "../../src/sync2/drain";
@@ -26,7 +27,8 @@ import { FakeWorld, sha } from "./drain-harness";
 // path a link, or behind one?" (ChangeDetector.checkSyncable with the
 // drain's own scope, as Sync2Manager.drain opens it), and the writer and
 // remover the drain writes through (makeVaultFileReader over a vault on
-// disk). The in-memory FakeVaultFiles never meets a link, and an honest
+// disk, with the Deleted bin's capture before a removal, as main.ts wires
+// it). The in-memory FakeVaultFiles never meets a link, and an honest
 // discovery that skips isSyncable would hand the drain paths production
 // never gives it — so neither is used here.
 //
@@ -80,6 +82,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
   let journal: DrainJournal;
   let conflictStore: ConflictStoreV2;
   let siblingTx: SiblingTx;
+  let deletedStore: DeletedStore;
   let baseCommit: string | null;
   const outside: string[] = [];
 
@@ -112,6 +115,8 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       computeSha: calculateGitBlobSHA,
       generateGuid: () => `guid-${Math.random().toString(36).slice(2)}`,
     });
+    deletedStore = new DeletedStore({ vault: vault as never, selfPluginId: PLUGIN_ID, syncStore });
+    await deletedStore.load();
     baseCommit = null;
     put(root, ".gitignore", "!/.editorconfig\n");
   });
@@ -202,6 +207,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       selfPluginId: PLUGIN_ID,
       autoCanonicalize: () => false,
       computeSha: calculateGitBlobSHA,
+      trashHooks: { captureForDelete: async (p) => void (await deletedStore.captureForDelete(p)) },
     }),
     mergeBlobs: mergeBlobsWithMainThreadDiff3,
     computeSha: calculateGitBlobSHA,
@@ -266,6 +272,8 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       expect(fs.readlinkSync(path.join(root, CONFIG_DIR, "snippets"))).toBe(ext);
       expect(fs.statSync(ext).isDirectory()).toBe(true);
       expect(await baselines.get(`${CONFIG_DIR}/snippets/s.css`)).toBeUndefined();
+      // The Deleted bin kept what was removed, read through the link.
+      expect(deletedStore.list().find((d) => d.path === `${CONFIG_DIR}/snippets/s.css`)?.sha).toBe(await sha("s"));
     });
   });
 
@@ -304,6 +312,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       expect(exists(path.join(root, CONFIG_DIR, "themes", "t.css"))).toBe(false);
       expect(read(path.join(ext, "t.css"))).toBe("t");
       expect(await baselines.get(`${CONFIG_DIR}/themes/t.css`)).toBeUndefined();
+      expect(deletedStore.list().find((d) => d.path === `${CONFIG_DIR}/themes/t.css`)?.sha).toBe(await sha("t"));
     });
 
     // INTERIM — as on the devices' build. The file-link step changes it
