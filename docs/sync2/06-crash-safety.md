@@ -234,6 +234,14 @@ to the other. No recovery step is needed. Reading and writing the anchor go thro
 one queue, so a Commit that records the repository and a drain that moves
 the anchor at the same moment cannot lose each other's fields.
 
+The links a drain must ask GitHub about again (`recheckLinks`, chapter 4, §4.5) live in
+the anchor's record for that reason. A name is written the moment the drain skips a
+change under its link, before the anchor can move past that change, and it is dropped
+only by the write that moves the anchor at the end of a completed drain. So no stop
+leaves the anchor past a change with the name gone: a stop before that last write
+leaves both as they were, and the next drain asks again — harmless, since a file that
+already holds GitHub's version is equal on both sides.
+
 Removing the journal when a drain completes deletes the **older** copy first, so a
 stop between the two deletions leaves the newer one. The other order could leave only
 the older copy — a state one batch behind, which the next drain would take for the

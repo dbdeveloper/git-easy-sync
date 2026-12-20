@@ -477,6 +477,9 @@ export interface BuildDrainDepsArgs {
   // ChangeDetector.heldBy with the same scope — the re-ask's question, for
   // discovery and for the drain. Absent (a fake): the re-ask is off.
   heldBy?(path: string): Promise<string | null>;
+  // ChangeDetector.linkHolding with the same scope: is a written-down link
+  // still there? Absent (a fake): the re-ask is off.
+  linkHolding?(path: string): Promise<string | null>;
   // DOT-FILES §8.0 seed markers (optional: the fake-ancestor rule
   // simply does not fire when absent, which is the pre-§8.0 behaviour).
   gitignoreSeeds?: { matches(path: string, sha: string | null): boolean };
@@ -646,6 +649,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     tokenExpired: args.tokenExpired,
     isSyncable: args.isSyncable,
     heldBy: args.heldBy,
+    linkHolding: args.linkHolding,
     gitignoreSeeds: args.gitignoreSeeds,
     deletedBinReferencedShas: args.deletedBinReferencedShas,
     historyReferencedShas: args.historyReferencedShas,

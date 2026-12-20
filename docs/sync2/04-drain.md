@@ -440,11 +440,13 @@ comparison names that change again. So when discovery skips a change — a chang
 deleted or new file — for a path a link holds, the drain writes down the link's name:
 the topmost link on the path, one line per link however many changes lie under it. A
 path a `.gitignore` rule, a setting or a held plugin keeps out writes nothing: it stays
-out when the link goes. The names are kept beside the anchor (`recheckLinks`, chapter 1)
-and written the moment a name is met, before the anchor can move.
+out when the link goes. The names are kept beside the anchor (`recheckLinks`, chapter 1,
+§1.5.1) and written the moment a name is met, before the anchor can move.
 
-Every drain asks the disk, for each name, whether it is still a link or behind one;
-while it is, nothing is asked of GitHub. Once it is not — the link removed, the drive
+Every drain asks the disk, for each name, whether it is still a link or behind one —
+the link alone: a `.gitignore` rule may refuse the bare name of a folder and still let
+the notes in it through, and that must not read as "the link is gone". While it is,
+nothing is asked of GitHub. Once it is not — the link removed, the drive
 back, the folder put back — the drain reads the full file list of the head: one
 request, none when this drain has already read it, and the list then serves §4.6 as
 well. It compares the list with the baselines under the name, and at the name itself
@@ -1017,7 +1019,7 @@ of a note that suddenly became empty (chapter 6, §6.8); it never sends anything
 | Prepare | `drainOnce`: `siblingTx.recoverIfNeeded` (also at the plugin's start, `initSync2` — chapter 5, §5.5), `replayProgress`, `sweepSyncStore` |
 | Restart block (start, and after every 422) | `processConflicts` (the ledger against the vault, chapter 5) → token check → `journal.load` → `getGuardedHead` → `liftHolds` (install held plugin updates, chapter 7) → discovery (and writing down the links it skipped under) → asking again about links that are gone → folding (adding discovered changes to the tracked files) → conflict-branch name from the anchor record → `.recheck-paths` → `applyHolds` (hold back new plugin updates, chapter 7) |
 | Discovery (layer 1) | `src/sync2/discovery.ts`: `getChangedFilesFromGitHubRepo`, `COMPARE_FILES_CAP = 300` |
-| Asking again about what a link held | `drain.ts` (`linksWaiting`, the re-ask in the restart block, the epilogue's `recheckLinks`); the comparison `changesUnderLink` in `discovery.ts`; the link question `ChangeDetector.heldBy` → `LinkCheck.holder` (`link-check.ts`); the names in `hot-metadata.ts`; tests `drain-links.test.ts`, integration `links/outside-link-reask.test.ts` |
+| Asking again about what a link held | `drain.ts` (`linksWaiting`, the re-ask in the restart block, the epilogue's `recheckLinks`); the comparison `changesUnderLink` in `discovery.ts`; the link questions `ChangeDetector.heldBy` (rules, then the link: what to write down) and `ChangeDetector.linkHolding` (the link alone: is a written-down name still held?), both → `LinkCheck.holder` (`link-check.ts`); the names in `hot-metadata.ts`; tests `drain-links.test.ts`, integration `links/outside-link-reask.test.ts` |
 | Layer 2 | `drain.ts`, before the short-circuit; `LAYER2_TREE_THRESHOLD = 4`; `getContentsMetadataAtRef` in `src/github/client.ts` |
 | The decision rule | `_diff3` in `src/sync2/diff3.ts`; text merge `mergeBlobs` (worker); line endings `three-way-merge.ts` |
 | Plugin version rule | `resolvePluginCollision` in `drain.ts` (chapter 7) |

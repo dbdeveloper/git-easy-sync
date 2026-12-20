@@ -72,6 +72,9 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
       lastSyncCommitSha: "GHOST_COMMIT",
       remoteIdentity: { owner: "o", repo: "r", branch: "b" },
       conflictBranch: { name: "cb" },
+      // A link waiting for the re-ask (docs/tasks/LINKS.md, section 7,
+      // step 1): its baselines go with the Reset, so must the name.
+      recheckLinks: ["Notes/ghost-link"],
     });
     await baselines.set("Notes/ghost.md", {
       baselineSha: "GHOST_SHA",
@@ -168,6 +171,7 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
     // In-memory state is clean...
     expect(hot.getLastSyncCommitSha()).toBeNull();
     expect(hot.getConflictBranch()).toBeNull();
+    expect(hot.getRecheckLinks()).toEqual([]);
     expect(await baselines.get("Notes/ghost.md")).toBeUndefined();
 
     // ...and operations that trigger write-through re-persist NOTHING
@@ -193,6 +197,7 @@ describe("reset (RESET-PLUGIN Phase 1.6)", () => {
     expect(blob).not.toContain("GHOST_SHA");
     expect(blob).not.toContain("GHOST_HASH");
     expect(blob).not.toContain("ghost.md");
+    expect(blob).not.toContain("ghost-link");
     // The hot pair restarted from seq 0 — a surviving high-seq slot
     // would have beaten the fresh state (the spec §1 bug).
     const slotA = JSON.parse(

@@ -130,14 +130,19 @@ export interface DiscoveryDeps {
 function heldLinkNotes(deps: Pick<DiscoveryDeps, "heldBy">): {
   names: string[];
   note(path: string): Promise<void>;
+  add(name: string): void;
 } {
   const names: string[] = [];
+  const add = (name: string): void => {
+    if (!names.includes(name)) names.push(name);
+  };
   return {
     names,
     note: async (path) => {
       const name = (await deps.heldBy?.(path)) ?? null;
-      if (name !== null && !names.includes(name)) names.push(name);
+      if (name !== null) add(name);
     },
+    add,
   };
 }
 
@@ -309,18 +314,25 @@ export async function fullTreeDiffAgainstColdBaseline(
   }
   const baselines = await deps.baselines.getMany(knownPaths);
 
-  // The re-ask: a refused path whose record differs from the list (changed,
-  // gone, or new on GitHub) is a change skipped; if a link holds it, the
-  // link is written down. A refused path equal to its record skipped
-  // nothing.
+  // The re-ask: a refused path that a link holds, whose record differs
+  // from the list (changed, gone, or new on GitHub), is a change skipped —
+  // the link is written down. A held path equal to its record skipped
+  // nothing. The link is asked first: a vault with no links (every phone,
+  // most computers) reads no records for this.
   const held = heldLinkNotes(deps);
   if (refused.length > 0) {
-    const unique = [...new Set(refused)];
-    const records = await deps.baselines.getMany(unique);
-    for (const p of unique) {
-      const recorded = records.get(p)?.baselineSha ?? null;
-      if (recorded === (snapshot.paths.get(p)?.sha ?? null)) continue;
-      await held.note(p);
+    const underLinks: Array<{ path: string; name: string }> = [];
+    for (const p of new Set(refused)) {
+      const name = await deps.heldBy!(p);
+      if (name !== null) underLinks.push({ path: p, name });
+    }
+    if (underLinks.length > 0) {
+      const records = await deps.baselines.getMany(underLinks.map((u) => u.path));
+      for (const { path, name } of underLinks) {
+        const recorded = records.get(path)?.baselineSha ?? null;
+        if (recorded === (snapshot.paths.get(path)?.sha ?? null)) continue;
+        held.add(name);
+      }
     }
   }
 

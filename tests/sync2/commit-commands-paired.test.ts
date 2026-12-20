@@ -127,6 +127,7 @@ async function world(opts: { autoCanonicalize?: boolean } = {}): Promise<World> 
     siblingTx,
     isSyncable: () => true,
     heldBy: async () => null,
+    linkHolding: async () => null,
     gitignoreSeeds: { matches: () => false },
     mainBranch: () => "main",
     deviceLabel: () => "paired-test",

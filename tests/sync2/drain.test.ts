@@ -1870,7 +1870,8 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     const asked: string[] = [];
     const r = await drainOnce({
       ...base,
-      heldBy: async (p) => {
+      heldBy: async () => null,
+      linkHolding: async (p) => {
         asked.push(p);
         return names.find((n) => p === n || p.startsWith(`${n}/`)) ?? null;
       },

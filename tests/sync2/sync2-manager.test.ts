@@ -206,6 +206,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       siblingTx,
       isSyncable: () => true,
       heldBy: async () => null,
+      linkHolding: async () => null,
       // §8.0: no markers in the shell suite — the rule simply doesn't
       // fire, which is what the pre-§8.0 behaviour was.
       gitignoreSeeds: { matches: () => false },
@@ -847,6 +848,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       expect(src).toContain("isSyncable: (p, scope) => detector.checkSyncable(p, scope),");
       // The re-ask's question, with the same scope.
       expect(src).toContain("heldBy: (p, scope) => detector.heldBy(p, scope),");
+      expect(src).toContain("linkHolding: (p, scope) => detector.linkHolding(p, scope),");
     },
   );
 

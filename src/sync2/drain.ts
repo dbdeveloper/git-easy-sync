@@ -401,6 +401,10 @@ export interface DrainDeps {
   // scope: the topmost link on the way, or null (no link, or a rule keeps
   // the path out anyway). The re-ask's question; absent (a fake): off.
   heldBy?(path: string): Promise<string | null>;
+  // "Is this link's name still a link, or behind one?" — the link question
+  // alone, rules aside (ChangeDetector.linkHolding, same scope). Asked of
+  // each name written down, every drain. Absent (a fake): the re-ask is off.
+  linkHolding?(path: string): Promise<string | null>;
   // S1: cooperative cancellation (Settings [Stop sync], reset O3).
   // Checked before each batch, before each file of a batch, before the
   // push, before FINALIZE and before each Vault-step file. The D.16 rule
@@ -779,7 +783,10 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
   // by this run. `linksNotedNow`: written down by this run — kept at its
   // end even if also asked. A name is dropped only at the epilogue, in the
   // same records write that moves the pointer.
-  const reaskOn = deps.heldBy !== undefined && deps.hot.getRecheckLinks !== undefined;
+  const reaskOn =
+    deps.heldBy !== undefined &&
+    deps.linkHolding !== undefined &&
+    deps.hot.getRecheckLinks !== undefined;
   const linksWaiting = new Set<string>(reaskOn ? deps.hot.getRecheckLinks!() : []);
   const linksAskedAgain = new Set<string>();
   const linksNotedNow = new Set<string>();
@@ -1549,7 +1556,9 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       if (reaskOn && headHash !== null && linksWaiting.size > 0) {
         const brought = new Set(remoteFiles.map((f) => f.path));
         for (const name of [...linksWaiting]) {
-          if ((await deps.heldBy!(name)) !== null) continue;
+          // The link alone decides: a rule may refuse the bare name and still
+          // let its notes through, and that must not read as "gone".
+          if ((await deps.linkHolding!(name)) !== null) continue;
           // One read of the whole list per head, shared with discovery's
           // full-tree path and with the send-side check (Layer 2).
           if (remoteTree === null || remoteTree.atCommit !== headHash) {

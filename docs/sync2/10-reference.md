@@ -181,6 +181,7 @@ given.
 | Queued deletion as a version | §3.3 | `DELETED_SHA_HASH`, answered by the queue index |
 | Rate limited (request limit) | §4.12 | — |
 | Recheck list | §1.5.7; §4.5; §6.3 | `.runtime/.recheck-paths` (and `.recheck-paths.rewriting`); `src/sync2/recheck-paths.ts` |
+| Re-ask (links to ask again about) | §1.5.1; §2.3; §4.5; §6.3 | `recheckLinks` (anchor field); `changesUnderLink` (`discovery.ts`); `ChangeDetector.heldBy`, `linkHolding`; `LinkCheck.holder` |
 | Records (the six records) | §1.1 | — |
 | Reference (what a file is compared with) | §3.3 | `queuedSha ?? conflictRef`, `queuedSha ?? baselineSha` in `checkOne`; labels §40, §26 |
 | Refresh of size and time (conditional refresh) | §1.7.2; §3.3 | `FileBaselinesStore.refreshStatsIfUnchanged`; label H7 |

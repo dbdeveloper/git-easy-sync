@@ -242,6 +242,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
     // that need them.
     extra: {
       heldBy?: (p: string) => Promise<string | null>;
+      linkHolding?: (p: string) => Promise<string | null>;
       recheckLinks?: string[];
       client?: Partial<DrainGithubClient>;
     } = {},
@@ -306,6 +307,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
       tokenExpired: async () => false,
       isSyncable,
       heldBy: extra.heldBy,
+      linkHolding: extra.linkHolding,
       deviceLabel: () => "test-device",
       maxAutoMergeFileSize: () => 1000,
       now: () => 1_700_000_000_000,
@@ -337,6 +339,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
   it("🔑 the re-ask's question and names reach the drain and discovery; a records write carries the names", async () => {
     const { deps, hotUpdates, dir } = build(undefined, (p) => !p.startsWith("Notes/ext/"), {
       heldBy: async (p) => (p.startsWith("Notes/ext/") ? "Notes/ext" : null),
+      linkHolding: async (p) => (p === "Old/link" ? "Old/link" : null),
       recheckLinks: ["Old/link"],
       client: {
         compare: async () => ({
@@ -347,6 +350,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
     });
     try {
       expect(await deps.heldBy!("Notes/ext/a.md")).toBe("Notes/ext");
+      expect(await deps.linkHolding!("Old/link")).toBe("Old/link");
       expect(deps.hot.getRecheckLinks!()).toEqual(["Old/link"]);
       const found = await deps.discoverChangedFiles("base", "head");
       expect(found.heldLinks).toEqual(["Notes/ext"]);
@@ -363,6 +367,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
     try {
       expect(deps.hot.getRecheckLinks).toBeUndefined();
       expect(deps.heldBy).toBeUndefined();
+      expect(deps.linkHolding).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -1871,6 +1871,24 @@ describe("an ordinary note and a link, on the computer", () => {
     expect(await detector.heldBy("Notes/ext/x.md", null)).toBeNull();
   });
 
+  it("🔑 linkHolding: the link alone — a whitelist .gitignore that refuses the bare name still answers with the link; heldBy does not", async () => {
+    const ext = outsideFolder({ "x.md": "x" });
+    linkAt(ext, "Notes/ext");
+    writeFile(root, ".gitignore", "!/.editorconfig\n*\n!*/\n!*.md\n");
+    const scope = await detector.beginScan();
+    try {
+      expect(await detector.heldBy("Notes/ext", scope)).toBeNull();
+      expect(await detector.linkHolding("Notes/ext", scope)).toBe("Notes/ext");
+      expect(await detector.heldBy("Notes/ext/x.md", scope)).toBe("Notes/ext");
+      expect(await detector.linkHolding("Notes/ext/x.md", scope)).toBe("Notes/ext");
+      expect(await detector.linkHolding("Notes/a.md", scope)).toBeNull();
+    } finally {
+      detector.endScan(scope);
+    }
+    expect(await detector.linkHolding("Notes/ext", scope)).toBeNull();
+    expect(await detector.linkHolding("Notes/ext", null)).toBeNull();
+  });
+
   it("heldBy on a phone: no links, nothing held", async () => {
     const ext = outsideFolder({ "x.md": "x" });
     linkAt(ext, "Notes/ext");

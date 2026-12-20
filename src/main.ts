@@ -1992,6 +1992,7 @@ export default class GitHubSyncPlugin extends Plugin {
       // The re-ask's question, with the same scope (docs/tasks/LINKS.md,
       // section 7, step 1).
       heldBy: (p, scope) => detector.heldBy(p, scope),
+      linkHolding: (p, scope) => detector.linkHolding(p, scope),
       mainBranch: () => engineSettings.githubBranch || "main",
       // Label read live from settings so the user can change it in
       // the settings tab and the next sync picks up the new value.

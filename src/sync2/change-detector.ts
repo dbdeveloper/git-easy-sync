@@ -1256,6 +1256,17 @@ export default class ChangeDetector {
     return kept.links.holder(path);
   }
 
+  // The link that holds this path, rules aside: the drain's question for a
+  // link's name it wrote down — is the link still there? The rules are not
+  // asked: they judge the paths under the name, and a name read on its own
+  // (a folder as a bare path) can be refused by a rule that lets its notes
+  // through. Same scope rules as heldBy.
+  async linkHolding(path: string, scope: ScanScope | null): Promise<string | null> {
+    const kept = scope !== null && scope.open ? scope : null;
+    if (kept === null || kept.links === null) return null;
+    return kept.links.holder(path);
+  }
+
   // Is this path a link, or behind one? Asked with the operation's own
   // check, so each folder on the way is listed once per operation. No
   // scope — or one that has ended — and a phone have nothing to ask.

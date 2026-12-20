@@ -207,6 +207,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
   const deps = (scope: ScanScope, client = world.makeClient()): DrainDeps => {
     const isSyncable = (p: string): Promise<boolean> => detector.checkSyncable(p, scope);
     const heldBy = (p: string): Promise<string | null> => detector.heldBy(p, scope);
+    const linkHolding = (p: string): Promise<string | null> => detector.linkHolding(p, scope);
     return {
     vault: vault as never,
     selfPluginId: PLUGIN_ID,
@@ -254,6 +255,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     tokenExpired: async () => false,
     isSyncable,
     heldBy,
+    linkHolding,
     vaultFiles: makeVaultFileReader({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
@@ -714,6 +716,37 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       expect(read(path.join(ext, "a.md"))).toBe("base\n");
     });
 
+    // The question "is the name still held?" is the link's alone: a rule
+    // that refuses the name itself (a dot-folder opted in by `!/.cfg/`
+    // reads the bare name as a file) must not turn a standing link into
+    // "gone" — that would read the whole list on every Sync.
+    it.each([
+      ["a dot-folder opted in by a rule", ".cfg", "!/.editorconfig\n!/.cfg/\n"],
+      ["a folder in the settings folder", `${CONFIG_DIR}/snippets`, "!/.editorconfig\n"],
+      ["an ordinary folder", "Notes/ext", "!/.editorconfig\n"],
+      // Everything out, folders and notes back in: the bare name reads as a
+      // file with no extension and is refused; the notes under it are not.
+      ["an ordinary folder under a whitelist .gitignore", "Notes/ext", "!/.editorconfig\n*\n!*/\n!*.md\n"],
+    ])("🔑 %s held by a link: drain after drain, nothing is asked of GitHub while the link stands", async (_kind, name, rules) => {
+      put(root, ".gitignore", rules);
+      const ext = outsideFolder({ "x.md": "x\n" });
+      linkAt(ext, name);
+      await agreedAt({ [`${name}/x.md`]: "x\n" });
+      const unplugged = `${ext}-unplugged`;
+      fs.renameSync(ext, unplugged); // dead: held in the settings folder too
+      outside.push(unplugged);
+      await world.commitFiles({ [`${name}/x.md`]: "x2\n" });
+      expect((await drain()).status).toBe("ok");
+      expect(noted()).toEqual([name]);
+      await drain();
+      await drain();
+      expect(world.treeReads).toEqual([]);
+      expect(noted()).toEqual([name]);
+      fs.renameSync(unplugged, ext); // the disk is back
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(ext, "x.md"))).toBe(name.startsWith(CONFIG_DIR) ? "x2\n" : "x\n");
+    });
+
     it("🔑 a dead link in the settings folder: the disk back → GitHub's version lands in the target", async () => {
       const ext = outsideFolder({ "s.css": "s" });
       linkAt(ext, `${CONFIG_DIR}/snippets`);
@@ -843,6 +876,50 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       expect(noted()).toEqual([]);
     });
 
+    // The journal carries the re-ask's answer into the next drain: the
+    // power goes after the Vault-step wrote GitHub's version and before the
+    // drain recorded it, so the next drain meets a journal record for the
+    // path and the same answer again.
+    it.each(SHAPES)(
+      "🔑 %s: power loss after the re-ask wrote the file, before its record: the next drain makes no conflict copy, sends nothing and drops the name",
+      async (_shape, sync) => {
+        const ext = await heldFolder({ "a.md": "base\n" });
+        await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+        await sync();
+        const head = world.head;
+        putBack(ext);
+        let failed = false;
+        const powerLossAtTheRecord = (d: DrainDeps): DrainDeps => ({
+          ...d,
+          baselines: {
+            ...d.baselines,
+            setMany: async (entries) => {
+              if (!failed && entries.some((e) => e.path === "Notes/ext/a.md")) {
+                failed = true;
+                throw new Error("power loss");
+              }
+              return d.baselines.setMany(entries);
+            },
+          },
+        });
+        if (_shape === "a Commit, then a drain") await commit();
+        await expect(drain(powerLossAtTheRecord)).rejects.toThrow("power loss");
+        expect(failed).toBe(true);
+        expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+        expect((await baselines.get("Notes/ext/a.md"))?.baselineSha).toBe(await sha("base\n"));
+        await restart();
+        expect(noted()).toEqual(["Notes/ext"]);
+
+        expect((await sync()).status).toBe("ok");
+        expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+        expect(fs.readdirSync(path.join(root, "Notes/ext"))).toEqual(["a.md"]);
+        expect([...(await conflictStore.load()).entries.keys()]).toEqual([]);
+        expect((await baselines.get("Notes/ext/a.md"))?.baselineSha).toBe(await sha("B\n"));
+        expect(world.head).toBe(head);
+        expect(noted()).toEqual([]);
+      },
+    );
+
     it("🔑 GitHub refuses a push after the re-ask (another device sent first): the drain starts the batch again and the missed change still arrives", async () => {
       put(root, "Notes/b.md", "b\n");
       const ext = outsideFolder({ "a.md": "base\n" });
@@ -906,7 +983,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
         (
           await drain((d) => ({
             ...d,
-            heldBy: async (p) => (p === "Notes/ext" ? null : d.heldBy!(p)),
+            linkHolding: async (p) => (p === "Notes/ext" ? null : d.linkHolding!(p)),
           }))
         ).status,
       ).toBe("ok");

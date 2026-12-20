@@ -167,6 +167,9 @@ export interface Sync2ManagerDeps {
   // same scope: what the drain writes down for the re-ask
   // (docs/tasks/LINKS.md, section 7, step 1).
   heldBy(path: string, scope: ScanScope | null): Promise<string | null>;
+  // The link alone (ChangeDetector.linkHolding): is a written-down link
+  // still there?
+  linkHolding(path: string, scope: ScanScope | null): Promise<string | null>;
   mainBranch(): string;
   deviceLabel(): string;
   gitAuthor?: () => { name: string; email: string } | null;
@@ -1747,6 +1750,7 @@ export class Sync2Manager {
       tokenExpired: this.deps.tokenExpired,
       isSyncable: (p) => this.deps.isSyncable(p, scope),
       heldBy: (p) => this.deps.heldBy(p, scope),
+      linkHolding: (p) => this.deps.linkHolding(p, scope),
       deviceLabel: this.deps.deviceLabel,
       maxAutoMergeFileSize: this.deps.maxAutoMergeFileSize,
       gitAuthor: this.deps.gitAuthor,
