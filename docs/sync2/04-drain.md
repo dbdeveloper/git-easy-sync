@@ -338,7 +338,9 @@ GitHub can answer that question in two ways, and the drain uses both:
   files that changed between them, with their new fingerprints and a status
   (added, modified, removed, renamed). It is one small request, and it is what the
   drain uses normally. A renamed file appears as a deletion of the old path and a
-  change of the new one.
+  change of the new one, and each half is judged on its own: a note moved into a path
+  this device does not synchronize (a rule, a setting, a link) is deleted here under
+  its old name, and its new name is not received.
 - **The full file list** of the head (`GET /git/trees/{head}?recursive=1`) gives
   every file of the repository with its fingerprint and size. The drain compares it,
   path by path, with its own baselines: a file whose fingerprint differs from its

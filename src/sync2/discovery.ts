@@ -181,20 +181,23 @@ export async function getChangedFilesFromGitHubRepo(
   // candidates — the new path as a change, previous_filename as a
   // deletion (SPIKE-COMPARE-300 §2.2: the tag is similarity-derived
   // sugar; set-difference semantics are what our code has always
-  // used).
+  // used). Each half is judged on its own: a note moved into a path
+  // this device does not synchronize (a rule, a setting, a link) is
+  // still deleted under its old name, or the device would keep it for
+  // good and send it back at its next edit.
   const out: RemoteFileChange[] = [];
   for (const f of files) {
-    if (!(await deps.isSyncable(f.filename))) continue;
-    if (f.status === "removed") {
-      out.push(deletedChange(f.filename));
-      continue;
-    }
     if (
       f.status === "renamed" &&
       typeof f.previous_filename === "string" &&
       (await deps.isSyncable(f.previous_filename))
     ) {
       out.push(deletedChange(f.previous_filename));
+    }
+    if (!(await deps.isSyncable(f.filename))) continue;
+    if (f.status === "removed") {
+      out.push(deletedChange(f.filename));
+      continue;
     }
     out.push({
       path: f.filename,

@@ -332,6 +332,105 @@ describe("discovery Layer 1 (§VIII O)", () => {
     ]);
   });
 
+  // A file moved on GitHub across the edge of the synchronized set. GitHub's
+  // comparison reports a move of an unchanged file as ONE entry, `renamed`,
+  // with the old name in `previous_filename`; for the drain it is a deletion
+  // of the old name and a change of the new one (chapter 4, "Two ways to
+  // ask"), and each half is judged on its own: the old name's deletion does
+  // not depend on whether this device synchronizes the new one. Here a
+  // plugin's folder stands for any path out of the set — a rule, a setting,
+  // a held plugin, a link.
+  describe("a file moved on GitHub across the edge of the synchronized set", () => {
+    it("🔑 from a synchronized path to one out of the set: the old name is a deletion; the new one is not reported", async () => {
+      compareResult = [
+        {
+          filename: ".obsidian/plugins/x/a.md",
+          status: "renamed",
+          sha: "sha-a",
+          previous_filename: "Notes/a.md",
+        },
+      ];
+      const result = (await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes;
+      expect(result).toEqual([
+        { path: "Notes/a.md", sha: DELETED_SHA_HASH, size: null, mtime: null, deleted: true },
+      ]);
+    });
+
+    it("from a path out of the set to a synchronized one: only the new name, as a change", async () => {
+      compareResult = [
+        {
+          filename: "Notes/a.md",
+          status: "renamed",
+          sha: "sha-a",
+          previous_filename: ".obsidian/plugins/x/a.md",
+        },
+      ];
+      const result = (await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes;
+      expect(result).toEqual([
+        { path: "Notes/a.md", sha: "sha-a", size: null, mtime: null, deleted: false },
+      ]);
+    });
+
+    it("between two paths out of the set: nothing", async () => {
+      compareResult = [
+        {
+          filename: ".obsidian/plugins/y/a.md",
+          status: "renamed",
+          sha: "sha-a",
+          previous_filename: ".obsidian/plugins/x/a.md",
+        },
+      ];
+      expect((await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes).toEqual([]);
+    });
+
+    it("between two synchronized paths: the old name's deletion first, then the new name", async () => {
+      compareResult = [
+        { filename: "Notes/b.md", status: "renamed", sha: "sha-a", previous_filename: "Notes/a.md" },
+      ];
+      expect(
+        (await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes.map(
+          (c) => `${c.path} ${c.deleted ? "deleted" : c.sha}`,
+        ),
+      ).toEqual(["Notes/a.md deleted", "Notes/b.md sha-a"]);
+    });
+
+    it("among other entries: each move judged on its own, the order of the list kept", async () => {
+      compareResult = [
+        { filename: "first.md", status: "modified", sha: "sha-1" },
+        {
+          filename: ".obsidian/plugins/x/a.md",
+          status: "renamed",
+          sha: "sha-a",
+          previous_filename: "Notes/a.md",
+        },
+        { filename: "Notes/d.md", status: "renamed", sha: "sha-d", previous_filename: "Notes/c.md" },
+        { filename: "last.md", status: "removed", sha: null },
+      ];
+      expect(
+        (await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes.map(
+          (c) => `${c.path} ${c.deleted ? "deleted" : c.sha}`,
+        ),
+      ).toEqual([
+        "first.md sha-1",
+        "Notes/a.md deleted",
+        "Notes/c.md deleted",
+        "Notes/d.md sha-d",
+        "last.md deleted",
+      ]);
+    });
+
+    it("the same move read from the full tree: the old name, with a baseline, is a deletion; the new one is not reported", async () => {
+      await baselines.set("Notes/a.md", { baselineSha: "sha-a", mtime: 1, size: 1 });
+      treeResult = {
+        files: [{ path: ".obsidian/plugins/x/a.md", sha: "sha-a", size: 1 }],
+        truncated: false,
+      };
+      expect((await fullTreeDiffAgainstColdBaseline(deps(), "head")).changes).toEqual([
+        { path: "Notes/a.md", sha: DELETED_SHA_HASH, size: null, mtime: null, deleted: true },
+      ]);
+    });
+  });
+
   it("isSyncable filters BOTH paths — compare list and tree diff", async () => {
     compareResult = [
       { filename: ".obsidian/plugins/x/data.json", status: "modified", sha: "s" },

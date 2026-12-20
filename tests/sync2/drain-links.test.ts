@@ -52,7 +52,12 @@ function discoveryClientOf(world: FakeWorld): DiscoveryClient {
               : "diverged";
       const before = world.filesAt(base);
       const after = world.filesAt(head);
-      const files: Array<{ filename: string; status: string; sha: string | null }> = [];
+      const files: Array<{
+        filename: string;
+        status: string;
+        sha: string | null;
+        previous_filename?: string;
+      }> = [];
       for (const p of new Set([...before.keys(), ...after.keys()])) {
         const was = before.get(p);
         const now = after.get(p);
@@ -62,6 +67,18 @@ function discoveryClientOf(world: FakeWorld): DiscoveryClient {
           status: now === undefined ? "removed" : was === undefined ? "added" : "modified",
           sha: now?.sha ?? null,
         });
+      }
+      // As GitHub does: a file that left one path and appeared, unchanged,
+      // under another is ONE entry, "renamed", the old path in
+      // previous_filename (docs/sync2/04-drain.md, "Two ways to ask").
+      for (const added of files.filter((f) => f.status === "added")) {
+        const removed = files.find(
+          (f) => f.status === "removed" && before.get(f.filename)?.sha === added.sha,
+        );
+        if (removed === undefined) continue;
+        files.splice(files.indexOf(removed), 1);
+        added.status = "renamed";
+        added.previous_filename = removed.filename;
       }
       return { status, files };
     },
@@ -331,6 +348,97 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       expect(read(path.join(ext, "t.css"))).toBe("t");
       expect(leftovers(path.join(root, CONFIG_DIR, "themes"))).toEqual([]);
       expect(leftovers(ext)).toEqual([]);
+    });
+  });
+
+  // A note moved on GitHub into a path this device does not synchronize.
+  // GitHub's comparison reports the move as one entry, "renamed"; for the
+  // drain it is a deletion of the old name and a change of the new one, and
+  // the old name — synchronized here — is deleted like any other deletion
+  // from GitHub. The new name is not written: behind a link nothing is, and
+  // a rule keeps it out.
+  describe("a note moved on GitHub into a path this device does not synchronize", () => {
+    const moved = async (from: string, to: string, content: string): Promise<string> => {
+      const before = baseCommit!;
+      const head = await world.commitFiles({ [from]: null, [to]: content });
+      // The comparison reports the move as GitHub does: one entry.
+      expect((await discoveryClientOf(world).compare({ base: before, head })).files).toEqual([
+        { filename: to, status: "renamed", sha: await sha(content), previous_filename: from },
+      ]);
+      return head;
+    };
+
+    it("🔑 into a folder behind a live link: the old note is deleted (into the Deleted bin); nothing is written into the target", async () => {
+      const ext = outsideFolder({ "x.md": "x" });
+      linkAt(ext, "Notes/ext");
+      put(root, "Notes/a.md", "a");
+      await agreedAt({ "Notes/a.md": "a" });
+      const c1 = await moved("Notes/a.md", "Notes/ext/a.md", "a");
+
+      const r = await drain();
+
+      expect(r.status).toBe("ok");
+      expect(exists(path.join(root, "Notes/a.md"))).toBe(false);
+      expect(deletedStore.list().find((d) => d.path === "Notes/a.md")?.sha).toBe(await sha("a"));
+      expect(await baselines.get("Notes/a.md")).toBeUndefined();
+      expect(isLink("Notes/ext")).toBe(true);
+      expect(fs.readdirSync(ext)).toEqual(["x.md"]);
+      expect(await baselines.get("Notes/ext/a.md")).toBeUndefined();
+      expect(baseCommit).toBe(c1);
+      // The next Commit has nothing to send for either name.
+      const after = (await detector.findChanges()).map((c) => `${c.kind} ${c.path}`);
+      expect(after.filter((c) => c.includes("a.md"))).toEqual([]);
+    });
+
+    it("🔑 into a folder behind a dead link: the old note is deleted; nothing appears where the target was", async () => {
+      const ext = outsideFolder({ "x.md": "x" });
+      linkAt(ext, "Notes/ext");
+      put(root, "Notes/a.md", "a");
+      await agreedAt({ "Notes/a.md": "a" });
+      const unplugged = `${ext}-unplugged`;
+      fs.renameSync(ext, unplugged); // the disk is gone: the link is dead
+      outside.push(unplugged);
+      await moved("Notes/a.md", "Notes/ext/a.md", "a");
+
+      const r = await drain();
+
+      expect(r.status).toBe("ok");
+      expect(exists(path.join(root, "Notes/a.md"))).toBe(false);
+      expect(await baselines.get("Notes/a.md")).toBeUndefined();
+      expect(exists(ext)).toBe(false);
+      expect(isLink("Notes/ext")).toBe(true);
+      expect(fs.readdirSync(unplugged)).toEqual(["x.md"]);
+    });
+
+    it("🔑 into a folder a .gitignore rule keeps out: the old note is deleted; the new one is not written", async () => {
+      put(root, ".gitignore", "!/.editorconfig\nArchive/\n");
+      put(root, "Notes/a.md", "a");
+      await agreedAt({ "Notes/a.md": "a" });
+      await moved("Notes/a.md", "Archive/a.md", "a");
+
+      const r = await drain();
+
+      expect(r.status).toBe("ok");
+      expect(exists(path.join(root, "Notes/a.md"))).toBe(false);
+      expect(await baselines.get("Notes/a.md")).toBeUndefined();
+      expect(exists(path.join(root, "Archive"))).toBe(false);
+    });
+
+    it("the old note edited here and not yet sent: the edit is kept (an edit beats a deletion), and the next Commit sends it", async () => {
+      const ext = outsideFolder({ "x.md": "x" });
+      linkAt(ext, "Notes/ext");
+      put(root, "Notes/a.md", "a");
+      await agreedAt({ "Notes/a.md": "a" });
+      put(root, "Notes/a.md", "a-local");
+      await moved("Notes/a.md", "Notes/ext/a.md", "a");
+
+      const r = await drain();
+
+      expect(r.status).toBe("ok");
+      expect(read(path.join(root, "Notes/a.md"))).toBe("a-local");
+      expect(fs.readdirSync(ext)).toEqual(["x.md"]);
+      const after = (await detector.findChanges()).map((c) => `${c.kind} ${c.path}`);
+      expect(after.filter((c) => c.endsWith(" Notes/a.md") && !c.startsWith("deleted"))).toHaveLength(1);
     });
   });
 
