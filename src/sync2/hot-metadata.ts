@@ -1,7 +1,7 @@
 // Hot sync metadata — 2-slot ping-pong pair (METAFILE-REFACTOR §2.1).
 //
 // The handful of tiny, critical global sync parameters (§1.A):
-// lastSyncCommitSha / remoteIdentity / conflictBranch / heldPluginUpdates. Losing them means the plugin "forgets where it is"
+// lastSyncCommitSha / remoteIdentity / conflictBranch / heldPluginUpdates / recheckLinks. Losing them means the plugin "forgets where it is"
 // relative to GitHub, so they get the most conservative storage in the
 // project: two slots `.runtime/metadata-a.json` / `metadata-b.json`, each
 // carrying a monotonic `seq` — the same protocol already battle-tested by
@@ -68,6 +68,12 @@ export interface HotFields {
   // once the baseline is back). Two files would leave a window where a
   // crash lands between those halves.
   heldPluginUpdates: HeldPluginUpdates;
+  // The re-ask (docs/tasks/LINKS.md, section 7, step 1): the links under
+  // which a drain skipped a change from GitHub, one name per link. `[]` is
+  // the normal state. Beside the pointer for the same reason as the holds:
+  // the drain drops a name only in the write that moves the pointer past
+  // the change it stood for, so no crash can lose one without the other.
+  recheckLinks: string[];
 }
 
 const DEFAULTS: HotFields = {
@@ -75,6 +81,7 @@ const DEFAULTS: HotFields = {
   remoteIdentity: null,
   conflictBranch: null,
   heldPluginUpdates: {},
+  recheckLinks: [],
 };
 
 type Slot = "a" | "b";
@@ -104,6 +111,13 @@ function fieldsFromRaw(raw: Record<string, unknown>): HotFields {
     out.conflictBranch = { name: cb.name };
   }
   out.heldPluginUpdates = heldFromRaw(raw.heldPluginUpdates);
+  // Only the names that are text: a malformed entry is dropped, not read
+  // as a path.
+  if (Array.isArray(raw.recheckLinks)) {
+    out.recheckLinks = raw.recheckLinks.filter(
+      (n): n is string => typeof n === "string" && n !== "",
+    );
+  }
   return out;
 }
 
@@ -226,6 +240,11 @@ export default class HotMetadataStore {
 
   getConflictBranch(): ConflictBranchState | null {
     return this.state.conflictBranch;
+  }
+
+  // `[]` when no link is waiting. Read only; written through `update()`.
+  getRecheckLinks(): string[] {
+    return this.state.recheckLinks;
   }
 
   // Merge `partial` into the current fields and persist the WHOLE blob

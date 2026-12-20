@@ -276,13 +276,17 @@ together with those values; the context makes clear which.
 | `remoteIdentity` | The Repo the records were built against: *(owner, repository, branch)*. |
 | `conflictBranch` | The name of this device's conflict branch, or nothing. Only the name is kept; where the branch currently points is always asked from GitHub. |
 | `heldPluginUpdates` | Plugin updates this device has deliberately not installed, because its Obsidian is too old to run them, together with a copy of those plugin files' baselines, which must survive until the update is installed (chapter 7). Normally empty. |
+| `recheckLinks` | Links under which a drain skipped a change from GitHub, one name per link; once a link is gone, a drain asks GitHub what changed under its name (chapter 4, §4.5). Normally empty. |
 
 **Written by** the drain, once, at its very end, and only if the drain completed. An
 interrupted drain leaves the anchor where it was, so the next drain asks about the
 same span of history again — together with the journal, that is how it resumes.
 `heldPluginUpdates` is the exception: it is written in the middle of a drain, when an
 update is held or released, and a held update's record and its copy of the
-baselines go in one write (chapter 7).
+baselines go in one write (chapter 7). `recheckLinks` gains a name in the middle of a
+drain too, the moment the drain skips a change under a link, so the anchor cannot move
+past the change first; a name is dropped only in the drain's last write, together with
+the anchor.
 
 **If lost.** The anchor is kept in two alternating copies (§0.6, details in
 §1.7.1), so a crash while writing it costs at most that one write. If both copies

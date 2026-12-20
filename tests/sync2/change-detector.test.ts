@@ -21,7 +21,7 @@ import ChangeDetector, {
   isOrdinaryFolderGitkeep,
   MAX_SYNC_FILE_BYTES,
 } from "../../src/sync2/change-detector";
-import { Vault } from "../../mock-obsidian";
+import { Vault, setMockPlatform } from "../../mock-obsidian";
 import { calculateGitBlobSHA } from "../../src/utils";
 import GitignoreInvariants, { INVARIANTS_END } from "../../src/sync2/gitignore-invariants";
 import GitignoreSeedStore from "../../src/sync2/gitignore-seeds";
@@ -1848,6 +1848,45 @@ describe("an ordinary note and a link, on the computer", () => {
     await store.set(rel, { baselineSha: await shaOf(content), ...st });
   };
 
+  // The re-ask (docs/tasks/LINKS.md, section 7, step 1) writes down the
+  // link that kept a path out — and only a link: a path a rule keeps out
+  // stays out when the link goes, so there is nothing to ask again about.
+  it("🔑 heldBy: the link that keeps a path out; never for a path a rule keeps out, nor with no open scope", async () => {
+    const ext = outsideFolder({ "x.md": "x", "y.tmp": "y", "f.md": "f" });
+    linkAt(ext, "Notes/ext");
+    linkAt(path.join(ext, "f.md"), "Notes/f.md");
+    writeFile(root, ".gitignore", "!/.editorconfig\n*.tmp\n");
+    const scope = await detector.beginScan();
+    try {
+      expect(await detector.heldBy("Notes/ext/x.md", scope)).toBe("Notes/ext");
+      expect(await detector.heldBy("Notes/ext/new/deeper.md", scope)).toBe("Notes/ext");
+      expect(await detector.heldBy("Notes/ext", scope)).toBe("Notes/ext");
+      expect(await detector.heldBy("Notes/f.md", scope)).toBe("Notes/f.md");
+      expect(await detector.heldBy("Notes/ext/y.tmp", scope)).toBeNull();
+      expect(await detector.heldBy("Notes/a.md", scope)).toBeNull();
+    } finally {
+      detector.endScan(scope);
+    }
+    expect(await detector.heldBy("Notes/ext/x.md", scope)).toBeNull();
+    expect(await detector.heldBy("Notes/ext/x.md", null)).toBeNull();
+  });
+
+  it("heldBy on a phone: no links, nothing held", async () => {
+    const ext = outsideFolder({ "x.md": "x" });
+    linkAt(ext, "Notes/ext");
+    setMockPlatform("mobile");
+    try {
+      const scope = await detector.beginScan();
+      try {
+        expect(await detector.heldBy("Notes/ext/x.md", scope)).toBeNull();
+      } finally {
+        detector.endScan(scope);
+      }
+    } finally {
+      setMockPlatform("desktop");
+    }
+  });
+
   it("🔑 a note behind a link to a folder outside the vault is not sent, and the drain's question says no", async () => {
     linkAt(outsideFolder({ "x.md": "x" }), "Notes/ext");
     expect(indexed()).toContain("Notes/ext/x.md"); // Obsidian's index lists it
@@ -2797,6 +2836,25 @@ describe("§5.3 a held plugin is invisible to sync, both ways", () => {
     expect(await f.detector.checkSyncable(`${HELD}/main.js`, null)).toBe(false);
     expect(await f.detector.checkSyncable(`${HELD}/manifest.json`, null)).toBe(false);
     expect(await f.detector.checkSyncable(`${HELD}/data.json`, null)).toBe(false);
+  });
+
+  // The re-ask writes down only links (docs/tasks/LINKS.md, section 7,
+  // step 1): a held plugin has a lift of its own, even when its folder is a
+  // dead link.
+  it("heldBy: a held plugin's folder behind a dead link is not written down for the re-ask; without the hold it is", async () => {
+    fs.mkdirSync(path.join(f.root, CONFIG_DIR, "plugins"), { recursive: true });
+    fs.symlinkSync(path.join(f.root, "nowhere"), path.join(f.root, HELD));
+    const ask = async (): Promise<string | null> => {
+      const scope = await f.detector.beginScan();
+      try {
+        return await f.detector.heldBy(`${HELD}/main.js`, scope);
+      } finally {
+        f.detector.endScan(scope);
+      }
+    };
+    expect(await ask()).toBeNull();
+    await f.hot.update({ heldPluginUpdates: {} });
+    expect(await ask()).toBe(HELD);
   });
 
   it("PUSH: a local edit under the held folder is not emitted as a change", async () => {

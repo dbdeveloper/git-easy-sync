@@ -10,6 +10,8 @@ import {
   DiscoveryClient,
   DiscoveryDeps,
   RemoteFileChange,
+  RemoteTreeSnapshot,
+  changesUnderLink,
   fullTreeDiffAgainstColdBaseline,
   getChangedFilesFromGitHubRepo,
   getCommitInfoForPath,
@@ -450,6 +452,184 @@ describe("discovery Layer 1 (§VIII O)", () => {
     expect(paths((await fullTreeDiffAgainstColdBaseline(deps(), "head")).changes)).toEqual(
       ["kept.md"],
     );
+  });
+
+  // ── The re-ask (docs/tasks/LINKS.md, section 7, step 1) ──────────────
+  //
+  // Here `Notes/ext` is a link to a folder and `Notes/f.md` a link to a
+  // file, as heldBy reports them; a plugin's folder stands for a path a rule
+  // keeps out (heldBy null: nothing to ask again about when the link goes).
+  const HELD_BY: Record<string, string> = { "Notes/ext": "Notes/ext", "Notes/f.md": "Notes/f.md" };
+  const heldByOf = (p: string): string | null => {
+    for (const name of Object.keys(HELD_BY)) {
+      if (p === name || p.startsWith(`${name}/`)) return HELD_BY[name];
+    }
+    return null;
+  };
+  const linkDeps = (): DiscoveryDeps => ({
+    client,
+    baselines,
+    isSyncable: (p) => !p.startsWith(".obsidian/plugins/") && heldByOf(p) === null,
+    heldBy: async (p) => (p.startsWith(".obsidian/plugins/") ? null : heldByOf(p)),
+    logger: { info: () => {}, warn: (m) => warnings.push(m) },
+  });
+
+  describe("a change skipped because a link holds its path: the link is written down", () => {
+    it("🔑 the comparison: a change, a deletion, a new file, a move in — each under a link names that link, once, in first-seen order", async () => {
+      compareResult = [
+        { filename: "Notes/f.md", status: "modified", sha: "f2" },
+        { filename: "Notes/ext/a.md", status: "modified", sha: "a2" },
+        { filename: "Notes/ext/gone.md", status: "removed", sha: null },
+        { filename: "Notes/ext/new.md", status: "added", sha: "n" },
+        { filename: "Notes/ext/b.md", status: "renamed", sha: "b", previous_filename: "Notes/b.md" },
+        { filename: "kept.md", status: "modified", sha: "k" },
+      ];
+      const r = await getChangedFilesFromGitHubRepo(linkDeps(), "base", "head");
+      expect(r.heldLinks).toEqual(["Notes/f.md", "Notes/ext"]);
+      expect(paths(r.changes)).toEqual(["Notes/b.md", "kept.md"]);
+    });
+
+    it("🔑 the comparison: a move OUT of a held folder — its old name's deletion was skipped, so the link is written down", async () => {
+      compareResult = [
+        { filename: "Notes/b.md", status: "renamed", sha: "b", previous_filename: "Notes/ext/b.md" },
+      ];
+      const r = await getChangedFilesFromGitHubRepo(linkDeps(), "base", "head");
+      expect(r.heldLinks).toEqual(["Notes/ext"]);
+      expect(r.changes.map((c) => `${c.path} ${c.deleted}`)).toEqual(["Notes/b.md false"]);
+    });
+
+    it("the comparison: a path a rule keeps out writes nothing down; no link held, nothing", async () => {
+      compareResult = [
+        { filename: ".obsidian/plugins/x/data.json", status: "modified", sha: "s" },
+        { filename: "kept.md", status: "modified", sha: "k" },
+      ];
+      expect((await getChangedFilesFromGitHubRepo(linkDeps(), "base", "head")).heldLinks).toEqual([]);
+    });
+
+    it("without the link question (a phone, a fake), nothing is written down and nothing is asked", async () => {
+      compareResult = [{ filename: "Notes/ext/a.md", status: "modified", sha: "a2" }];
+      const d = { ...linkDeps(), heldBy: undefined };
+      const r = await getChangedFilesFromGitHubRepo(d, "base", "head");
+      expect(r.heldLinks ?? []).toEqual([]);
+      expect(r.changes).toEqual([]);
+    });
+
+    it("🔑 the full list: a held path that differs from its record, a held record GitHub no longer has, a held new file — each names its link; a held path equal to its record does not", async () => {
+      await baselines.set("Notes/ext/same.md", { baselineSha: "s", mtime: 1, size: 1 });
+      await baselines.set("Notes/ext/a.md", { baselineSha: "a1", mtime: 1, size: 1 });
+      await baselines.set("Notes/f.md", { baselineSha: "f1", mtime: 1, size: 1 });
+      treeResult = {
+        files: [
+          { path: "Notes/ext/same.md", sha: "s", size: 1 },
+          { path: "Notes/ext/a.md", sha: "a2", size: 1 },
+          { path: "kept.md", sha: "k", size: 1 },
+        ],
+        truncated: false,
+      };
+      // Notes/f.md: recorded, gone from GitHub — its deletion is skipped.
+      let r = await fullTreeDiffAgainstColdBaseline(linkDeps(), "head");
+      expect(r.heldLinks).toEqual(["Notes/ext", "Notes/f.md"]);
+      expect(paths(r.changes)).toEqual(["kept.md"]);
+
+      // Only an unchanged held path: nothing written down.
+      treeResult = {
+        files: [
+          { path: "Notes/ext/same.md", sha: "s", size: 1 },
+          { path: "Notes/ext/a.md", sha: "a1", size: 1 },
+          { path: "Notes/f.md", sha: "f1", size: 1 },
+        ],
+        truncated: false,
+      };
+      r = await fullTreeDiffAgainstColdBaseline(linkDeps(), "head");
+      expect(r.heldLinks).toEqual([]);
+
+      // A first Sync (no records): a held file GitHub has is new to us.
+      await baselines.removeMany(["Notes/ext/same.md", "Notes/ext/a.md", "Notes/f.md"]);
+      treeResult = { files: [{ path: "Notes/ext/c.md", sha: "c", size: 1 }], truncated: false };
+      r = await getChangedFilesFromGitHubRepo(linkDeps(), null, "head");
+      expect(r.heldLinks).toEqual(["Notes/ext"]);
+      expect(r.changes).toEqual([]);
+    });
+
+    it("the full list: a path a rule keeps out, changed, writes nothing down", async () => {
+      await baselines.set(".obsidian/plugins/x/data.json", { baselineSha: "s1", mtime: 1, size: 1 });
+      treeResult = { files: [{ path: ".obsidian/plugins/x/data.json", sha: "s2", size: 1 }], truncated: false };
+      expect((await fullTreeDiffAgainstColdBaseline(linkDeps(), "head")).heldLinks).toEqual([]);
+    });
+  });
+
+  describe("the re-ask: the records under a link's name against the repository list", () => {
+    const snapshot = (files: Record<string, string>): RemoteTreeSnapshot => ({
+      atCommit: "head",
+      paths: new Map(Object.entries(files).map(([p, s]) => [p, { sha: s, size: s.length }])),
+    });
+    // The link is gone: its paths are synchronized again.
+    const freed = (): DiscoveryDeps => ({
+      ...linkDeps(),
+      isSyncable: (p) => !p.startsWith(".obsidian/plugins/") && !p.startsWith("Notes/ext/sub/"),
+      heldBy: async (p) => (p.startsWith("Notes/ext/sub/") ? "Notes/ext/sub" : null),
+    });
+
+    it("🔑 a folder: a changed file, a file GitHub no longer has, a new file — against the records; unchanged files and paths outside the name are left alone", async () => {
+      await baselines.set("Notes/ext/a.md", { baselineSha: "a1", mtime: 1, size: 1 });
+      await baselines.set("Notes/ext/gone.md", { baselineSha: "g", mtime: 1, size: 1 });
+      await baselines.set("Notes/ext/same.md", { baselineSha: "s", mtime: 1, size: 1 });
+      await baselines.set("Notes/other.md", { baselineSha: "o1", mtime: 1, size: 1 });
+      await baselines.set("Notes/ext2/x.md", { baselineSha: "x1", mtime: 1, size: 1 });
+      const r = await changesUnderLink(
+        freed(),
+        "Notes/ext",
+        snapshot({
+          "Notes/ext/a.md": "a2",
+          "Notes/ext/same.md": "s",
+          "Notes/ext/deep/new.md": "nn",
+          "Notes/other.md": "o2",
+          "Notes/ext2/x.md": "x2",
+        }),
+      );
+      expect(r.changes).toEqual([
+        { path: "Notes/ext/a.md", sha: "a2", size: 2, mtime: null, deleted: false },
+        { path: "Notes/ext/deep/new.md", sha: "nn", size: 2, mtime: null, deleted: false },
+        { path: "Notes/ext/gone.md", sha: DELETED_SHA_HASH, size: null, mtime: null, deleted: true },
+      ]);
+      expect(r.counts).toEqual({ changed: 1, deleted: 1, added: 1 });
+      expect(r.heldLinks).toEqual([]);
+    });
+
+    it("🔑 the name as a file: changed, gone, or new on GitHub", async () => {
+      await baselines.set("Notes/f.md", { baselineSha: "f1", mtime: 1, size: 1 });
+      expect((await changesUnderLink(freed(), "Notes/f.md", snapshot({ "Notes/f.md": "f2" }))).changes).toEqual([
+        { path: "Notes/f.md", sha: "f2", size: 2, mtime: null, deleted: false },
+      ]);
+      expect((await changesUnderLink(freed(), "Notes/f.md", snapshot({}))).changes).toEqual([
+        { path: "Notes/f.md", sha: DELETED_SHA_HASH, size: null, mtime: null, deleted: true },
+      ]);
+      await baselines.removeMany(["Notes/f.md"]);
+      expect((await changesUnderLink(freed(), "Notes/f.md", snapshot({ "Notes/f.md": "f2" }))).counts).toEqual({
+        changed: 0,
+        deleted: 0,
+        added: 1,
+      });
+    });
+
+    it("🔑 every path through the same question: one a rule keeps out is left alone; one behind a deeper link names that link, once", async () => {
+      await baselines.set("Notes/ext/sub/b.md", { baselineSha: "b1", mtime: 1, size: 1 });
+      const r = await changesUnderLink(
+        { ...freed(), isSyncable: (p) => !p.startsWith("Notes/ext/sub/") && !p.endsWith(".tmp") },
+        "Notes/ext",
+        snapshot({ "Notes/ext/sub/b.md": "b2", "Notes/ext/sub/c.md": "c", "Notes/ext/x.tmp": "t" }),
+      );
+      expect(r.changes).toEqual([]);
+      expect(r.heldLinks).toEqual(["Notes/ext/sub"]);
+      expect(r.counts).toEqual({ changed: 0, deleted: 0, added: 0 });
+    });
+
+    it("nothing differs: nothing to receive", async () => {
+      await baselines.set("Notes/ext/a.md", { baselineSha: "a1", mtime: 1, size: 1 });
+      const r = await changesUnderLink(freed(), "Notes/ext", snapshot({ "Notes/ext/a.md": "a1" }));
+      expect(r.changes).toEqual([]);
+      expect(r.counts).toEqual({ changed: 0, deleted: 0, added: 0 });
+    });
   });
 });
 

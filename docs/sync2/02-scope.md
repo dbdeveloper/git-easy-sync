@@ -328,7 +328,10 @@ deleted or received for it, and its baseline is kept, whether the note changed b
 the link or not — a baseline says what GitHub has, and GitHub keeps the note. A note
 whose baseline now lies behind a dead link — a removed drive, say — is held the same
 way, never read as deleted. When the link goes and nothing is put back, every held note
-is recorded as deleted; put back with the same bytes, nothing is. One exception: a path
+is recorded as deleted; put back with the same bytes, nothing is. What GitHub changed
+under a link while it stood is not lost: the drain writes the link's name down and,
+once the link is gone, asks GitHub what changed under it (chapter 4, §4.5, "Asking
+again about what a link held"). One exception: a path
 a `.gitignore` rule excludes leaves the set as any excluded path does, its baseline
 dropped without a word (§2.9). For a path
 GitHub reports, a deletion the Commit would record, and a change waiting in the queue,

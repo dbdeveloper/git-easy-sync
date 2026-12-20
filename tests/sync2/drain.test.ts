@@ -81,6 +81,7 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     lastSyncCommitSha?: string | null;
     conflictBranchName?: string | null;
     heldPluginUpdates?: Record<string, unknown>;
+    recheckLinks?: string[];
   }>;
   // PLUGIN-UPDATE-COMPAT Фаза 2 — the hot pair's held-updates field,
   // read back by the fake below exactly as production reads it.
@@ -1836,6 +1837,49 @@ describe("drainOnce (§VIII B + P + L + E)", () => {
     expect(calls).toEqual(["getGuardedHead"]);
     const last = hotUpdates[hotUpdates.length - 1];
     expect(last.lastSyncCommitSha).toBe(world.head);
+  });
+
+  // The re-ask (docs/tasks/LINKS.md, section 7, step 1) must not cost an
+  // empty drain anything: with no link written down, or with every written
+  // one still a link, the question goes to the disk only.
+  it.each([
+    ["no link written down", [] as string[]],
+    ["every link written down still held", ["Notes/ext", ".obsidian/snippets"]],
+  ])("§II.7.1 with the re-ask on, %s: an EMPTY drain is still ONE request", async (_case, names) => {
+    await setupAligned();
+    baseCommit = world.head;
+    const calls: string[] = [];
+    const client = world.makeClient();
+    for (const m of [
+      "getGuardedHead",
+      "getBranchHeadSha",
+      "getCommit",
+      "compareStatus",
+      "getBlobFromRepo",
+      "getContentsMetadataAtRef",
+      "getRepoTreeAtCommit",
+      "createBlob",
+    ] as const) {
+      const orig = (client[m] as (...a: unknown[]) => unknown).bind(client);
+      (client as unknown as Record<string, unknown>)[m] = (...a: unknown[]) => {
+        calls.push(m);
+        return orig(...a);
+      };
+    }
+    const base = makeDeps({ client });
+    const asked: string[] = [];
+    const r = await drainOnce({
+      ...base,
+      heldBy: async (p) => {
+        asked.push(p);
+        return names.find((n) => p === n || p.startsWith(`${n}/`)) ?? null;
+      },
+      hot: { ...base.hot, getRecheckLinks: () => names },
+    });
+    expect(r.status).toBe("ok");
+    expect(calls).toEqual(["getGuardedHead"]);
+    expect(asked).toEqual(names);
+    expect(hotUpdates[hotUpdates.length - 1].recheckLinks).toEqual(names);
   });
 
   it("B.5: remote-only (no batches) → zero pushes, the vault receives R_n, honest read short-circuit", async () => {

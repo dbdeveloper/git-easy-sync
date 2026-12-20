@@ -205,6 +205,7 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
       conflictStore,
       siblingTx,
       isSyncable: () => true,
+      heldBy: async () => null,
       // §8.0: no markers in the shell suite — the rule simply doesn't
       // fire, which is what the pre-§8.0 behaviour was.
       gitignoreSeeds: { matches: () => false },
@@ -844,6 +845,8 @@ describe("Sync2Manager (THE SWITCH shell)", () => {
     (file) => {
       const src = fs.readFileSync(path.join(__dirname, "..", "..", file), "utf8");
       expect(src).toContain("isSyncable: (p, scope) => detector.checkSyncable(p, scope),");
+      // The re-ask's question, with the same scope.
+      expect(src).toContain("heldBy: (p, scope) => detector.heldBy(p, scope),");
     },
   );
 

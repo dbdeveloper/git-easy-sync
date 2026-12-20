@@ -238,6 +238,13 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
   const build = (
     baselines?: BaselinesArg,
     isSyncable: (p: string) => boolean | Promise<boolean> = () => true,
+    // The re-ask's question and names, and client answers, for the tests
+    // that need them.
+    extra: {
+      heldBy?: (p: string) => Promise<string | null>;
+      recheckLinks?: string[];
+      client?: Partial<DrainGithubClient>;
+    } = {},
   ) => {
     const dir = mkdtempSync(path.join(tmpdir(), "drain-deps-test-"));
     const vault = new Vault(dir);
@@ -254,7 +261,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
     const deps = buildDrainDeps({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
-      client: unusedClient(),
+      client: { ...unusedClient(), ...extra.client } as DrainGithubClient,
       mainBranch: () => "main",
       headGuard: new MainHeadGuard({ now: () => 0, sleep: async () => {} }),
       worker: {
@@ -279,6 +286,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
       hotMeta: {
         getLastSyncCommitSha: () => "anchor1",
         getHeldPluginUpdates: () => ({}),
+        ...(extra.recheckLinks !== undefined ? { getRecheckLinks: () => extra.recheckLinks! } : {}),
         getConflictBranch: () => storedBranch,
         update: async (f) => {
           hotUpdates.push(f);
@@ -297,6 +305,7 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
       },
       tokenExpired: async () => false,
       isSyncable,
+      heldBy: extra.heldBy,
       deviceLabel: () => "test-device",
       maxAutoMergeFileSize: () => 1000,
       now: () => 1_700_000_000_000,
@@ -317,6 +326,43 @@ describe("buildDrainDeps — hot-anchor schema mapping + message contracts", () 
       expect(await deps.isSyncable("out.md")).toBe(false);
       expect(await deps.isSyncable("in.md")).toBe(true);
       expect(asked).toEqual(["out.md", "in.md"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  // The re-ask (docs/tasks/LINKS.md, section 7, step 1): the manager's
+  // link question reaches both the drain and discovery, the names come from
+  // the records, and a records write carries them.
+  it("🔑 the re-ask's question and names reach the drain and discovery; a records write carries the names", async () => {
+    const { deps, hotUpdates, dir } = build(undefined, (p) => !p.startsWith("Notes/ext/"), {
+      heldBy: async (p) => (p.startsWith("Notes/ext/") ? "Notes/ext" : null),
+      recheckLinks: ["Old/link"],
+      client: {
+        compare: async () => ({
+          status: "ahead" as const,
+          files: [{ filename: "Notes/ext/a.md", status: "modified" as const, sha: "a2" }],
+        }),
+      },
+    });
+    try {
+      expect(await deps.heldBy!("Notes/ext/a.md")).toBe("Notes/ext");
+      expect(deps.hot.getRecheckLinks!()).toEqual(["Old/link"]);
+      const found = await deps.discoverChangedFiles("base", "head");
+      expect(found.heldLinks).toEqual(["Notes/ext"]);
+      expect(found.changes).toEqual([]);
+      await deps.hot.update({ lastSyncCommitSha: "c9", recheckLinks: ["Notes/ext"] });
+      expect(hotUpdates.at(-1)).toEqual({ lastSyncCommitSha: "c9", recheckLinks: ["Notes/ext"] });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("without the records' names (a fake), the drain gets no names to read: the re-ask is off", async () => {
+    const { deps, dir } = build();
+    try {
+      expect(deps.hot.getRecheckLinks).toBeUndefined();
+      expect(deps.heldBy).toBeUndefined();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

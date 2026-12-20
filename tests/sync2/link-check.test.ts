@@ -154,6 +154,48 @@ describe("createLinkCheck — is a path a link, or behind one?", () => {
     expect(await c.behind("gone/deeper/a.md")).toBe(false);
   });
 
+  // The re-ask writes down the link that held a path (docs/tasks/LINKS.md,
+  // section 7, step 1): the topmost link on the way, spelled as the path
+  // asked about spells it.
+  it("🔑 holder: the topmost link on the way — the link itself for a file that is a link; null behind nothing", async () => {
+    put("Notes/a.md");
+    fs.writeFileSync(path.join(outside, "x.md"), "x");
+    fs.mkdirSync(path.join(outside, "sub"));
+    link(outside, "Notes/ext");
+    link(path.join(outside, "x.md"), "Notes/x.md");
+    link(path.join(root, "nowhere"), "Notes/dead");
+    const c = createLinkCheck(counting());
+    expect(await c.holder("Notes/ext")).toBe("Notes/ext");
+    expect(await c.holder("Notes/ext/a.md")).toBe("Notes/ext");
+    expect(await c.holder("Notes/ext/sub/deeper/b.md")).toBe("Notes/ext");
+    expect(await c.holder("Notes/x.md")).toBe("Notes/x.md");
+    expect(await c.holder("Notes/dead/c.md")).toBe("Notes/dead");
+    expect(await c.holder("Notes/a.md")).toBeNull();
+    expect(await c.holder("Notes")).toBeNull();
+    expect(await c.holder("gone/deeper/a.md")).toBeNull();
+  });
+
+  it("holder and behind agree for every path, and share the listings", async () => {
+    put("Notes/a.md");
+    link(outside, "Notes/ext");
+    link(path.join(root, "Notes"), "again");
+    const list = counting();
+    const c = createLinkCheck(list);
+    for (const p of ["Notes/a.md", "Notes/ext", "Notes/ext/x.md", "again/a.md", "gone/a.md", "Notes/new.md"]) {
+      expect(await c.behind(p)).toBe((await c.holder(p)) !== null);
+    }
+    // Each folder on the way once, for both questions — "gone" too, found
+    // not there.
+    expect([...list.asked].sort()).toEqual(["", "Notes", "gone"]);
+  });
+
+  it("holder: a folder that cannot be listed for any other reason is a failed check: it throws", async () => {
+    const failing: ListFolder = async () => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    await expect(createLinkCheck(failing).holder("Notes/a.md")).rejects.toMatchObject({ code: "EACCES" });
+  });
+
   it("a folder that cannot be listed for any other reason is a failed check: it throws", async () => {
     const failing: ListFolder = async () => {
       throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
@@ -359,6 +401,10 @@ describe("in the settings folder a link counts as the vault's own", () => {
     expect(await c.behind(`${S}/x.json`)).toBe(false);
     expect(await c.behind(`${S}/plugins/dead`)).toBe(true);
     expect(await c.behind(`${S}/plugins/dead/main.js`)).toBe(true);
+    // The link that holds a path: none behind a followed one; the dead one.
+    expect(await c.holder(`${S}/plugins/foo/main.js`)).toBeNull();
+    expect(await c.holder(`${S}/x.json`)).toBeNull();
+    expect(await c.holder(`${S}/plugins/dead/main.js`)).toBe(`${S}/plugins/dead`);
   });
 
   it("a followed link is not logged as skipped; a dead one in the settings folder is", async () => {

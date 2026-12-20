@@ -1243,6 +1243,19 @@ export default class ChangeDetector {
     return "link";
   }
 
+  // The link that keeps this path out of the set — the topmost link on the
+  // way, the path itself included — or null. Null too when the rules keep
+  // the path out (a .gitignore rule, a switch, a held plugin): it stays out
+  // when the link goes, so there is nothing to ask GitHub again about. What
+  // the drain writes down for the re-ask (docs/tasks/LINKS.md, section 7,
+  // step 1). Same scope rules as behindLink below.
+  async heldBy(path: string, scope: ScanScope | null): Promise<string | null> {
+    const kept = scope !== null && scope.open ? scope : null;
+    if (kept === null || kept.links === null) return null;
+    if (!(await this.rulesAllow(path, kept))) return null;
+    return kept.links.holder(path);
+  }
+
   // Is this path a link, or behind one? Asked with the operation's own
   // check, so each folder on the way is listed once per operation. No
   // scope — or one that has ended — and a phone have nothing to ask.

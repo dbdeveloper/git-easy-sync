@@ -356,6 +356,40 @@ describe("HotMetadataStore", () => {
     expect(Object.keys(fresh.getHeldPluginUpdates())).toEqual(["ok"]);
   });
 
+  // The re-ask's names (docs/tasks/LINKS.md, section 7, step 1): beside the
+  // pointer, so the drain drops a consumed name in the same write that moves
+  // the pointer.
+  it("🔑 the links to ask again about: empty by default; survive a reload; written with the pointer in ONE slot write", async () => {
+    expect(store.getRecheckLinks()).toEqual([]);
+    await store.update({ recheckLinks: ["Notes/ext", ".obsidian/snippets"] });
+    await store.update({ lastSyncCommitSha: "c1", recheckLinks: ["Notes/ext"] });
+    expect(readRawSlot("b")).toMatchObject({ lastSyncCommitSha: "c1", recheckLinks: ["Notes/ext"] });
+    const fresh = new HotMetadataStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    await fresh.load();
+    expect(fresh.getRecheckLinks()).toEqual(["Notes/ext"]);
+    expect(fresh.getLastSyncCommitSha()).toBe("c1");
+    // A partial update of another field keeps them.
+    await fresh.update({ remoteIdentity: { owner: "o", repo: "r", branch: "b" } });
+    const again = new HotMetadataStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    await again.load();
+    expect(again.getRecheckLinks()).toEqual(["Notes/ext"]);
+  });
+
+  it("the links to ask again about: a malformed value keeps only the names that are text; garbage reads as none", async () => {
+    fs.mkdirSync(path.dirname(slotFile("a")), { recursive: true });
+    fs.writeFileSync(
+      slotFile("a"),
+      JSON.stringify({ seq: 3, lastSyncCommitSha: "kept", recheckLinks: ["Notes/ext", 42, "", null, "B"] }),
+    );
+    const fresh = new HotMetadataStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+    await fresh.load();
+    expect(fresh.getRecheckLinks()).toEqual(["Notes/ext", "B"]);
+    expect(fresh.getLastSyncCommitSha()).toBe("kept");
+    fs.writeFileSync(slotFile("a"), JSON.stringify({ seq: 4, recheckLinks: "Notes/ext" }));
+    await fresh.load();
+    expect(fresh.getRecheckLinks()).toEqual([]);
+  });
+
   it("seq tie (externally seeded identical slots) → target is a", async () => {
     // The only legitimate tie: both slots carry identical bytes (§2.1
     // NOTE 1) — rewriting either loses nothing.

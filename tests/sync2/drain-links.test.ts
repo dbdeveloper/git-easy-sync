@@ -11,7 +11,10 @@ import SiblingTx from "../../src/sync2/sibling-tx";
 import HotMetadataStore from "../../src/sync2/hot-metadata";
 import FileBaselinesStore from "../../src/sync2/file-baselines";
 import DeletedStore from "../../src/diff2/deleted-store";
-import ChangeDetector from "../../src/sync2/change-detector";
+import ChangeDetector, { type ScanScope } from "../../src/sync2/change-detector";
+import BatchWriter from "../../src/sync2/batch-writer";
+import BatchClaimer, { takeBatchOutOfQueue } from "../../src/sync2/get-batch";
+import WorkerClient from "../../src/worker/worker-client";
 import GI from "../../src/gi";
 import { drainOnce, DrainDeps, DrainResult } from "../../src/sync2/drain";
 import { makeVaultFileReader } from "../../src/sync2/vault-file-reader";
@@ -82,10 +85,14 @@ function discoveryClientOf(world: FakeWorld): DiscoveryClient {
       }
       return { status, files };
     },
-    getRepoTree: async ({ sha: at }) => ({
-      files: [...world.filesAt(at)].map(([p, f]) => ({ path: p, sha: f.sha, size: f.bytes.byteLength })),
-      truncated: false,
-    }),
+    // Counted with the drain's own reads: every read of the whole list.
+    getRepoTree: async ({ sha: at }) => {
+      world.treeReads.push(at);
+      return {
+        files: [...world.filesAt(at)].map(([p, f]) => ({ path: p, sha: f.sha, size: f.bytes.byteLength })),
+        truncated: world.truncateTrees,
+      };
+    },
   };
 }
 
@@ -100,7 +107,11 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
   let conflictStore: ConflictStoreV2;
   let siblingTx: SiblingTx;
   let deletedStore: DeletedStore;
+  let hotStore: HotMetadataStore;
+  let writer: BatchWriter;
+  let claimer: BatchClaimer;
   let baseCommit: string | null;
+  let logLines: string[];
   const outside: string[] = [];
 
   beforeEach(async () => {
@@ -110,6 +121,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     world = new FakeWorld();
     const hot = new HotMetadataStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
     await hot.load();
+    hotStore = hot;
     baselines = new FileBaselinesStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
     detector = new ChangeDetector({
       vault: vault as never,
@@ -134,7 +146,18 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     });
     deletedStore = new DeletedStore({ vault: vault as never, selfPluginId: PLUGIN_ID, syncStore });
     await deletedStore.load();
+    writer = new BatchWriter({
+      workerClient: new WorkerClient(),
+      vault: vault as never,
+      selfPluginId: PLUGIN_ID,
+      syncStore,
+      autoCanonicalize: () => false,
+      logger: { info: () => {}, warn: () => {} },
+      now: () => new Date(1_700_000_400_000),
+    });
+    claimer = new BatchClaimer({ vault: vault as never, selfPluginId: PLUGIN_ID, syncStore });
     baseCommit = null;
+    logLines = [];
     put(root, ".gitignore", "!/.editorconfig\n");
   });
 
@@ -177,15 +200,22 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
   const leftovers = (dir: string): string[] =>
     fs.readdirSync(dir).filter((n) => n.includes(".ges-tmp") || n.includes(".ges-bak"));
 
-  const deps = (isSyncable: (p: string) => Promise<boolean>): DrainDeps => ({
+  // The drain's dependencies for one operation, as Sync2Manager builds them:
+  // "is this path synchronized?" and "which link holds it?" answered with
+  // the drain's own scope; the device's records (the pointer is `baseCommit`,
+  // the links to ask again about are the real records store); the real queue.
+  const deps = (scope: ScanScope, client = world.makeClient()): DrainDeps => {
+    const isSyncable = (p: string): Promise<boolean> => detector.checkSyncable(p, scope);
+    const heldBy = (p: string): Promise<string | null> => detector.heldBy(p, scope);
+    return {
     vault: vault as never,
     selfPluginId: PLUGIN_ID,
-    client: world.makeClient(),
+    client,
     syncStore,
     journal,
     network: new NetworkBoundary({ vault: vault as never, selfPluginId: PLUGIN_ID }),
-    claimBatch: async () => null,
-    removeBatchDir: async () => {},
+    claimBatch: () => claimer.getBatch(),
+    removeBatchDir: (dir) => takeBatchOutOfQueue(vault as never, PLUGIN_ID, dir),
     baselines: {
       get: (p) => baselines.get(p),
       getMany: (paths) => baselines.getMany(paths),
@@ -203,7 +233,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     },
     discoverChangedFiles: (base, head) =>
       getChangedFilesFromGitHubRepo(
-        { client: discoveryClientOf(world), baselines, isSyncable },
+        { client: discoveryClientOf(world), baselines, isSyncable, heldBy },
         base,
         head,
       ),
@@ -211,7 +241,11 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       getLastSyncCommitSha: () => baseCommit,
       getConflictBranch: () => null,
       getHeldPluginUpdates: () => ({}) as never,
+      getRecheckLinks: () => hotStore.getRecheckLinks(),
       update: async (f) => {
+        // One write, as the records store makes it: the names first, so a
+        // failed write leaves the pointer where it was.
+        if (f.recheckLinks !== undefined) await hotStore.update({ recheckLinks: f.recheckLinks });
         if (f.lastSyncCommitSha !== undefined) baseCommit = f.lastSyncCommitSha;
       },
     },
@@ -219,6 +253,7 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     siblingTx,
     tokenExpired: async () => false,
     isSyncable,
+    heldBy,
     vaultFiles: makeVaultFileReader({
       vault: vault as never,
       selfPluginId: PLUGIN_ID,
@@ -233,18 +268,26 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     commitMessage: () => "Sync at test (test-device)",
     mergeMessage: () => "Merge conflict branch (test-device)",
     now: () => 1_700_000_500_000,
-  });
+    logger: { info: (m) => void logLines.push(m), warn: (m) => void logLines.push(m) },
+    };
+  };
 
   // One drain, as Sync2Manager.drain runs it: its own scope, opened after
   // the links are in place (the link sets are kept per operation), closed
-  // at its end.
-  const drain = async (): Promise<DrainResult> => {
+  // at its end. `adjust` changes a dependency for one test (a fault, a race).
+  const drain = async (adjust?: (d: DrainDeps) => DrainDeps): Promise<DrainResult> => {
     const scope = await detector.beginScan();
     try {
-      return await drainOnce(deps((p) => detector.checkSyncable(p, scope)));
+      const d = deps(scope);
+      return await drainOnce(adjust ? adjust(d) : d);
     } finally {
       detector.endScan(scope);
     }
+  };
+  // A full Commit, as the manager's: the changes the detector finds, written
+  // into the queue as one batch.
+  const commit = async (): Promise<void> => {
+    await writer.writeBatch(await detector.findChanges());
   };
 
   // GitHub at C0 holds `files`; the device recorded C0 as its last sync.
@@ -494,6 +537,394 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
       expect(read(path.join(extS, "s.css"))).toBe("s");
       expect(isLink("Notes/ext")).toBe(true);
       expect(isLink(`${CONFIG_DIR}/snippets`)).toBe(true);
+    });
+  });
+
+  // LINKS-TESTS.md item 22 — the re-ask (docs/tasks/LINKS.md, section 7,
+  // step 1). While a link holds a path, the drain skips GitHub's change to
+  // it and moves its pointer on: no later comparison names that change
+  // again. So the drain writes down the link's name, and once the name is
+  // reachable again it reads the repository list once, compares the
+  // records under the name with it, and receives what it missed as an
+  // ordinary receive would. Each test runs in the shapes a device runs:
+  // a drain alone (an automatic run with "Sync starts with commit" off) and
+  // a Commit, then a drain.
+  describe("the re-ask: what GitHub changed while a link held the path arrives once the link is gone", () => {
+    const noted = (): string[] => hotStore.getRecheckLinks();
+    const SHAPES = [
+      ["a drain alone", () => drain()],
+      [
+        "a Commit, then a drain",
+        async () => {
+          await commit();
+          return drain();
+        },
+      ],
+    ] as const;
+    // Notes/ext — a link to a folder outside the vault, holding notes the
+    // device and GitHub agreed on (recorded before the link appeared; a held
+    // path keeps its record).
+    const heldFolder = async (files: Record<string, string>): Promise<string> => {
+      const ext = outsideFolder(files);
+      linkAt(ext, "Notes/ext");
+      await agreedAt(Object.fromEntries(Object.entries(files).map(([k, v]) => [`Notes/ext/${k}`, v])));
+      return ext;
+    };
+    // The link removed and its folder put back as it was.
+    const putBack = (ext: string): void => {
+      fs.unlinkSync(path.join(root, "Notes/ext"));
+      fs.cpSync(ext, path.join(root, "Notes/ext"), { recursive: true });
+    };
+    const atHead = (p: string): string | null => {
+      const f = world.headFiles().get(p);
+      return f === undefined ? null : Buffer.from(f.bytes).toString("utf8");
+    };
+    // A fresh start of the plugin over the same vault: the records read back
+    // from disk.
+    const restart = async (): Promise<void> => {
+      hotStore = new HotMetadataStore({ vault: vault as never, selfPluginId: PLUGIN_ID });
+      await hotStore.load();
+    };
+    // The power goes as the drain writes its pointer at the end.
+    const powerLossAtThePointer = (d: DrainDeps): DrainDeps => ({
+      ...d,
+      hot: {
+        ...d.hot,
+        update: async (f) => {
+          if (f.lastSyncCommitSha !== undefined) throw new Error("power loss");
+          return d.hot.update(f);
+        },
+      },
+    });
+    const reaskLines = (): string[] => logLines.filter((l) => l.startsWith("asked GitHub again about"));
+
+    it.each(SHAPES)(
+      "🔑 %s: the link removed, its folder put back unchanged → GitHub's version arrives; the line is dropped; one read of the list, one log line",
+      async (_shape, sync) => {
+        const ext = await heldFolder({ "a.md": "base\n" });
+        await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+
+        expect((await sync()).status).toBe("ok");
+        // (A Commit sends the vault's root .gitignore, new to GitHub here.)
+        const h1 = world.head!;
+        expect(baseCommit).toBe(h1);
+        expect(read(path.join(ext, "a.md"))).toBe("base\n");
+        expect(noted()).toEqual(["Notes/ext"]);
+        expect(world.treeReads).toEqual([]);
+
+        putBack(ext);
+        expect((await sync()).status).toBe("ok");
+        expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+        expect((await baselines.get("Notes/ext/a.md"))?.baselineSha).toBe(await sha("B\n"));
+        expect(noted()).toEqual([]);
+        expect(world.treeReads).toEqual([h1]);
+        expect(world.head).toBe(h1);
+        expect(reaskLines()).toEqual(["asked GitHub again about Notes/ext: 1 changed, 0 deleted, 0 new"]);
+
+        // Nothing more: the next Sync asks nothing and sends nothing.
+        expect((await sync()).status).toBe("ok");
+        expect(world.treeReads).toEqual([h1]);
+        expect(world.head).toBe(h1);
+      },
+    );
+
+    it.each(SHAPES)(
+      "🔑 %s: put back and edited here → a three-way merge on the real base, as an ordinary receive",
+      async (shape, sync) => {
+        const ext = await heldFolder({ "a.md": "1\n2\n3\n" });
+        await world.commitFiles({ "Notes/ext/a.md": "1B\n2\n3\n" });
+        await sync();
+        expect(noted()).toEqual(["Notes/ext"]);
+
+        putBack(ext);
+        put(root, "Notes/ext/a.md", "1\n2\n3A\n");
+        expect((await sync()).status).toBe("ok");
+        expect(read(path.join(root, "Notes/ext/a.md"))).toBe("1B\n2\n3A\n");
+        expect(fs.readdirSync(path.join(root, "Notes/ext"))).toEqual(["a.md"]);
+        expect(noted()).toEqual([]);
+        if (shape === "a Commit, then a drain") expect(atHead("Notes/ext/a.md")).toBe("1B\n2\n3A\n");
+      },
+    );
+
+    it.each(SHAPES)(
+      "🔑 %s: the link removed and nothing put back → the same outcome as for an ordinary folder removed here while GitHub changed its note",
+      async (_shape, sync) => {
+        const ext = outsideFolder({ "a.md": "base\n" });
+        linkAt(ext, "Notes/ext");
+        put(root, "Plain/a.md", "base\n");
+        await agreedAt({ "Notes/ext/a.md": "base\n", "Plain/a.md": "base\n" });
+        await world.commitFiles({ "Notes/ext/a.md": "B\n", "Plain/a.md": "B\n" });
+        // The control: an ordinary folder, removed here.
+        fs.rmSync(path.join(root, "Plain"), { recursive: true });
+        expect((await sync()).status).toBe("ok");
+        expect(noted()).toEqual(["Notes/ext"]);
+
+        fs.unlinkSync(path.join(root, "Notes/ext"));
+        expect((await sync()).status).toBe("ok");
+        // What each folder holds: the note, and conflict copies by content.
+        const holds = (dir: string): string[] => {
+          const abs = path.join(root, dir);
+          if (!exists(abs)) return [];
+          return fs
+            .readdirSync(abs)
+            .map((n) => `${n.includes(".conflict-") ? "copy" : n}: ${read(path.join(abs, n))}`)
+            .sort();
+        };
+        expect(holds("Plain").length).toBeGreaterThan(0);
+        expect(holds("Notes/ext")).toEqual(holds("Plain"));
+        expect(atHead("Notes/ext/a.md")).toBe(atHead("Plain/a.md"));
+        expect(noted()).toEqual([]);
+        expect(read(path.join(ext, "a.md"))).toBe("base\n");
+      },
+    );
+
+    it.each(SHAPES)(
+      "🔑 %s: a file GitHub deleted goes to the Deleted bin; a file GitHub added arrives",
+      async (_shape, sync) => {
+        const ext = await heldFolder({ "a.md": "a\n", "gone.md": "g\n" });
+        await world.commitFiles({ "Notes/ext/gone.md": null, "Notes/ext/new.md": "n\n" });
+        await sync();
+        expect(noted()).toEqual(["Notes/ext"]);
+        expect(fs.readdirSync(ext).sort()).toEqual(["a.md", "gone.md"]);
+
+        putBack(ext);
+        expect((await sync()).status).toBe("ok");
+        expect(fs.readdirSync(path.join(root, "Notes/ext")).sort()).toEqual(["a.md", "new.md"]);
+        expect(read(path.join(root, "Notes/ext/new.md"))).toBe("n\n");
+        expect(deletedStore.list().find((d) => d.path === "Notes/ext/gone.md")?.sha).toBe(await sha("g\n"));
+        expect(await baselines.get("Notes/ext/gone.md")).toBeUndefined();
+        expect((await baselines.get("Notes/ext/new.md"))?.baselineSha).toBe(await sha("n\n"));
+        expect(noted()).toEqual([]);
+        expect(reaskLines()).toEqual(["asked GitHub again about Notes/ext: 0 changed, 1 deleted, 1 new"]);
+      },
+    );
+
+    it("🔑 while the link holds the path: nothing is asked of GitHub, however many drains and changes; the name is one line", async () => {
+      const ext = await heldFolder({ "a.md": "base\n" });
+      await world.commitFiles({ "Notes/ext/a.md": "B1\n" });
+      await drain();
+      await world.commitFiles({ "Notes/ext/a.md": "B2\n", "Notes/ext/c.md": "c\n" });
+      await drain();
+      await drain();
+      expect(noted()).toEqual(["Notes/ext"]);
+      expect(world.treeReads).toEqual([]);
+      expect(world.metadataReads).toEqual([]);
+      expect(world.blobReads).toEqual([]);
+      expect(fs.readdirSync(ext)).toEqual(["a.md"]);
+      expect(read(path.join(ext, "a.md"))).toBe("base\n");
+    });
+
+    it("🔑 a dead link in the settings folder: the disk back → GitHub's version lands in the target", async () => {
+      const ext = outsideFolder({ "s.css": "s" });
+      linkAt(ext, `${CONFIG_DIR}/snippets`);
+      await agreedAt({ [`${CONFIG_DIR}/snippets/s.css`]: "s" });
+      const unplugged = `${ext}-unplugged`;
+      fs.renameSync(ext, unplugged); // the disk is gone: the link is dead
+      outside.push(unplugged);
+      await world.commitFiles({ [`${CONFIG_DIR}/snippets/s.css`]: "s2" });
+      expect((await drain()).status).toBe("ok");
+      expect(noted()).toEqual([`${CONFIG_DIR}/snippets`]);
+
+      fs.renameSync(unplugged, ext); // the disk is back
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(ext, "s.css"))).toBe("s2");
+      expect(isLink(`${CONFIG_DIR}/snippets`)).toBe(true);
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 a first Sync (the whole list) with a file under a link: the link is written down; once it is gone, the file arrives", async () => {
+      const ext = outsideFolder();
+      linkAt(ext, "Notes/ext");
+      const c0 = await world.commitFiles({ "Notes/ext/c.md": "c\n", "Notes/b.md": "b\n" });
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/b.md"))).toBe("b\n");
+      expect(fs.readdirSync(ext)).toEqual([]);
+      expect(noted()).toEqual(["Notes/ext"]);
+      expect(world.treeReads).toEqual([c0]);
+
+      fs.unlinkSync(path.join(root, "Notes/ext")); // nothing put back
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/ext/c.md"))).toBe("c\n");
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 a rewritten history after the link went: the list discovery reads serves the re-ask too — one read", async () => {
+      const ext = await heldFolder({ "a.md": "base\n" });
+      await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      await drain();
+      expect(noted()).toEqual(["Notes/ext"]);
+      putBack(ext);
+      world.head = null; // a force push: a new root, the old base no longer behind the head
+      const c2 = await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+      expect(world.treeReads).toEqual([c2]);
+      expect(noted()).toEqual([]);
+    });
+
+    it("a path under a link that a rule keeps out: nothing is written down", async () => {
+      put(root, ".gitignore", "!/.editorconfig\n*.tmp\n");
+      linkAt(outsideFolder(), "Notes/ext");
+      put(root, "Notes/b.md", "b\n");
+      await agreedAt({ "Notes/b.md": "b\n" });
+      await world.commitFiles({ "Notes/ext/x.tmp": "t" });
+      expect((await drain()).status).toBe("ok");
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 a deeper link inside the folder put back: its own line; nothing is written behind it", async () => {
+      const ext = outsideFolder({ "a.md": "base\n", "sub/b.md": "b\n" });
+      linkAt(ext, "Notes/ext");
+      await agreedAt({ "Notes/ext/a.md": "base\n", "Notes/ext/sub/b.md": "b\n" });
+      await world.commitFiles({ "Notes/ext/a.md": "B\n", "Notes/ext/sub/b.md": "B2\n" });
+      await drain();
+      expect(noted()).toEqual(["Notes/ext"]);
+
+      // Notes/ext an ordinary folder again, with Notes/ext/sub a link.
+      const ext2 = outsideFolder({ "b.md": "b\n" });
+      fs.unlinkSync(path.join(root, "Notes/ext"));
+      put(root, "Notes/ext/a.md", "base\n");
+      linkAt(ext2, "Notes/ext/sub");
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+      expect(fs.readdirSync(ext2)).toEqual(["b.md"]);
+      expect(read(path.join(ext2, "b.md"))).toBe("b\n");
+      expect(noted()).toEqual(["Notes/ext/sub"]);
+    });
+
+    it("🔑 a link to a file: the name is the file; replaced by the file itself → GitHub's version", async () => {
+      const ext = outsideFolder({ "f.md": "base\n" });
+      linkAt(path.join(ext, "f.md"), "Notes/f.md");
+      await agreedAt({ "Notes/f.md": "base\n" });
+      await world.commitFiles({ "Notes/f.md": "B\n" });
+      await drain();
+      expect(noted()).toEqual(["Notes/f.md"]);
+      expect(read(path.join(ext, "f.md"))).toBe("base\n");
+
+      fs.unlinkSync(path.join(root, "Notes/f.md"));
+      put(root, "Notes/f.md", "base\n");
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/f.md"))).toBe("B\n");
+      expect(read(path.join(ext, "f.md"))).toBe("base\n");
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 power loss after the name was written, before the pointer moved: the name survives; once the link goes, the change arrives", async () => {
+      const ext = await heldFolder({ "a.md": "base\n" });
+      const c0 = baseCommit;
+      await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      await expect(drain(powerLossAtThePointer)).rejects.toThrow("power loss");
+      expect(baseCommit).toBe(c0);
+      await restart();
+      expect(noted()).toEqual(["Notes/ext"]);
+
+      expect((await drain()).status).toBe("ok");
+      expect(noted()).toEqual(["Notes/ext"]);
+      putBack(ext);
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 power loss after the re-ask wrote the file, before the end of the drain: the line stays; the next drain asks again and makes no conflict copy", async () => {
+      const ext = await heldFolder({ "a.md": "base\n" });
+      await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      await drain();
+      putBack(ext);
+      await expect(drain(powerLossAtThePointer)).rejects.toThrow("power loss");
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+      await restart();
+      expect(noted()).toEqual(["Notes/ext"]);
+
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+      expect(fs.readdirSync(path.join(root, "Notes/ext"))).toEqual(["a.md"]);
+      expect([...(await conflictStore.load()).entries.keys()]).toEqual([]);
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 GitHub refuses a push after the re-ask (another device sent first): the drain starts the batch again and the missed change still arrives", async () => {
+      put(root, "Notes/b.md", "b\n");
+      const ext = outsideFolder({ "a.md": "base\n" });
+      linkAt(ext, "Notes/ext");
+      await agreedAt({ "Notes/ext/a.md": "base\n", "Notes/b.md": "b\n" });
+      await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      await commit();
+      await drain();
+      expect(noted()).toEqual(["Notes/ext"]);
+
+      putBack(ext);
+      put(root, "Notes/b.md", "b2\n");
+      await commit();
+      let raced = false;
+      const r = await drain((d) => ({
+        ...d,
+        client: {
+          ...d.client,
+          pushCommitFromTree: async (a) => {
+            if (!raced) {
+              raced = true;
+              await world.commitFiles({ "Notes/c.md": "c\n" });
+            }
+            return d.client.pushCommitFromTree(a);
+          },
+        },
+      }));
+      expect(raced).toBe(true);
+      expect(r.status).toBe("ok");
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("B\n");
+      expect(read(path.join(root, "Notes/c.md"))).toBe("c\n");
+      expect(atHead("Notes/b.md")).toBe("b2\n");
+      expect(atHead("Notes/ext/a.md")).toBe("B\n");
+      expect(noted()).toEqual([]);
+    });
+
+    it("🔑 a list GitHub cut short: the drain stops, as on a first Sync; the line stays, the pointer and the file are as they were", async () => {
+      const ext = await heldFolder({ "a.md": "base\n" });
+      const c1 = await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      await drain();
+      putBack(ext);
+      world.truncateTrees = true;
+      await expect(drain()).rejects.toThrow(/too large/);
+      expect(noted()).toEqual(["Notes/ext"]);
+      expect(baseCommit).toBe(c1);
+      expect(read(path.join(root, "Notes/ext/a.md"))).toBe("base\n");
+    });
+
+    // The guard of the epilogue: a name is dropped only when this drain did
+    // not write it down again. A link check is one per operation, so a real
+    // disk cannot answer "reachable" for the name and "held by it" for a
+    // path under it in one drain; the name's own answer is changed here to
+    // reach the guard.
+    it("a name asked again and written down again by the same drain stays", async () => {
+      const ext = await heldFolder({ "a.md": "base\n" });
+      await world.commitFiles({ "Notes/ext/a.md": "B\n" });
+      await drain();
+      expect(noted()).toEqual(["Notes/ext"]);
+      const reads = world.treeReads.length;
+      expect(
+        (
+          await drain((d) => ({
+            ...d,
+            heldBy: async (p) => (p === "Notes/ext" ? null : d.heldBy!(p)),
+          }))
+        ).status,
+      ).toBe("ok");
+      expect(world.treeReads.length).toBe(reads + 1);
+      expect(noted()).toEqual(["Notes/ext"]);
+      expect(read(path.join(ext, "a.md"))).toBe("base\n");
+    });
+
+    it("🔑 no links in the vault: nothing is written down, and nothing more is asked of GitHub", async () => {
+      put(root, "Notes/a.md", "a\n");
+      await agreedAt({ "Notes/a.md": "a\n" });
+      await world.commitFiles({ "Notes/a.md": "a2\n" });
+      expect((await drain()).status).toBe("ok");
+      expect(read(path.join(root, "Notes/a.md"))).toBe("a2\n");
+      expect(noted()).toEqual([]);
+      expect(world.treeReads).toEqual([]);
+      expect(world.metadataReads).toEqual([]);
+      expect(reaskLines()).toEqual([]);
     });
   });
 });

@@ -437,12 +437,16 @@ export interface BuildDrainDepsArgs {
     getLastSyncCommitSha(): string | null;
     getConflictBranch(): { name: string } | null;
     getHeldPluginUpdates(): HeldPluginUpdates;
+    // The re-ask's names (hot-metadata.ts). Absent (a fake): the re-ask
+    // is off.
+    getRecheckLinks?(): string[];
     // PARTIAL — see the adapter below: a hold writes its own field
     // alone, mid-run, and must not blank the sync pointers.
     update(fields: {
       lastSyncCommitSha?: string | null;
       conflictBranch?: { name: string } | null;
       heldPluginUpdates?: HeldPluginUpdates;
+      recheckLinks?: string[];
     }): Promise<void>;
   };
   baselines: {
@@ -470,6 +474,9 @@ export interface BuildDrainDepsArgs {
   // Asynchronous in production (ChangeDetector.checkSyncable): every
   // caller awaits it.
   isSyncable(path: string): boolean | Promise<boolean>;
+  // ChangeDetector.heldBy with the same scope — the re-ask's question, for
+  // discovery and for the drain. Absent (a fake): the re-ask is off.
+  heldBy?(path: string): Promise<string | null>;
   // DOT-FILES §8.0 seed markers (optional: the fake-ancestor rule
   // simply does not fire when absent, which is the pre-§8.0 behaviour).
   gitignoreSeeds?: { matches(path: string, sha: string | null): boolean };
@@ -592,6 +599,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
           },
           baselines: args.baselines,
           isSyncable: args.isSyncable,
+          heldBy: args.heldBy,
           logger: args.logger,
         },
         base,
@@ -604,6 +612,10 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
         return cb === null ? null : { name: cb.name };
       },
       getHeldPluginUpdates: () => args.hotMeta.getHeldPluginUpdates(),
+      getRecheckLinks:
+        args.hotMeta.getRecheckLinks !== undefined
+          ? () => args.hotMeta.getRecheckLinks!()
+          : undefined,
       // ⚠️ PARTIAL writes are the point (§5.5): the hold gate updates
       // `heldPluginUpdates` ALONE, mid-run, because the record and the
       // baselines it rescues have to land together. Only the fields
@@ -623,6 +635,9 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
         if (f.heldPluginUpdates !== undefined) {
           partial.heldPluginUpdates = f.heldPluginUpdates;
         }
+        if (f.recheckLinks !== undefined) {
+          partial.recheckLinks = f.recheckLinks;
+        }
         await args.hotMeta.update(partial);
       },
     },
@@ -630,6 +645,7 @@ export function buildDrainDeps(args: BuildDrainDepsArgs): DrainDeps {
     siblingTx: args.siblingTx,
     tokenExpired: args.tokenExpired,
     isSyncable: args.isSyncable,
+    heldBy: args.heldBy,
     gitignoreSeeds: args.gitignoreSeeds,
     deletedBinReferencedShas: args.deletedBinReferencedShas,
     historyReferencedShas: args.historyReferencedShas,

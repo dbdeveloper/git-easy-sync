@@ -432,6 +432,39 @@ completes without skipping that file again. It costs one
 request per skipped file, which is rare; asking once too often is cheaper than
 missing a change.
 
+### Asking again about what a link held
+
+While a link holds a path (chapter 2, §2.3), discovery skips every change GitHub
+reports for it, and the anchor moves past the commit that carried it: no later
+comparison names that change again. So when discovery skips a change — a changed,
+deleted or new file — for a path a link holds, the drain writes down the link's name:
+the topmost link on the path, one line per link however many changes lie under it. A
+path a `.gitignore` rule, a setting or a held plugin keeps out writes nothing: it stays
+out when the link goes. The names are kept beside the anchor (`recheckLinks`, chapter 1)
+and written the moment a name is met, before the anchor can move.
+
+Every drain asks the disk, for each name, whether it is still a link or behind one;
+while it is, nothing is asked of GitHub. Once it is not — the link removed, the drive
+back, the folder put back — the drain reads the full file list of the head: one
+request, none when this drain has already read it, and the list then serves §4.6 as
+well. It compares the list with the baselines under the name, and at the name itself
+for a link to a file: a fingerprint that differs is a change, a baseline with no file
+a deletion, a file with no baseline a new file. Each path goes through the same "is
+this path synchronized?" question as any discovery answer; a path behind a deeper link
+writes that link's name down in turn. What the comparison finds is added to the
+tracked files exactly as discovery's answers are, and §4.3 decides it: a file
+unchanged here receives GitHub's version, one edited here is merged or becomes a
+conflict, one deleted here (the link removed and nothing put back) falls under rows 8
+and 9, and a deletion goes through the Deleted bin.
+
+A file list GitHub cut short stops the drain with the same message as a first sync. A
+name is dropped only at the end of a completed drain, in the same write that moves the
+anchor, and only if this drain compared it against a complete list and did not write
+it down again; a drain that stops leaves it, and the next one asks again. When the
+comparison found something, the log says `asked GitHub again about <name>: N changed,
+N deleted, N new`. A phone has no links, so nothing is ever written down there, and a
+vault without links never pays for any of this: an empty drain is still one request.
+
 ## 4.6 Checking each file before sending it
 
 Discovery tells the drain what changed between the anchor and the head. Before a
@@ -982,8 +1015,9 @@ of a note that suddenly became empty (chapter 6, §6.8); it never sends anything
 | Phase / part | Code |
 |---|---|
 | Prepare | `drainOnce`: `siblingTx.recoverIfNeeded` (also at the plugin's start, `initSync2` — chapter 5, §5.5), `replayProgress`, `sweepSyncStore` |
-| Restart block (start, and after every 422) | `processConflicts` (the ledger against the vault, chapter 5) → token check → `journal.load` → `getGuardedHead` → `liftHolds` (install held plugin updates, chapter 7) → discovery → folding (adding discovered changes to the tracked files) → conflict-branch name from the anchor record → `.recheck-paths` → `applyHolds` (hold back new plugin updates, chapter 7) |
+| Restart block (start, and after every 422) | `processConflicts` (the ledger against the vault, chapter 5) → token check → `journal.load` → `getGuardedHead` → `liftHolds` (install held plugin updates, chapter 7) → discovery (and writing down the links it skipped under) → asking again about links that are gone → folding (adding discovered changes to the tracked files) → conflict-branch name from the anchor record → `.recheck-paths` → `applyHolds` (hold back new plugin updates, chapter 7) |
 | Discovery (layer 1) | `src/sync2/discovery.ts`: `getChangedFilesFromGitHubRepo`, `COMPARE_FILES_CAP = 300` |
+| Asking again about what a link held | `drain.ts` (`linksWaiting`, the re-ask in the restart block, the epilogue's `recheckLinks`); the comparison `changesUnderLink` in `discovery.ts`; the link question `ChangeDetector.heldBy` → `LinkCheck.holder` (`link-check.ts`); the names in `hot-metadata.ts`; tests `drain-links.test.ts`, integration `links/outside-link-reask.test.ts` |
 | Layer 2 | `drain.ts`, before the short-circuit; `LAYER2_TREE_THRESHOLD = 4`; `getContentsMetadataAtRef` in `src/github/client.ts` |
 | The decision rule | `_diff3` in `src/sync2/diff3.ts`; text merge `mergeBlobs` (worker); line endings `three-way-merge.ts` |
 | Plugin version rule | `resolvePluginCollision` in `drain.ts` (chapter 7) |

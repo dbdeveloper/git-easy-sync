@@ -167,6 +167,11 @@ function noteSkippedLink(link: string): void {
 export interface LinkCheck {
   // Is this path a link, or is a folder above it one?
   behind(path: string): Promise<boolean>;
+  // The link that holds this path — the topmost link on the way, the path
+  // itself included — spelled as `path` spells it; null when behind()
+  // would say false. What the drain writes down for the re-ask
+  // (docs/tasks/LINKS.md, section 7, step 1).
+  holder(path: string): Promise<string | null>;
   // Is there no file at this path, by listings that worked? Down from the
   // vault root, each folder on the way listed as a folder by the one above
   // it, until one is not there, or at the end the path is no file in its
@@ -216,6 +221,19 @@ export function createLinkCheck(list: ListFolder): LinkCheck {
         folder = here;
       }
       return false;
+    },
+    // The same walk as behind(), returning the link it stops at (pinned to
+    // agree with behind() for every path in link-check.test.ts).
+    holder: async (path) => {
+      let folder = "";
+      for (const name of path.split("/")) {
+        const here = folder === "" ? name : `${folder}/${name}`;
+        const listing = await listingOf(folder);
+        if (listing === null) return null;
+        if (listing.links.has(here)) return here;
+        folder = here;
+      }
+      return null;
     },
     missing: async (path) => {
       const names = path.split("/");

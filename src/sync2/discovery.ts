@@ -71,6 +71,10 @@ export interface DiscoveryResult {
   // fallback from compare). The compare path sees a diff, not a
   // complete picture, so it cannot answer for unrelated paths.
   tree: RemoteTreeSnapshot | null;
+  // The re-ask (docs/tasks/LINKS.md, section 7, step 1): the links under
+  // which a change from GitHub was skipped — one name per link, in the
+  // order first met. Empty (or absent, from a fake) when nothing was.
+  heldLinks?: string[];
 }
 
 // GitHub's documented, API-version-frozen compare() cap
@@ -114,7 +118,27 @@ export interface DiscoveryDeps {
   };
   // May be async in production (gitignore walks read files).
   isSyncable: (path: string) => boolean | Promise<boolean>;
+  // The link that keeps a path out of the set, or null — no link, or a rule
+  // keeps it out anyway (ChangeDetector.heldBy). Asked only of a path
+  // isSyncable refused, and only where a change to it was skipped. Absent
+  // (a fake): nothing is written down.
+  heldBy?: (path: string) => Promise<string | null>;
   logger?: DiscoveryLogger;
+}
+
+// The names the re-ask writes down, gathered over one answer.
+function heldLinkNotes(deps: Pick<DiscoveryDeps, "heldBy">): {
+  names: string[];
+  note(path: string): Promise<void>;
+} {
+  const names: string[] = [];
+  return {
+    names,
+    note: async (path) => {
+      const name = (await deps.heldBy?.(path)) ?? null;
+      if (name !== null && !names.includes(name)) names.push(name);
+    },
+  };
 }
 
 export async function getChangedFilesFromGitHubRepo(
@@ -185,16 +209,23 @@ export async function getChangedFilesFromGitHubRepo(
   // this device does not synchronize (a rule, a setting, a link) is
   // still deleted under its old name, or the device would keep it for
   // good and send it back at its next edit.
+  //
+  // A half refused because a link holds its path is a change skipped: the
+  // link is written down for the re-ask.
   const out: RemoteFileChange[] = [];
+  const held = heldLinkNotes(deps);
   for (const f of files) {
-    if (
-      f.status === "renamed" &&
-      typeof f.previous_filename === "string" &&
-      (await deps.isSyncable(f.previous_filename))
-    ) {
-      out.push(deletedChange(f.previous_filename));
+    if (f.status === "renamed" && typeof f.previous_filename === "string") {
+      if (await deps.isSyncable(f.previous_filename)) {
+        out.push(deletedChange(f.previous_filename));
+      } else {
+        await held.note(f.previous_filename);
+      }
     }
-    if (!(await deps.isSyncable(f.filename))) continue;
+    if (!(await deps.isSyncable(f.filename))) {
+      await held.note(f.filename);
+      continue;
+    }
     if (f.status === "removed") {
       out.push(deletedChange(f.filename));
       continue;
@@ -208,7 +239,21 @@ export async function getChangedFilesFromGitHubRepo(
     });
   }
   // No snapshot: compare() answers "what changed", not "what exists".
-  return { changes: out, tree: null };
+  return { changes: out, tree: null, heldLinks: held.names };
+}
+
+// The user-facing stop for a repository list GitHub cut short (see the
+// owner's decision below, at its first use). One text wherever the whole
+// list is needed: the drain's re-ask reads it too.
+export function treeTooLargeError(): TreeTruncatedError {
+  return new TreeTruncatedError(
+    "This vault is too large for Git Easy Sync. GitHub caps its " +
+      "repository listing at 7 MB (about 20 000 files), and this " +
+      "repository is past it — so the plugin cannot see the whole " +
+      "repository at once, and syncing part of it would risk " +
+      "overwriting files it could not check. Nothing was changed. " +
+      "A vault this size needs a tool built for it.",
+  );
 }
 
 // The shared fallback for BOTH triggers plus cold start. Base-free by
@@ -232,14 +277,7 @@ export async function fullTreeDiffAgainstColdBaseline(
     // stays unbuilt. So this message is USER-FACING — it reaches a
     // Notice — and has to say what happened and what to do, not name
     // the function it happened in.
-    throw new TreeTruncatedError(
-      "This vault is too large for Git Easy Sync. GitHub caps its " +
-        "repository listing at 7 MB (about 20 000 files), and this " +
-        "repository is past it — so the plugin cannot see the whole " +
-        "repository at once, and syncing part of it would risk " +
-        "overwriting files it could not check. Nothing was changed. " +
-        "A vault this size needs a tool built for it.",
-    );
+    throw treeTooLargeError();
   }
 
   // Two maps from one response, deliberately different in scope:
@@ -252,18 +290,39 @@ export async function fullTreeDiffAgainstColdBaseline(
   //     the diff below must not resurrect ignored paths.
   const snapshot: RemoteTreeSnapshot = { atCommit: head, paths: new Map() };
   const treePaths = new Map<string, { sha: string; size: number | null }>();
+  // Paths the set refused, kept only when there is a link question to ask
+  // of them (the re-ask, below).
+  const refused: string[] = [];
   for (const f of tree.files) {
     snapshot.paths.set(f.path, { sha: f.sha, size: f.size });
     if (await deps.isSyncable(f.path)) {
       treePaths.set(f.path, { sha: f.sha, size: f.size });
+    } else if (deps.heldBy !== undefined) {
+      refused.push(f.path);
     }
   }
 
   const knownPaths: string[] = [];
   for (const p of await deps.baselines.allPaths()) {
     if (await deps.isSyncable(p)) knownPaths.push(p);
+    else if (deps.heldBy !== undefined) refused.push(p);
   }
   const baselines = await deps.baselines.getMany(knownPaths);
+
+  // The re-ask: a refused path whose record differs from the list (changed,
+  // gone, or new on GitHub) is a change skipped; if a link holds it, the
+  // link is written down. A refused path equal to its record skipped
+  // nothing.
+  const held = heldLinkNotes(deps);
+  if (refused.length > 0) {
+    const unique = [...new Set(refused)];
+    const records = await deps.baselines.getMany(unique);
+    for (const p of unique) {
+      const recorded = records.get(p)?.baselineSha ?? null;
+      if (recorded === (snapshot.paths.get(p)?.sha ?? null)) continue;
+      await held.note(p);
+    }
+  }
 
   // Union: everything WE know + everything the server has now.
   const allPaths = new Set<string>([...knownPaths, ...treePaths.keys()]);
@@ -286,7 +345,59 @@ export async function fullTreeDiffAgainstColdBaseline(
           },
     );
   }
-  return { changes: out, tree: snapshot };
+  return { changes: out, tree: snapshot, heldLinks: held.names };
+}
+
+// ── The re-ask (docs/tasks/LINKS.md, section 7, step 1) ───────────────
+
+export interface LinkReask {
+  changes: RemoteFileChange[];
+  // Deeper links met under the name: each is written down on its own.
+  heldLinks: string[];
+  // For the log line: against the records, what GitHub changed, deleted
+  // and added under the name.
+  counts: { changed: number; deleted: number; added: number };
+}
+
+// What GitHub changed under a link's name while the link held it: the
+// records under the name — and at the name itself, a link to a file — set
+// against the repository list. The SAME comparison the full-tree path makes
+// (a record GitHub lacks is a deletion, a path with no record is new), and
+// every path goes through the same "is this synchronized?" question: one a
+// rule keeps out is left alone, one behind a deeper link writes that link
+// down. The list must be complete (a snapshot is only ever made from one).
+export async function changesUnderLink(
+  deps: Pick<DiscoveryDeps, "baselines" | "isSyncable" | "heldBy">,
+  name: string,
+  tree: RemoteTreeSnapshot,
+): Promise<LinkReask> {
+  const under = (p: string): boolean => p === name || p.startsWith(`${name}/`);
+  const known = (await deps.baselines.allPaths()).filter(under);
+  const records = await deps.baselines.getMany(known);
+  const all = new Set<string>(known);
+  for (const p of tree.paths.keys()) if (under(p)) all.add(p);
+
+  const out: RemoteFileChange[] = [];
+  const held = heldLinkNotes(deps);
+  const counts = { changed: 0, deleted: 0, added: 0 };
+  for (const path of [...all].sort()) {
+    const recorded = records.get(path)?.baselineSha ?? null;
+    const live = tree.paths.get(path) ?? null;
+    if (recorded === (live?.sha ?? null)) continue;
+    if (!(await deps.isSyncable(path))) {
+      await held.note(path);
+      continue;
+    }
+    if (live === null) {
+      out.push(deletedChange(path));
+      counts.deleted += 1;
+      continue;
+    }
+    out.push({ path, sha: live.sha, size: live.size, mtime: null, deleted: false });
+    if (recorded === null) counts.added += 1;
+    else counts.changed += 1;
+  }
+  return { changes: out, heldLinks: held.names, counts };
 }
 
 function deletedChange(path: string): RemoteFileChange {

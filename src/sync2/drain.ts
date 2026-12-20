@@ -117,6 +117,8 @@ import {
   DiscoveryResult,
   RemoteTreeSnapshot,
   DELETED_SHA_HASH,
+  changesUnderLink,
+  treeTooLargeError,
 } from "./discovery";
 import { ClaimedBatch } from "./get-batch";
 import { BatchEntry } from "./batch-metafile";
@@ -356,6 +358,10 @@ export interface DrainDeps {
     // yet (§5.5). `{}` is the normal state, and the drain is the only
     // place that writes it.
     getHeldPluginUpdates(): HeldPluginUpdates;
+    // The re-ask (docs/tasks/LINKS.md, section 7, step 1): the links under
+    // which a drain skipped a change from GitHub. Absent (a fake): the
+    // re-ask is off.
+    getRecheckLinks?(): string[];
     // Epilogue step 3 — the CONFIRMED anchor, written exactly once
     // per fully-completed drain (§1.C METAFILE), one ping-pong blob.
     // ⚠️ PARTIAL: the hold gate writes `heldPluginUpdates` alone, mid
@@ -365,6 +371,10 @@ export interface DrainDeps {
       lastSyncCommitSha?: string | null;
       conflictBranchName?: string | null;
       heldPluginUpdates?: HeldPluginUpdates;
+      // Written alone when a link is written down (before the pointer can
+      // move past the skip), and with the pointer at the epilogue, which is
+      // the only place a name is dropped.
+      recheckLinks?: string[];
     }): Promise<void>;
   };
   // formatMergeConflictBranchMessage in production — keeps the
@@ -387,6 +397,10 @@ export interface DrainDeps {
   // queued entry: a path that left the set after its Commit is not sent.
   // The real answer is asynchronous, so it is always awaited.
   isSyncable(path: string): boolean | Promise<boolean>;
+  // "Which link keeps this path out?" — ChangeDetector.heldBy with the same
+  // scope: the topmost link on the way, or null (no link, or a rule keeps
+  // the path out anyway). The re-ask's question; absent (a fake): off.
+  heldBy?(path: string): Promise<string | null>;
   // S1: cooperative cancellation (Settings [Stop sync], reset O3).
   // Checked before each batch, before each file of a batch, before the
   // push, before FINALIZE and before each Vault-step file. The D.16 rule
@@ -749,6 +763,38 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       { paths: requestedRecheck.paths },
     );
   }
+
+  // ── The re-ask (docs/tasks/LINKS.md, section 7, step 1) ─────────────
+  //
+  // While a link holds a path, discovery skips GitHub's change to it and
+  // the pointer moves past the commit that carried it — no later comparison
+  // names that change again. So the link's NAME is written down (one line
+  // per link, however many changes under it), and once the name is
+  // reachable again the drain reads the repository list and compares the
+  // records under the name with it (changesUnderLink).
+  //
+  // `linksWaiting` mirrors the records. A name goes down the moment it is
+  // met — write-ahead, as `.recheck-paths`: the pointer can only move at the
+  // epilogue, after it. `linksAskedAgain`: compared against a complete list
+  // by this run. `linksNotedNow`: written down by this run — kept at its
+  // end even if also asked. A name is dropped only at the epilogue, in the
+  // same records write that moves the pointer.
+  const reaskOn = deps.heldBy !== undefined && deps.hot.getRecheckLinks !== undefined;
+  const linksWaiting = new Set<string>(reaskOn ? deps.hot.getRecheckLinks!() : []);
+  const linksAskedAgain = new Set<string>();
+  const linksNotedNow = new Set<string>();
+  const noteLinks = async (names: readonly string[]): Promise<void> => {
+    if (!reaskOn) return;
+    let added = false;
+    for (const n of names) {
+      linksNotedNow.add(n);
+      if (!linksWaiting.has(n)) {
+        linksWaiting.add(n);
+        added = true;
+      }
+    }
+    if (added) await deps.hot.update({ recheckLinks: [...linksWaiting] });
+  };
   let finalizedMergeSha: string | null = null;
 
   // ── PLUGIN-UPDATE-COMPAT Фаза 2 (§5.12) — the ONE gate ────────────
@@ -1474,6 +1520,9 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
         );
         if (r.error !== null) return statusFromError(r.error, result);
         remoteFiles = r.result!.changes;
+        // Before anything else: the pointer must not move past a skip that
+        // is not written down.
+        await noteLinks(r.result!.heldLinks ?? []);
         // §II.16 — the pull total GROWS here, including on a 422
         // restart: discovery asked the server again and the news
         // genuinely got bigger. Paths already known are not re-added,
@@ -1491,6 +1540,68 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
       // headHash == null: empty repo, nothing to read — the whole run
       // is one-directional (push local). headHash == baseHash: remote
       // did not move, the answer is known without the network call.
+
+      // The re-ask — on every (re)start, and whether or not the head moved:
+      // the link usually goes while GitHub is quiet. A 422 restart reloads
+      // the journal and may move the head, so the answer is taken again
+      // here, from the list at THIS head. A name still held costs nothing:
+      // the question goes to the disk.
+      if (reaskOn && headHash !== null && linksWaiting.size > 0) {
+        const brought = new Set(remoteFiles.map((f) => f.path));
+        for (const name of [...linksWaiting]) {
+          if ((await deps.heldBy!(name)) !== null) continue;
+          // One read of the whole list per head, shared with discovery's
+          // full-tree path and with the send-side check (Layer 2).
+          if (remoteTree === null || remoteTree.atCommit !== headHash) {
+            const t = await deps.network.run(() =>
+              deps.client.getRepoTreeAtCommit(headHash!),
+            );
+            if (t.error !== null) return statusFromError(t.error, result);
+            treeFetchAttemptedForHead = headHash;
+            // A list cut short cannot say what is gone: stop, as a first
+            // Sync does. The name stays written down.
+            if (t.result!.truncated) throw treeTooLargeError();
+            const paths = new Map<string, { sha: string; size: number | null }>();
+            for (const f of t.result!.files) paths.set(f.path, { sha: f.sha, size: f.size });
+            remoteTree = { atCommit: headHash, paths };
+          }
+          const underName = await deps.baselines.listUnder(`${name}/`);
+          const atName = await deps.baselines.get(name);
+          const asked = await changesUnderLink(
+            {
+              baselines: {
+                allPaths: async () => [
+                  ...(atName !== undefined ? [name] : []),
+                  ...underName.map((b) => b.path),
+                ],
+                getMany: (paths) => deps.baselines.getMany(paths),
+              },
+              isSyncable: deps.isSyncable,
+              heldBy: deps.heldBy,
+            },
+            name,
+            remoteTree,
+          );
+          linksAskedAgain.add(name);
+          await noteLinks(asked.heldLinks);
+          // What discovery already brought at this head is the same answer.
+          for (const c of asked.changes) {
+            if (brought.has(c.path)) continue;
+            brought.add(c.path);
+            remoteFiles.push(c);
+            if (!remoteChanged.has(c.path)) {
+              remoteChanged.add(c.path);
+              pullTotal += 1;
+            }
+          }
+          const { changed, deleted, added } = asked.counts;
+          if (changed + deleted + added > 0) {
+            deps.logger?.info(
+              `asked GitHub again about ${name}: ${changed} changed, ${deleted} deleted, ${added} new`,
+            );
+          }
+        }
+      }
 
       if (state.conflictBranchName === null) {
         // J.2: the hot pair carries the name BETWEEN drains when the
@@ -3558,6 +3669,16 @@ export async function drainOnce(deps: DrainDeps): Promise<DrainResult> {
     // Nulled ONLY by a confirmed FINALIZE (merge+delete or 404) —
     // 'no conflicts right now' is NOT 'the branch was merged'.
     conflictBranchName: state.conflictBranchName,
+    // The re-ask: a name answered by this run goes in the same write that
+    // moves the pointer past what it stood for — unless this run wrote it
+    // down again.
+    ...(reaskOn
+      ? {
+          recheckLinks: [...linksWaiting].filter(
+            (n) => !linksAskedAgain.has(n) || linksNotedNow.has(n),
+          ),
+        }
+      : {}),
   });
 
   // Step 4 — the journal dies; its absence tells the next run
