@@ -21,7 +21,8 @@ import { createSync2Client, Sync2TestClient, sync2AllAndAssertNoErrors } from ".
 // back: the file's bytes are the link's bytes, so the record matches.
 //
 // The plugin's default is used: text is written as received (the test
-// helper's default normalizes it).
+// helper's default normalizes it). The last test turns normalizing on — a
+// known defect, marked as such.
 //
 // A name whose type changes — a note becomes a link, or a link a note — is
 // TWO entries in GitHub's comparison, "removed" and "added". Each such test
@@ -165,6 +166,36 @@ describe.skipIf(!integrationEnabled())(
         expect(onDisk(deviceA, "Notes/old")).toBe("now a note\n");
         expect(await getBranchHead(branch)).toBe(head);
         expect(await modeOnGitHub("Notes/old")).toBe("100644");
+      },
+      300_000,
+    );
+
+    // KNOWN DEFECT (docs/tasks/LINKS.md, section 6; removed at section 7 step 4).
+    // With "Auto-canonicalize text files" on, a link named like a note arrives
+    // as a note with a newline added at the end; the next Commit then sends it
+    // as an ordinary file, and the link on GitHub is gone. What fails today:
+    // the head moves on the second Sync. The body asserts only what holds
+    // after the switch too (the arrival form changes there: a real link on
+    // the computer, a .ges-link on the phone), so the switch makes `it.fails`
+    // itself fail and the marker comes off.
+    // CAVEAT of it.fails: an unrelated failure (network, setup) also reads as
+    // green — if in doubt, run this test without the marker to see the error.
+    it.fails(
+      "with \"Auto-canonicalize text files\" on: a link named like a note — nothing is sent; on GitHub it stays a link",
+      async () => {
+        deviceA = await createSync2Client({ branch, autoCanonicalize: true });
+        write(deviceA, "Notes/target.md", "t\n");
+        await sync2AllAndAssertNoErrors(deviceA);
+
+        await pushAsGit([link("Notes/lnk.md", "target.md")]);
+        const head = await getBranchHead(branch);
+
+        await sync2AllAndAssertNoErrors(deviceA);
+        expect(await getBranchHead(branch)).toBe(head);
+
+        await sync2AllAndAssertNoErrors(deviceA);
+        expect(await getBranchHead(branch)).toBe(head);
+        expect(await modeOnGitHub("Notes/lnk.md")).toBe("120000");
       },
       300_000,
     );
