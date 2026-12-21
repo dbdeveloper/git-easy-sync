@@ -340,7 +340,11 @@ GitHub can answer that question in two ways, and the drain uses both:
   drain uses normally. A renamed file appears as a deletion of the old path and a
   change of the new one, and each half is judged on its own: a note moved into a path
   this device does not synchronize (a rule, a setting, a link) is deleted here under
-  its old name, and its new name is not received.
+  its old name, and its new name is not received. A name whose type changed — a file
+  became a link, or a link a file — appears twice, removed and added, in an order
+  GitHub does not promise; the name exists at the head, so the drain takes the entry
+  that is not a deletion, once, wherever it stands. The same holds for a moved note
+  whose old name something new took.
 - **The full file list** of the head (`GET /git/trees/{head}?recursive=1`) gives
   every file of the repository with its fingerprint and size. The drain compares it,
   path by path, with its own baselines: a file whose fingerprint differs from its

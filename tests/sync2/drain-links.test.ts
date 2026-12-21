@@ -487,6 +487,80 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
     });
   });
 
+  // A name whose type changed on GitHub — a file became a link, or a link a
+  // file — is two entries in GitHub's comparison, "removed" and "added", in
+  // an order it does not promise (docs/tasks/LINKS.md Р19, section 6). The
+  // fake world keeps no types, so the comparison here reports the change as
+  // GitHub does, in the order the test asks. Until the receiving side knows
+  // types, a link from GitHub arrives as an ordinary file holding its path.
+  describe("a name GitHub reports twice (its type changed): the device gets what GitHub holds, in either order", () => {
+    const reportedTwice = (name: string, order: "removed first" | "added first") =>
+      (d: DrainDeps): DrainDeps => ({
+        ...d,
+        discoverChangedFiles: (base, head) => {
+          const plain = discoveryClientOf(world);
+          return getChangedFilesFromGitHubRepo(
+            {
+              client: {
+                ...plain,
+                compare: async (a) => {
+                  const r = await plain.compare(a);
+                  const files = r.files.flatMap((f) => {
+                    if (f.filename !== name || f.status !== "modified") return [f];
+                    const pair = [
+                      { filename: name, status: "removed", sha: null },
+                      { filename: name, status: "added", sha: f.sha },
+                    ];
+                    return order === "removed first" ? pair : [pair[1], pair[0]];
+                  });
+                  expect(files.filter((f) => f.filename === name)).toHaveLength(2);
+                  return { ...r, files };
+                },
+              },
+              baselines,
+              isSyncable: (p) => d.isSyncable(p),
+              heldBy: d.heldBy,
+            },
+            base,
+            head,
+          );
+        },
+      });
+
+    for (const order of ["removed first", "added first"] as const) {
+      it(`🔑 ${order}: a note became a link on GitHub — the device holds the link's path as a file; nothing in the Deleted bin; nothing to send`, async () => {
+        put(root, "Notes/x.md", "a note\n");
+        await agreedAt({ "Notes/x.md": "a note\n" });
+        const c1 = await world.commitFiles({ "Notes/x.md": "target.md" });
+
+        const r = await drain(reportedTwice("Notes/x.md", order));
+
+        expect(r.status).toBe("ok");
+        expect(read(path.join(root, "Notes/x.md"))).toBe("target.md");
+        expect((await baselines.get("Notes/x.md"))?.baselineSha).toBe(await sha("target.md"));
+        expect(deletedStore.list().filter((d) => d.path === "Notes/x.md")).toEqual([]);
+        expect(baseCommit).toBe(c1);
+        expect((await detector.findChanges()).filter((c) => c.path === "Notes/x.md")).toEqual([]);
+      });
+
+      it(`🔑 ${order}: a link became a note on GitHub — the device holds the note`, async () => {
+        // The link arrived earlier as what it is on this build: a file
+        // holding its path.
+        put(root, "Notes/l", "plain.md");
+        await agreedAt({ "Notes/l": "plain.md" });
+        const c1 = await world.commitFiles({ "Notes/l": "now a note\n" });
+
+        const r = await drain(reportedTwice("Notes/l", order));
+
+        expect(r.status).toBe("ok");
+        expect(read(path.join(root, "Notes/l"))).toBe("now a note\n");
+        expect((await baselines.get("Notes/l"))?.baselineSha).toBe(await sha("now a note\n"));
+        expect(baseCommit).toBe(c1);
+        expect((await detector.findChanges()).filter((c) => c.path === "Notes/l")).toEqual([]);
+      });
+    }
+  });
+
   describe("the whole tree read from GitHub (first Sync, Reset, a rewritten history)", () => {
     // GitHub holds files under both links and one ordinary note.
     const REMOTE = {

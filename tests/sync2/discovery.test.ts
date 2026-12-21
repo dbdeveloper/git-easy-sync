@@ -433,6 +433,54 @@ describe("discovery Layer 1 (§VIII O)", () => {
     });
   });
 
+  // A name whose type changed — a file became a link, or a link a file — is
+  // TWO entries in GitHub's comparison: "removed" for the old and "added"
+  // for the new (probed on the real GitHub, docs/tasks/LINKS.md section 6;
+  // removed first there, an order GitHub does not promise). The name exists
+  // at the head, so what reaches the drain is the entry that is not a
+  // deletion, once, whatever the order.
+  describe("a name reported twice (its type changed on GitHub): what the head holds wins, once", () => {
+    const shape = (r: RemoteFileChange[]): string[] =>
+      r.map((c) => `${c.path} ${c.deleted ? "deleted" : c.sha}`);
+
+    for (const order of ["removed first", "added first"] as const) {
+      it(`🔑 ${order}: one change, the new entry; its place in the list kept`, async () => {
+        const pair: CompareFile[] = [
+          { filename: "Notes/x.md", status: "removed", sha: null },
+          { filename: "Notes/x.md", status: "added", sha: "sha-link" },
+        ];
+        compareResult = [
+          { filename: "Notes/a.md", status: "modified", sha: "sha-a" },
+          ...(order === "removed first" ? pair : [pair[1], pair[0]]),
+          { filename: "Notes/z.md", status: "modified", sha: "sha-z" },
+        ];
+        expect(
+          shape((await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes),
+        ).toEqual(["Notes/a.md sha-a", "Notes/x.md sha-link", "Notes/z.md sha-z"]);
+      });
+
+      it(`🔑 ${order}: a note moved away and something new put under its old name — the old name holds the new entry`, async () => {
+        const moved: CompareFile = {
+          filename: "Notes/b.md",
+          status: "renamed",
+          sha: "sha-moved",
+          previous_filename: "Notes/a.md",
+        };
+        const added: CompareFile = { filename: "Notes/a.md", status: "added", sha: "sha-new" };
+        compareResult = order === "removed first" ? [moved, added] : [added, moved];
+        const changes = (await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes;
+        expect(shape(changes).sort()).toEqual(["Notes/a.md sha-new", "Notes/b.md sha-moved"]);
+      });
+    }
+
+    it("a name only removed stays a deletion", async () => {
+      compareResult = [{ filename: "Notes/x.md", status: "removed", sha: null }];
+      expect(
+        shape((await getChangedFilesFromGitHubRepo(deps(), "base", "head")).changes),
+      ).toEqual(["Notes/x.md deleted"]);
+    });
+  });
+
   it("isSyncable filters BOTH paths — compare list and tree diff", async () => {
     compareResult = [
       { filename: ".obsidian/plugins/x/data.json", status: "modified", sha: "s" },

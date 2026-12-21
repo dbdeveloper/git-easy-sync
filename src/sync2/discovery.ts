@@ -217,12 +217,25 @@ export async function getChangedFilesFromGitHubRepo(
   //
   // A half refused because a link holds its path is a change skipped: the
   // link is written down for the re-ask.
-  const out: RemoteFileChange[] = [];
+  //
+  // One name, one answer. A name whose type changed — a file became a link,
+  // or a link a file — is TWO entries, "removed" for the old and "added" for
+  // the new, in an order GitHub does not promise (docs/tasks/LINKS.md Р19).
+  // The name exists at the head, so the entry that is not a deletion is the
+  // answer, wherever it stands; a deletion of the old half of a move under a
+  // name that something new took is dropped the same way. Taken in list
+  // order, the last entry would win, and a deletion read last would remove
+  // the device's file while GitHub holds the new one.
+  const byPath = new Map<string, RemoteFileChange>();
+  const put = (c: RemoteFileChange): void => {
+    const was = byPath.get(c.path);
+    if (was === undefined || (was.deleted && !c.deleted)) byPath.set(c.path, c);
+  };
   const held = heldLinkNotes(deps);
   for (const f of files) {
     if (f.status === "renamed" && typeof f.previous_filename === "string") {
       if (await deps.isSyncable(f.previous_filename)) {
-        out.push(deletedChange(f.previous_filename));
+        put(deletedChange(f.previous_filename));
       } else {
         await held.note(f.previous_filename);
       }
@@ -232,10 +245,10 @@ export async function getChangedFilesFromGitHubRepo(
       continue;
     }
     if (f.status === "removed") {
-      out.push(deletedChange(f.filename));
+      put(deletedChange(f.filename));
       continue;
     }
-    out.push({
+    put({
       path: f.filename,
       sha: f.sha ?? DELETED_SHA_HASH,
       size: null,
@@ -244,7 +257,7 @@ export async function getChangedFilesFromGitHubRepo(
     });
   }
   // No snapshot: compare() answers "what changed", not "what exists".
-  return { changes: out, tree: null, heldLinks: held.names };
+  return { changes: [...byPath.values()], tree: null, heldLinks: held.names };
 }
 
 // The user-facing stop for a repository list GitHub cut short (see the
