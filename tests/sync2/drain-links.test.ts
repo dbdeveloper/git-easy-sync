@@ -558,6 +558,41 @@ describe("the drain with real links on disk (LINKS-TESTS §3)", () => {
         expect(baseCommit).toBe(c1);
         expect((await detector.findChanges()).filter((c) => c.path === "Notes/l")).toEqual([]);
       });
+
+      // The note edited here and not yet sent when GitHub's change arrives:
+      // the outcome is the ordinary one — the same as for a note GitHub
+      // changed in place (one "modified" entry, the control) — in a drain
+      // alone and in a Commit, then a drain. Read in the wrong order, the
+      // name was a deletion, the edit beat it, and the device sent the note
+      // over what GitHub holds.
+      for (const shape of ["a drain alone", "a Commit, then a drain"] as const) {
+        it(`🔑 ${order}, ${shape}: the note edited here, unsent — the same outcome as for a note GitHub changed in place`, async () => {
+          put(root, "Notes/x.md", "a note\n");
+          put(root, "Plain/x.md", "a note\n");
+          await agreedAt({ "Notes/x.md": "a note\n", "Plain/x.md": "a note\n" });
+          await world.commitFiles({ "Notes/x.md": "target.md", "Plain/x.md": "target.md" });
+          put(root, "Notes/x.md", "edited here\n");
+          put(root, "Plain/x.md", "edited here\n");
+
+          if (shape === "a Commit, then a drain") await commit();
+          const r = await drain(reportedTwice("Notes/x.md", order));
+
+          expect(r.status).toBe("ok");
+          const holds = (dir: string): string[] =>
+            fs
+              .readdirSync(path.join(root, dir))
+              .map((n) => `${n.includes(".conflict-") ? "copy" : n}: ${read(path.join(root, dir, n))}`)
+              .sort();
+          const atHead = (p: string): string | null => {
+            const f = world.headFiles().get(p);
+            return f === undefined ? null : Buffer.from(f.bytes).toString("utf8");
+          };
+          expect(holds("Plain").join(" | ")).toContain("edited here");
+          expect(holds("Notes")).toEqual(holds("Plain"));
+          expect(atHead("Notes/x.md")).toBe(atHead("Plain/x.md"));
+          expect(deletedStore.list().filter((d) => d.path === "Notes/x.md")).toEqual([]);
+        });
+      }
     }
   });
 
